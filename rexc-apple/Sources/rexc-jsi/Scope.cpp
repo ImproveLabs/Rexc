@@ -9,12 +9,23 @@ void Scope::close() {
   for (auto& [id, p] : promises) p.detach(rt);
   promises.clear();
   promiseConstructor.reset();
+  deferredName.reset();
+  dateConstructor.reset();
+  objectKeys.reset();
   for (auto& [ptr, w] : wrappers)
     if (auto state = w.state.lock()) state->object.reset();
   wrappers.clear();
   prototypes.clear();
   keys = Keys();
   report = {};
+}
+Function& Scope::dateCtor() {
+  if (!dateConstructor) dateConstructor.emplace(rt.global().getPropertyAsFunction(rt, "Date"));
+  return *dateConstructor;
+}
+Function& Scope::objectKeysFn() {
+  if (!objectKeys) objectKeys.emplace(rt.global().getPropertyAsObject(rt, "Object").getPropertyAsFunction(rt, "keys"));
+  return *objectKeys;
 }
 Function Scope::function(const RexcJsMember* member) {
   return Function::createFromHostFunction(
@@ -28,7 +39,7 @@ Function Scope::function(const RexcJsMember* member) {
         auto result = member->invoke(&api, &call);
         if (call.exception) std::rethrow_exception(call.exception);
         if (!result) throw JSError(runtime, "incompatible Rexc JS table");
-        return Value(runtime, value(result));
+        return call.takeResult(result);
       });
 }
 void Scope::deliver(Event& event) {

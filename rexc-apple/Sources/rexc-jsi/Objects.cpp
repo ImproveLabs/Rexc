@@ -117,7 +117,13 @@ RexcJsHandle wrap(RexcJsCall* c, const RexcJsModule* type, RexcJsOwned data) {
   return c->keep(std::move(result));
 }
 void* unwrap(RexcJsCall* c, RexcJsHandle handle, const RexcJsModule* type, bool* disposed) {
-  auto state = stateOf(c->rt, value(handle));
+  const auto& v = value(handle);
+  if (!v.isObject()) return nullptr;
+  auto& rt = c->rt;
+  auto obj = v.getObject(rt);
+  if (!obj.hasNativeState(rt)) return nullptr;
+  auto ns = obj.getNativeState(rt);
+  auto* state = dynamic_cast<State*>(ns.get());
   if (!state || state->type != type) return nullptr;
   *disposed = !state->object;
   return state->object.get();

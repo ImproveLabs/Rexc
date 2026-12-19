@@ -41,8 +41,11 @@ Value Scope::begin(const RexcJsMember* member, RexcJsCall& call) {
   if (!promiseConstructor) {
     promiseConstructor.emplace(rt.global().getPropertyAsFunction(rt, "Promise"));
   }
+  if (!deferredName) {
+    deferredName.emplace(PropNameID::forAscii(rt, "deferred"));
+  }
   auto executor = Function::createFromHostFunction(
-      rt, PropNameID::forAscii(rt, "deferred"), 2,
+      rt, *deferredName, 2,
       [weak = weak_from_this(), id](Runtime& rt, const Value&, const Value* args, size_t n) {
         if (auto s = weak.lock(); s && !s->closed && n >= 2) {
           auto it = s->promises.find(id);

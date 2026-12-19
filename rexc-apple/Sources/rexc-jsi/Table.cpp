@@ -28,7 +28,7 @@ template <auto fn>
 constexpr auto safe = guard<fn>(fn);
 
 Handle argument(Call* c, size_t i) { return i < c->count ? &c->args[i] : c->keep(Value::undefined()); }
-uint8_t kind(Call*, Handle h) {
+uint8_t kind(Call*, Handle h) noexcept {
   const auto& v = value(h);
   if (v.isUndefined()) return 0;
   if (v.isNull()) return 1;
@@ -39,12 +39,12 @@ uint8_t kind(Call*, Handle h) {
   if (v.isObject()) return 6;
   return 7;
 }
-bool number(Call*, Handle h, double* result) {
+bool number(Call*, Handle h, double* result) noexcept {
   if (!value(h).isNumber()) return false;
   *result = value(h).getNumber();
   return true;
 }
-bool boolean(Call*, Handle h, bool* result) {
+bool boolean(Call*, Handle h, bool* result) noexcept {
   if (!value(h).isBool()) return false;
   *result = value(h).getBool();
   return true;
@@ -60,7 +60,7 @@ bool date(Call* c, Handle h, double* result) {
   if (!value(h).isObject()) return false;
   auto& rt = c->rt;
   auto obj = value(h).getObject(rt);
-  if (!obj.instanceOf(rt, rt.global().getPropertyAsFunction(rt, "Date"))) return false;
+  if (!obj.instanceOf(rt, c->scope.dateCtor())) return false;
   *result = obj.getPropertyAsFunction(rt, "getTime").callWithThis(rt, obj).asNumber();
   return true;
 }
@@ -89,17 +89,15 @@ bool numbers(Call* c, Handle h, double* dest, size_t len, Handle* invalid) {
   return true;
 }
 Handle item(Call* c, Handle h, size_t i) {
-  return c->keep(value(h).getObject(c->rt).getArray(c->rt).getValueAtIndex(c->rt, i));
+  return c->keep(c->arrayOf(h).getValueAtIndex(c->rt, i));
 }
 size_t intern(Call*, Span name) { return Keys::intern(name); }
 Handle get(Call* c, Handle h, size_t i) {
   if (!value(h).isObject()) return nullptr;
-  return c->keep(value(h).getObject(c->rt).getProperty(c->rt, c->keys.get(c->rt, i)));
+  return c->keep(c->objectOf(h).getProperty(c->rt, c->keys.get(c->rt, i)));
 }
 Handle keys(Call* c, Handle h) {
-  auto& rt = c->rt;
-  return c->keep(
-      rt.global().getPropertyAsObject(rt, "Object").getPropertyAsFunction(rt, "keys").call(rt, value(h)));
+  return c->keep(c->scope.objectKeysFn().call(c->rt, value(h)));
 }
 Handle lookup(Call* c, Handle h, Span key) {
   return c->keep(
@@ -112,17 +110,17 @@ Handle make_number(Call* c, double n) { return c->keep(n); }
 Handle make_boolean(Call* c, bool n) { return c->keep(n); }
 Handle make_bigint(Call* c, uint64_t n) { return c->keep(BigInt::fromUint64(c->rt, n)); }
 Handle make_date(Call* c, double ms) {
-  return c->keep(c->rt.global().getPropertyAsFunction(c->rt, "Date").callAsConstructor(c->rt, ms));
+  return c->keep(c->scope.dateCtor().callAsConstructor(c->rt, ms));
 }
 Handle make_object(Call* c) { return c->keep(Object(c->rt)); }
 Handle make_list(Call* c, size_t len) { return c->keep(Array(c->rt, len)); }
 bool set_item(Call* c, Handle h, size_t i, Handle child) {
-  value(h).getObject(c->rt).getArray(c->rt).setValueAtIndex(c->rt, i, value(child));
+  c->arrayOf(h).setValueAtIndex(c->rt, i, value(child));
   return true;
 }
 bool set(Call* c, Handle h, size_t i, Handle child) {
   if (!value(h).isObject()) return false;
-  value(h).getObject(c->rt).setProperty(c->rt, c->keys.get(c->rt, i), value(child));
+  c->objectOf(h).setProperty(c->rt, c->keys.get(c->rt, i), value(child));
   return true;
 }
 bool insert(Call* c, Handle h, Span key, Handle child) {
@@ -166,9 +164,9 @@ const RexcJsApi api = {
     .size = sizeof(RexcJsApi),
     .version = REXC_JS_VERSION,
     .argument = safe<argument>,
-    .kind = safe<kind>,
-    .number = safe<number>,
-    .boolean = safe<boolean>,
+    .kind = kind,
+    .number = number,
+    .boolean = boolean,
     .bigint = safe<bigint>,
     .string = safe<readString>,
     .date = safe<date>,

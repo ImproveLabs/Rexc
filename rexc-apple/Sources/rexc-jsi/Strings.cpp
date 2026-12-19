@@ -1,40 +1,54 @@
 #include "Strings.h"
+#include "Scope.h"
 
 namespace rexc::js {
 using namespace facebook::jsi;
 bool readString(RexcJsCall* c, RexcJsHandle h, RexcJsSpan* out, bool* wide) {
   if (!value(h).isString()) return false;
   auto s = value(h).getString(c->rt);
-  auto& storage = c->scratch;
+  auto& storage = c->scope.scratch;
+  auto& wideBuf = c->scope.wide;
   storage.clear();
   bool ascii = true;
   auto copy = [&](bool narrow, const void* data, size_t count) {
-    if (!ascii) return;
     if (narrow) {
-      storage.append(static_cast<const char*>(data), count);
+      const auto* bytes = static_cast<const char*>(data);
+      if (ascii) {
+        storage.append(bytes, count);
+      } else {
+        size_t base = wideBuf.size();
+        wideBuf.resize(base + count);
+        for (size_t i = 0; i < count; ++i) wideBuf[base + i] = static_cast<unsigned char>(bytes[i]);
+      }
       return;
     }
     // Hermes may store plain ASCII in wide strings, e.g. after repeat(). Narrow in
-    // one vectorizable pass. Fall back for the whole string if any chunk needs Unicode.
+    // one vectorizable pass, switching to single-pass UTF-16 accumulation if any code unit >= 128.
     const auto* units = static_cast<const char16_t*>(data);
-    if (count && units[0] >= 128) {
+    if (ascii) {
+      if (count == 0) return;
+      if (units[0] < 128) {
+        size_t base = storage.size();
+        storage.resize(base + count);
+        char16_t bits = 0;
+        for (size_t i = 0; i < count; ++i) {
+          bits |= units[i];
+          storage[base + i] = static_cast<char>(units[i]);
+        }
+        if (bits < 128) return;
+        storage.resize(base);
+      }
       ascii = false;
-      return;
+      wideBuf.clear();
+      wideBuf.reserve(storage.size() + count);
+      for (unsigned char ch : storage) wideBuf.push_back(ch);
     }
-    size_t base = storage.size();
-    storage.resize(base + count);
-    char16_t bits = 0;
-    for (size_t i = 0; i < count; ++i) {
-      bits |= units[i];
-      storage[base + i] = static_cast<char>(units[i]);
-    }
-    ascii = bits < 128;
+    wideBuf.append(units, count);
   };
   s.getStringData(c->rt, copy);
   *wide = !ascii;
   if (!ascii) {
-    c->wide = s.utf16(c->rt);
-    *out = {reinterpret_cast<const uint8_t*>(c->wide.data()), c->wide.size()};
+    *out = {reinterpret_cast<const uint8_t*>(wideBuf.data()), wideBuf.size()};
     return true;
   }
   *out = {reinterpret_cast<const uint8_t*>(storage.data()), storage.size()};

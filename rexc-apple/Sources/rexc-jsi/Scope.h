@@ -1,6 +1,8 @@
 #pragma once
 #include "Call.h"
 #include "Queue.h"
+#include <optional>
+#include <string>
 #include <unordered_map>
 namespace rexc::js {
 namespace jsi = facebook::jsi;
@@ -37,7 +39,13 @@ struct Scope : std::enable_shared_from_this<Scope> {
   decltype(Host::report) report;
   bool closed = false;
   uint64_t next = 1;
+  // Reused across string reads on the JS thread (consumed immediately by String::from_js).
+  std::string scratch;
+  std::u16string wide;
   std::optional<jsi::Function> promiseConstructor;
+  std::optional<jsi::PropNameID> deferredName;
+  std::optional<jsi::Function> dateConstructor;
+  std::optional<jsi::Function> objectKeys;
   std::unordered_map<uint64_t, Callback> listeners;
   std::unordered_map<uint64_t, Deferred> promises;
   std::unordered_map<void*, Wrapper> wrappers;
@@ -53,6 +61,8 @@ struct Scope : std::enable_shared_from_this<Scope> {
   void abort(uint64_t);
   void expect(const jsi::Object&);
   jsi::Object& prototype(const RexcJsModule*);
+  jsi::Function& dateCtor();
+  jsi::Function& objectKeysFn();
 };
 RexcJsHandle wrap(RexcJsCall*, const RexcJsModule*, RexcJsOwned);
 void* unwrap(RexcJsCall*, RexcJsHandle, const RexcJsModule*, bool*);
