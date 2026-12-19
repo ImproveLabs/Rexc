@@ -164,11 +164,9 @@ impl<'f> Call<'f> {
         let api = self.function.api;
         let mut result = rexc_result { value: rexc_jvalue { j: 0 }, data: std::ptr::null(), len: 0, is_null: 0 };
         let mut error = std::ptr::null_mut();
-        // The thread's JNIEnv, asked of the VM on every call and never remembered: another library in the process
-        // (JNA, jni-rs) may detach this thread between two calls, which leaves a remembered env dead (CoexistenceTest).
-        let env = unsafe { (api.current_env)() };
+        // Ask the VM for the thread's JNIEnv inside `api.call` (never cached across calls; CoexistenceTest).
         let status = unsafe {
-            (api.call_on)(env, self.function.raw, self.slots.as_ptr() as *const rexc_jvalue, &mut result, &mut error)
+            (api.call)(self.function.raw, self.slots.as_ptr() as *const rexc_jvalue, &mut result, &mut error)
         };
         if status != 0 {
             return Err(unsafe { Error::take(api, error) });
@@ -264,26 +262,38 @@ impl Drop for Outcome {
 
 impl Outcome {
     #[inline]
-    pub fn unit(self) {}
+    pub fn unit(self) {
+        std::mem::forget(self);
+    }
     #[inline]
     pub fn bool(self) -> bool {
-        unsafe { self.result.value.z != 0 }
+        let v = unsafe { self.result.value.z != 0 };
+        std::mem::forget(self);
+        v
     }
     #[inline]
     pub fn int(self) -> i32 {
-        unsafe { self.result.value.i }
+        let v = unsafe { self.result.value.i };
+        std::mem::forget(self);
+        v
     }
     #[inline]
     pub fn long(self) -> i64 {
-        unsafe { self.result.value.j }
+        let v = unsafe { self.result.value.j };
+        std::mem::forget(self);
+        v
     }
     #[inline]
     pub fn float(self) -> f32 {
-        unsafe { self.result.value.f }
+        let v = unsafe { self.result.value.f };
+        std::mem::forget(self);
+        v
     }
     #[inline]
     pub fn double(self) -> f64 {
-        unsafe { self.result.value.d }
+        let v = unsafe { self.result.value.d };
+        std::mem::forget(self);
+        v
     }
 
     fn bytes(&self) -> Result<&[u8]> {
@@ -301,25 +311,37 @@ impl Outcome {
     }
 
     /// A `String?` returned in a JNI slot.
+    #[inline]
     pub fn opt_string(self) -> Result<Option<String>> {
-        if self.result.is_null != 0 {
+        let out = if self.result.is_null != 0 {
             Ok(None)
         } else {
-            Ok(Some(String::from_utf8_lossy(self.bytes()?).into_owned()))
-        }
+            let bytes = self.bytes()?;
+            Ok(Some(match std::str::from_utf8(bytes) {
+                Ok(text) => text.to_owned(),
+                Err(_) => String::from_utf8_lossy(bytes).into_owned(),
+            }))
+        };
+        std::mem::forget(self);
+        out
     }
 
     /// A `String` returned in a JNI slot.
+    #[inline]
     pub fn string(self) -> Result<String> {
         self.opt_string()?.ok_or_else(|| Error::new("ERR_REXC_NULL", "a non-null String result was null"))
     }
 
     /// A `ByteArray` returned in its JNI slot.
+    #[inline]
     pub fn byte_array(self) -> Result<Vec<u8>> {
-        if self.result.is_null != 0 {
-            return Err(Error::new("ERR_REXC_NULL", "a non-null ByteArray result was null"));
-        }
-        Ok(self.bytes()?.to_vec())
+        let out = if self.result.is_null != 0 {
+            Err(Error::new("ERR_REXC_NULL", "a non-null ByteArray result was null"))
+        } else {
+            Ok(self.bytes()?.to_vec())
+        };
+        std::mem::forget(self);
+        out
     }
 
     /// A `SharedRef<T>?` returned in its JNI slot (shape code `P`): the object it carries.
@@ -350,6 +372,8 @@ impl Outcome {
     /// A buffered result.
     #[inline]
     pub fn decode<T: Decode>(self) -> Result<T> {
-        T::decode(&mut Reader::new(self.bytes()?))
+        let out = T::decode(&mut Reader::new(self.bytes()?));
+        std::mem::forget(self);
+        out
     }
 }

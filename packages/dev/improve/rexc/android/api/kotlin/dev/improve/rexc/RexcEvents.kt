@@ -1,10 +1,8 @@
 package dev.improve.rexc
 
 import io.github.expo.kolibri.CalledFromNative
-import io.github.expo.kolibri.binary.BinaryBuffer
 import io.github.expo.modules.v2.args.Trampoline
 import io.github.expo.modules.v2.async.AsyncContext
-import io.github.expo.modules.v2.binary.newSharedView
 import io.github.expo.modules.v2.events.Event
 import io.github.expo.modules.v2.logging.platformLogger
 import io.github.expo.modules.v2.types.TypeDescriptor
@@ -29,14 +27,30 @@ internal class RexcEvents(private val host: RexcHost) : AsyncContext(InlineSched
   @Volatile
   private var snapshot: Map<Event<*>, LongArray> = emptyMap()
 
+  /** Fast path when exactly one event has exactly one Rust subscriber: skips map lookup and LongArray JNI crossing. */
+  private class Single(val event: Event<*>, val id: Long)
+
+  @Volatile
+  private var single: Single? = null
+
   private val owners = HashMap<Long, Event<*>>()
+
+  private fun publishSnapshot() {
+    single = if (subscriptions.size == 1) {
+      val (onlyEvent, onlyIds) = subscriptions.entries.first()
+      if (onlyIds.size == 1) Single(onlyEvent, onlyIds[0]) else null
+    } else {
+      null
+    }
+    snapshot = if (subscriptions.isEmpty()) emptyMap() else HashMap(subscriptions)
+  }
 
   fun subscribe(event: Event<*>, subscription: Long) {
     synchronized(lock) {
       val ids = subscriptions[event] ?: LongArray(0)
       subscriptions[event] = ids + subscription
       owners[subscription] = event
-      snapshot = HashMap(subscriptions)
+      publishSnapshot()
       if (ids.isEmpty()) {
         // Rust's first subscriber: one more observer in the event's single count.
         event.attach(this)
@@ -54,7 +68,7 @@ internal class RexcEvents(private val host: RexcHost) : AsyncContext(InlineSched
       } else {
         subscriptions[event] = ids
       }
-      snapshot = HashMap(subscriptions)
+      publishSnapshot()
       if (ids.isEmpty()) {
         // Rust's last subscriber left; the hook runs only if no runtime observes either.
         event.detach(this)
@@ -69,16 +83,42 @@ internal class RexcEvents(private val host: RexcHost) : AsyncContext(InlineSched
     useBuffer: Boolean,
     payload: Any?,
   ) {
-    val ids = snapshot[event] ?: return
+    val fastId: Long
+    val ids: LongArray?
+    val only = single
+    if (only != null && only.event === event) {
+      fastId = only.id
+      ids = null
+    } else {
+      val map = snapshot
+      if (map.isEmpty()) return
+      val found = map[event] ?: return
+      if (found.size == 1) {
+        fastId = found[0]
+        ids = null
+      } else {
+        fastId = 0L
+        ids = found
+      }
+    }
     // A platform object in the payload is lent to Rust's handlers until the emit returns (RexcRefs).
     val mark = RexcRefs.mark()
     try {
-      val length = Trampoline.writeResultTo(BinaryBuffer.newSharedView(), payload, descriptor)
+      // Reuse this thread's cached BinaryBuffer view instead of allocating a DirectByteBuffer duplicate per emit.
+      val view = RustFunction.view()
+      val buffer = view.buffer
+      buffer.position = 0
+      buffer.limit = view.capacity
+      val length = Trampoline.writeResultTo(buffer, payload, descriptor)
       if (length < 0) {
         platformLogger.error("emitting '$name' to Rust: the payload does not fit the binary buffer", null)
         return
       }
-      RexcNatives.nativeEmit(ids, length)
+      if (ids == null) {
+        RexcNatives.nativeEmitSingle(fastId, length)
+      } else {
+        RexcNatives.nativeEmit(ids, length)
+      }
     } catch (throwable: Throwable) {
       platformLogger.error("emitting '$name' to Rust failed", throwable)
     } finally {
@@ -91,6 +131,7 @@ internal class RexcEvents(private val host: RexcHost) : AsyncContext(InlineSched
       subscriptions.keys.forEach { it.detach(this) }
       subscriptions.clear()
       owners.clear()
+      single = null
       snapshot = emptyMap()
     }
   }

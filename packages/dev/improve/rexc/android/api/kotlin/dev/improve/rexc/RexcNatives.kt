@@ -43,6 +43,9 @@ internal object RexcNatives {
   /** Hands the first [length] bytes of this thread's buffer to each Rust subscription in [ids]. */
   @JvmStatic external fun nativeEmit(ids: LongArray, length: Int)
 
+  /** Single-subscriber fast path of [nativeEmit]: avoids passing a [LongArray] across JNI. */
+  @JvmStatic external fun nativeEmitSingle(id: Long, length: Int)
+
   /** Reports activity [id] created or destroyed to the Rust subscribers of `rexc_api.activity_subscribe`. */
   @JvmStatic external fun nativeActivity(id: Int, created: Boolean)
 

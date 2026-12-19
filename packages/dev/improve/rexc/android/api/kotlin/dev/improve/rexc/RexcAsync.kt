@@ -1,12 +1,10 @@
 package dev.improve.rexc
 
 import io.github.expo.kolibri.CalledFromNative
-import io.github.expo.kolibri.binary.BinaryBuffer
 import io.github.expo.modules.v2.args.Trampoline
 import io.github.expo.modules.v2.async.AsyncContext
 import io.github.expo.modules.v2.async.JSScheduler
 import io.github.expo.modules.v2.async.PromiseHandle
-import io.github.expo.modules.v2.binary.newSharedView
 import io.github.expo.modules.v2.errors.ThrowableHelper
 import io.github.expo.modules.v2.types.TypeDescriptor
 import java.util.concurrent.ConcurrentHashMap
@@ -73,8 +71,12 @@ object RexcCalls {
     // result inside that call, taking references of its own, so nothing given is left for anyone to release.
     val mark = RexcRefs.mark()
     try {
+      val view = RustFunction.view()
+      val buffer = view.buffer
+      buffer.position = 0
+      buffer.limit = view.capacity
       val length = try {
-        Trampoline.writeResultTo(BinaryBuffer.newSharedView(), value, type)
+        Trampoline.writeResultTo(buffer, value, type)
       } catch (throwable: Throwable) {
         reject(id, ThrowableHelper.codeOf(throwable), ThrowableHelper.messageOf(throwable))
         return
