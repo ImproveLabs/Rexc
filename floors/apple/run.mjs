@@ -93,7 +93,7 @@ function parseDivan(stdout, allocAudit) {
   const idRe = /([a-z0-9-]+\.[a-z0-9-]+@[a-z0-9-]+(?:\/[a-z0-9-]+)?)/;
 
   for (const raw of lines) {
-    const line = raw.replace(/\x1b\[[0-9;]*m/g, "");
+    const line = raw.replace(/\x1b\[[0-9;]*m/g, "").replace(/^[\s│]+/, "");
     const parts = line.split("│").map((p) => p.trim());
     const idMatch = parts[0]?.match(idRe);
 

@@ -76,6 +76,8 @@ if (!skipGradle || !existsSync(jarPath)) {
 const jmhJsonPath = join(outDir, "jmh-raw.json");
 const jmhArgs = [
   "-jar", jarPath,
+  "-bm", "avgt",
+  "-tu", "ns",
   "-rf", "json",
   "-rff", jmhJsonPath,
   "-prof", "gc",
