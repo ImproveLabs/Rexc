@@ -1,6 +1,6 @@
 import { checkoutStep, downloadArtifactStep, setupNodeStep, sh, uploadArtifactStep } from "wac-fest";
 
-/** Downloads every floor job's merged JSON results, writes a combined summary and case-ids.txt. */
+/** Downloads every floor job's JSON results, merges parallel ART trials, writes combined summary and case-ids.txt. */
 export const floorsSummaryJob = {
   name: "Floors: Summary",
   needs: ["apple", "rust-callgrind", "hotspot", "art-emulator", "js", "browsers"],
@@ -16,7 +16,12 @@ export const floorsSummaryJob = {
       run: sh`
         mkdir -p summary
         FILES=()
-        for name in apple rust-callgrind hotspot art-emulator bun node hermes wasm-bun wasm-node wasm-chromium wasm-firefox wasm-webkit; do
+        mapfile -t ART_TRIALS < <(find artifacts -path '*/floors-art-emulator-trial-*' -name 'art-emulator-trial-*.json' | sort)
+        if [ "\${#ART_TRIALS[@]}" -gt 0 ]; then
+          node floors/scripts/aggregate.mjs merge --out summary/art-emulator.json --md summary/art-emulator.md "\${ART_TRIALS[@]}"
+          FILES+=("summary/art-emulator.json")
+        fi
+        for name in apple rust-callgrind hotspot bun node hermes wasm-bun wasm-node wasm-chromium wasm-firefox wasm-webkit; do
           found="$(find artifacts -name "$name.json" | head -n 1)"
           if [ -n "$found" ]; then
             cp "$found" "summary/$name.json"

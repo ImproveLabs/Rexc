@@ -140,9 +140,16 @@ jobs:
           path: floors/android/jmh/results/ci
           if-no-files-found: error
   art-emulator:
-    name: 'Floors: Android ART Emulator (androidx.benchmark)'
+    name: 'Floors: Android ART Emulator (trial ${{ matrix.trial }}/3)'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        trial:
+          - 1
+          - 2
+          - 3
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -177,12 +184,12 @@ jobs:
           emulator-options: '-no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none'
           disable-animations: true
           script: |
-            node floors/android/benchmark/run.mjs --platform=art-emulator --trials=${{ inputs.trials || '3' }} --out-dir=results/ci && cat floors/android/benchmark/results/ci/art-emulator.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload floors-art-emulator
+            node floors/android/benchmark/run.mjs --platform=art-emulator --trials=1 --out-dir=results/ci-trial-${{ matrix.trial }} && cat floors/android/benchmark/results/ci-trial-${{ matrix.trial }}/art-emulator.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload floors-art-emulator-trial-${{ matrix.trial }}
         uses: actions/upload-artifact@v7
         with:
-          name: floors-art-emulator
-          path: floors/android/benchmark/results/ci
+          name: floors-art-emulator-trial-${{ matrix.trial }}
+          path: floors/android/benchmark/results/ci-trial-${{ matrix.trial }}
           if-no-files-found: error
   js:
     name: 'Floors: Bun & Node (mitata)'
@@ -222,15 +229,18 @@ jobs:
           if-no-files-found: error
   browsers:
     name: 'Floors: Browser (${{ matrix.browser }})'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        browser:
-          - chromium
-          - firefox
-          - webkit
+        include:
+          - browser: chromium
+            os: ubuntu-24.04
+          - browser: firefox
+            os: ubuntu-24.04
+          - browser: webkit
+            os: macos-26
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -242,13 +252,22 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
-      - name: Install clang, lld and wabt
+      - name: Install clang, lld and wabt (Linux)
+        if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq clang lld wabt
+      - name: Install llvm, lld and wabt (macOS)
+        if: runner.os == 'macOS'
+        run: brew install llvm lld wabt
       - name: Install Playwright browser and build wasm modules
         working-directory: floors/js
         run: |
           bun install --frozen-lockfile
-          npx playwright install --with-deps ${{ matrix.browser }}
+          if [ "$(uname -s)" = "Darwin" ]; then
+            npx playwright install ${{ matrix.browser }}
+            export PATH="$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$PATH"
+          else
+            npx playwright install --with-deps ${{ matrix.browser }}
+          fi
           mkdir -p build
           clang --target=wasm32 -O3 -nostdlib -fno-builtin -Wl,--no-entry -Wl,--export-dynamic -Wl,--import-undefined \
             -Wl,--initial-memory=16777216 wasm/floor.c -o build/floor.wasm
@@ -293,7 +312,12 @@ jobs:
         run: |
           mkdir -p summary
           FILES=()
-          for name in apple rust-callgrind hotspot art-emulator bun node hermes wasm-bun wasm-node wasm-chromium wasm-firefox wasm-webkit; do
+          mapfile -t ART_TRIALS < <(find artifacts -path '*/floors-art-emulator-trial-*' -name 'art-emulator-trial-*.json' | sort)
+          if [ "${#ART_TRIALS[@]}" -gt 0 ]; then
+            node floors/scripts/aggregate.mjs merge --out summary/art-emulator.json --md summary/art-emulator.md "${ART_TRIALS[@]}"
+            FILES+=("summary/art-emulator.json")
+          fi
+          for name in apple rust-callgrind hotspot bun node hermes wasm-bun wasm-node wasm-chromium wasm-firefox wasm-webkit; do
             found="$(find artifacts -name "$name.json" | head -n 1)"
             if [ -n "$found" ]; then
               cp "$found" "summary/$name.json"

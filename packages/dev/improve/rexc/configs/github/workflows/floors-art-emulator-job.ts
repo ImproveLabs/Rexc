@@ -2,12 +2,17 @@ import { ACTIONS, checkoutStep, setupJavaStep, setupNodeStep, sh, uploadArtifact
 
 /**
  * Android ART microbenchmarks using `androidx.benchmark` on a Linux x86_64 KVM emulator (API 34).
- * Recorded under platform `art-emulator` and explicitly labelled x86_64 ART (not Quest 3 arm64).
+ * Runs 3 independent trials in parallel (one VM per trial, ~26 min wall time) and merges them in
+ * the summary job. Recorded under `art-emulator` (x86_64 ART, not Quest 3 arm64).
  */
 export const floorsArtEmulatorJob = {
-  name: "Floors: Android ART Emulator (androidx.benchmark)",
+  name: "Floors: Android ART Emulator (trial ${{ matrix.trial }}/3)",
   "runs-on": "ubuntu-24.04",
-  "timeout-minutes": 60,
+  "timeout-minutes": 45,
+  strategy: {
+    "fail-fast": false,
+    matrix: { trial: [1, 2, 3] },
+  },
   steps: [
     checkoutStep(),
     setupJavaStep("17"),
@@ -40,10 +45,13 @@ export const floorsArtEmulatorJob = {
         "emulator-options": "-no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none",
         "disable-animations": true,
         script: sh`
-          node floors/android/benchmark/run.mjs --platform=art-emulator --trials=\${{ inputs.trials || '3' }} --out-dir=results/ci && cat floors/android/benchmark/results/ci/art-emulator.md >> "$GITHUB_STEP_SUMMARY"
+          node floors/android/benchmark/run.mjs --platform=art-emulator --trials=1 --out-dir=results/ci-trial-\${{ matrix.trial }} && cat floors/android/benchmark/results/ci-trial-\${{ matrix.trial }}/art-emulator.md >> "$GITHUB_STEP_SUMMARY"
         `,
       },
     },
-    uploadArtifactStep("floors-art-emulator", "floors/android/benchmark/results/ci"),
+    uploadArtifactStep(
+      "floors-art-emulator-trial-${{ matrix.trial }}",
+      "floors/android/benchmark/results/ci-trial-${{ matrix.trial }}",
+    ),
   ],
 };

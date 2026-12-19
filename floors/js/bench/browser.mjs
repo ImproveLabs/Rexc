@@ -57,10 +57,22 @@ try {
     const platform = `wasm-${name}`;
     console.error(`Launching headless Playwright ${name} (${platform})...`);
     const browser = await engine.launch({ headless: true });
+    let timer;
     try {
       const context = await browser.newContext();
       const page = await context.newPage();
-      page.on("pageerror", (err) => console.error(`[${name} pageerror]`, err));
+      let resolveDone, rejectDone;
+      const donePromise = new Promise((res, rej) => { resolveDone = res; rejectDone = rej; });
+      timer = setTimeout(() => rejectDone(new Error(`${name} timed out after 20m`)), 20 * 60_000);
+      await page.exposeFunction("__floorDone", (payload) => {
+        clearTimeout(timer);
+        resolveDone(payload);
+      });
+      page.on("pageerror", (err) => {
+        console.error(`[${name} pageerror]`, err);
+        clearTimeout(timer);
+        rejectDone(err);
+      });
       page.on("console", (msg) => {
         const text = msg.text();
         if (text.startsWith("[floor] ")) console.error(`[${name}] ${text.slice(8)}`);
@@ -69,18 +81,15 @@ try {
       if (quick) qs.set("quick", "1");
       if (filter) qs.set("filter", filter);
       await page.goto(`http://127.0.0.1:${port}/browser/index.html?${qs.toString()}`);
-      await page.waitForFunction(() => document.title === "done" || document.title === "failed", null, {
-        timeout: 20 * 60_000,
-      });
-      const title = await page.title();
-      const raw = await page.locator("#result").textContent();
+      const raw = await donePromise;
       const parsed = JSON.parse(raw);
-      if (title === "failed" || parsed.error) {
+      if (parsed.error) {
         throw new Error(`${name} failed: ${parsed.error}\n${parsed.stack ?? ""}`);
       }
       console.error(`  ${platform}: ${parsed.cases.length} cases (builtins=${parsed.builtins}, coi=${parsed.crossOriginIsolated}, timerStep=${parsed.timerStepMs?.toFixed(3)}ms)`);
       outputs.push({ browser: name, browserVersion: browser.version(), platform, ...parsed });
     } finally {
+      clearTimeout(timer);
       await browser.close();
     }
   }

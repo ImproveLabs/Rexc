@@ -10,8 +10,14 @@
   import { run } from "../bench/wasm.mjs";
 
   const log = document.getElementById("log");
-  const publish = (text) => { document.getElementById("result").textContent = text; };
-  globalThis.floorLog = (line) => { log.textContent += line + "\n"; console.log("[floor] " + line); };
+  const publish = (text) => {
+    document.getElementById("result").textContent = text;
+    if (typeof window.__floorDone === "function") window.__floorDone(text);
+  };
+  globalThis.floorLog = (line) => {
+    if (typeof window.__floorDone !== "function") log.textContent += line + "\n";
+    console.log("[floor] " + line);
+  };
 
   const params = new URLSearchParams(location.search);
   const quick = params.has("quick");
