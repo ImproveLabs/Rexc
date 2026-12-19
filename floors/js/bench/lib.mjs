@@ -93,7 +93,7 @@ function recordStats(id, stats, divisor, unit) {
 }
 
 /** Synchronous benchmark backed by mitata.measure. `fn` executes `per` operations per call. */
-export async function bench(id, fn, { per = 1, unit = "ns/op" } = {}) {
+export async function bench(id, fn, { per = 1, unit = "ns/op", batch = true } = {}) {
   if (skip(id)) return;
   const heap = await getHeapFn();
   const opts = {
@@ -102,15 +102,27 @@ export async function bench(id, fn, { per = 1, unit = "ns/op" } = {}) {
     min_cpu_time: config.quick ? 30e6 : config.browser ? 350e6 : 250e6,
     min_samples: config.quick ? 8 : 31,
     warmup_samples: config.quick ? 2 : 5,
+    ...(batch ? {} : { batch_threshold: -1, batch_samples: 1, batch_unroll: 1 }),
   };
   const stats = await measure(fn, opts);
   return recordStats(id, stats, per, unit);
 }
 
 /** Asynchronous benchmark backed by mitata.measure. `fn(n)` awaits `n * per` operations. */
-export async function benchAsync(id, fn, { n = 1, per = 1, unit = "ns/op", ms = false, samples = null, warmup = null } = {}) {
+export async function benchAsync(id, fn, { n = 1, per = 1, unit = "ns/op", ms = false, samples = null, warmup = null, minN = 16 } = {}) {
   if (skip(id)) return;
-  const effN = config.quick ? Math.max(1, Math.round(n / 4)) : n;
+  let effN = config.quick ? Math.max(1, Math.round(n / 4)) : n;
+  // Adaptively cap batch size if a single sample would exceed ~100ms (e.g. slow headless WebKit IPC).
+  if (effN > minN && !ms) {
+    const probeN = Math.min(effN, Math.max(16, minN));
+    const t0 = performance.now();
+    await fn(probeN);
+    const probeMs = performance.now() - t0;
+    const estSampleMs = (probeMs / probeN) * effN;
+    if (estSampleMs > 120) {
+      effN = Math.max(Math.min(effN, minN), Math.floor((120 / probeMs) * probeN));
+    }
+  }
   const divisor = ms ? 1e6 : effN * per;
   const minS = config.quick ? 3 : (samples ?? 11);
   const maxS = config.quick ? 5 : Math.max(minS, samples ?? 21);

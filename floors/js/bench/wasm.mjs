@@ -174,10 +174,12 @@ export async function run({ platform, floor, jsstring, tiny, worker, workerUrl }
   // 9. load (repeat instantiate)
   await bench(`load.instantiate@${platform}/floor-sync`, () =>
     do_not_optimize(new WebAssembly.Instance(new WebAssembly.Module(floor), { env: { imp: (x) => x, sink() {} } }).exports.add(1, 2)),
+    { batch: false },
   );
   if (tiny) {
     await bench(`load.instantiate@${platform}/tiny-sync`, () =>
       do_not_optimize(new WebAssembly.Instance(new WebAssembly.Module(tiny)).exports.add(1, 2)),
+      { batch: false },
     );
   }
 
@@ -203,7 +205,7 @@ export async function run({ platform, floor, jsstring, tiny, worker, workerUrl }
     const ask = (v) => new Promise((r) => { waiting.push(r); w.post(v); });
     if ((await ask(41)) !== 42) throw Error("worker");
     await benchAsync(`async.one-at-a-time@${platform}/worker-post-message`, one(ask), { n: 2000 });
-    await benchAsync(`async.in-flight-256@${platform}/worker-post-message`, (n) => inFlight(ask, n, 256), { n: 20000 });
+    await benchAsync(`async.in-flight-256@${platform}/worker-post-message`, (n) => inFlight(ask, n, 256), { n: 20000, minN: 512 });
     if (typeof SharedArrayBuffer !== "undefined" && typeof Atomics.waitAsync === "function") {
       const sab = new SharedArrayBuffer(64);
       const s = new Int32Array(sab);
