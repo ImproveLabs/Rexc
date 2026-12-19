@@ -157,13 +157,15 @@ const TEST_MAP = {
 };
 
 function mapTestName(name) {
-  if (TEST_MAP[name]) return TEST_MAP[name];
-  const m3a = name.match(/^g03a_(ascii16|nonascii16|ascii1k|nonascii1k)_(.+)$/);
+  // androidx.benchmark prepends suppressed error tags (e.g. EMULATOR_, UNLOCKED_, LOW-BATTERY_) to benchmark names.
+  const clean = name.replace(/^(?:[A-Z][A-Z0-9-]*_)+(?=g\d\d)/, "");
+  if (TEST_MAP[clean]) return TEST_MAP[clean];
+  const m3a = clean.match(/^g03a_(ascii16|nonascii16|ascii1k|nonascii1k)_(.+)$/);
   if (m3a) {
     const key = m3a[1].replace("16", "-16").replace("1k", "-1k");
     return [`string.r-to-k-${key}`, m3a[2].replaceAll("_", "-"), 100];
   }
-  const m3b = name.match(/^g03b_(ascii16|nonascii16|ascii1k|nonascii1k)_(.+)$/);
+  const m3b = clean.match(/^g03b_(ascii16|nonascii16|ascii1k|nonascii1k)_(.+)$/);
   if (m3b) {
     const key = m3b[1].replace("16", "-16").replace("1k", "-1k");
     return [`string.k-to-r-${key}`, m3b[2].replaceAll("_", "-"), 1];

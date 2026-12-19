@@ -179,7 +179,6 @@ export async function run({ platform, floor, jsstring, tiny, worker, workerUrl }
   if (tiny) {
     await bench(`load.instantiate@${platform}/tiny-sync`, () =>
       do_not_optimize(new WebAssembly.Instance(new WebAssembly.Module(tiny)).exports.add(1, 2)),
-      { batch: false },
     );
   }
 

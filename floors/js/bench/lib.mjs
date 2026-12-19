@@ -99,7 +99,7 @@ export async function bench(id, fn, { per = 1, unit = "ns/op", batch = true } = 
   const opts = {
     heap,
     gc: false,
-    min_cpu_time: config.quick ? 30e6 : config.browser ? 350e6 : 250e6,
+    min_cpu_time: config.quick ? 30e6 : config.browser ? 150e6 : 250e6,
     min_samples: config.quick ? 8 : 31,
     warmup_samples: config.quick ? 2 : 5,
     ...(batch ? {} : { batch_threshold: -1, batch_samples: 1, batch_unroll: 1 }),

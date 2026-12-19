@@ -80,6 +80,7 @@ try {
       const qs = new URLSearchParams({ platform });
       if (quick) qs.set("quick", "1");
       if (filter) qs.set("filter", filter);
+      await page.bringToFront();
       await page.goto(`http://127.0.0.1:${port}/browser/index.html?${qs.toString()}`);
       const raw = await donePromise;
       const parsed = JSON.parse(raw);
