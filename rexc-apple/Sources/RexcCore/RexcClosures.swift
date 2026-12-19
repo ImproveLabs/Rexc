@@ -35,22 +35,82 @@ public final class RexcRustFunction: RexcDecodable, @unchecked Sendable {
   @inlinable
   public func call<each A: RexcEncodable, R: RexcDecodable>(_ arguments: repeat each A) throws -> R {
     // A platform object among the arguments is lent for the call; one in the result is given (DESIGN.md).
-    var writer = RexcWriter(handles: .lent)
-    for argument in repeat each arguments {
-      argument.rexcEncode(into: &writer)
-    }
-    var input = rexc_buf(ptr: nil, len: 0, cap: 0)
-    writer.finish(into: &input)
-    defer { free(input.ptr) }
-    var out = rexc_buf(ptr: nil, len: 0, cap: 0)
     let call = unsafeBitCast(function, to: rexc_closure_call_fn.self)
-    let status = call(context, input.ptr, input.len, &out)
-    defer { free(out.ptr) }
-    var reader = RexcReader(out.ptr, out.len, handles: .given)
-    guard status == Int32(REXC_OK) else {
-      throw RexcRustError(status: status, reader: &reader)
+    return try RexcWriter.withStackBuffer(capacity: 512, handles: .lent) { writer in
+      for argument in repeat each arguments {
+        argument.rexcEncode(into: &writer)
+      }
+      var out = rexc_buf(ptr: nil, len: 0, cap: 0)
+      let status = call(context, writer.ptr, writer.len, &out)
+      defer { free(out.ptr) }
+      var reader = RexcReader(out.ptr, out.len, handles: .given)
+      guard status == Int32(REXC_OK) else {
+        throw RexcRustError(status: status, reader: &reader)
+      }
+      return try R(rexcFrom: &reader)
     }
-    return try R(rexcFrom: &reader)
+  }
+
+  /// Arity-specialized primitive slot calls avoid zero-initializing an 8-slot tuple and variadic parameter-pack loops.
+  @inlinable
+  public func callSlots<R: RexcSlot>() throws -> R {
+    guard let slots else { return try call() }
+    var dummy: Int64 = 0
+    var result: Int64 = 0
+    var error = rexc_buf(ptr: nil, len: 0, cap: 0)
+    let status = slots(context, &dummy, &result, &error)
+    if status != Int32(REXC_OK) { throw _rexcSlotError(status, error) }
+    return R(rexcSlot: result)
+  }
+
+  @inlinable
+  public func callSlots<A0: RexcSlot, R: RexcSlot>(_ a0: A0) throws -> R {
+    guard let slots else { return try call(a0) }
+    var s0 = a0.rexcSlot
+    var result: Int64 = 0
+    var error = rexc_buf(ptr: nil, len: 0, cap: 0)
+    let status = slots(context, &s0, &result, &error)
+    if status != Int32(REXC_OK) { throw _rexcSlotError(status, error) }
+    return R(rexcSlot: result)
+  }
+
+  @inlinable
+  public func callSlots<A0: RexcSlot, A1: RexcSlot, R: RexcSlot>(_ a0: A0, _ a1: A1) throws -> R {
+    guard let slots else { return try call(a0, a1) }
+    var input = (a0.rexcSlot, a1.rexcSlot)
+    var result: Int64 = 0
+    var error = rexc_buf(ptr: nil, len: 0, cap: 0)
+    let status = withUnsafeBytes(of: &input) { raw in
+      slots(context, raw.baseAddress!.assumingMemoryBound(to: Int64.self), &result, &error)
+    }
+    if status != Int32(REXC_OK) { throw _rexcSlotError(status, error) }
+    return R(rexcSlot: result)
+  }
+
+  @inlinable
+  public func callSlots<A0: RexcSlot, A1: RexcSlot, A2: RexcSlot, R: RexcSlot>(_ a0: A0, _ a1: A1, _ a2: A2) throws -> R {
+    guard let slots else { return try call(a0, a1, a2) }
+    var input = (a0.rexcSlot, a1.rexcSlot, a2.rexcSlot)
+    var result: Int64 = 0
+    var error = rexc_buf(ptr: nil, len: 0, cap: 0)
+    let status = withUnsafeBytes(of: &input) { raw in
+      slots(context, raw.baseAddress!.assumingMemoryBound(to: Int64.self), &result, &error)
+    }
+    if status != Int32(REXC_OK) { throw _rexcSlotError(status, error) }
+    return R(rexcSlot: result)
+  }
+
+  @inlinable
+  public func callSlots<A0: RexcSlot, A1: RexcSlot, A2: RexcSlot, A3: RexcSlot, R: RexcSlot>(_ a0: A0, _ a1: A1, _ a2: A2, _ a3: A3) throws -> R {
+    guard let slots else { return try call(a0, a1, a2, a3) }
+    var input = (a0.rexcSlot, a1.rexcSlot, a2.rexcSlot, a3.rexcSlot)
+    var result: Int64 = 0
+    var error = rexc_buf(ptr: nil, len: 0, cap: 0)
+    let status = withUnsafeBytes(of: &input) { raw in
+      slots(context, raw.baseAddress!.assumingMemoryBound(to: Int64.self), &result, &error)
+    }
+    if status != Int32(REXC_OK) { throw _rexcSlotError(status, error) }
+    return R(rexcSlot: result)
   }
 
   /// Calls a sync Rust closure whose arguments and result are all primitives (`RexcSlot`): each crosses as a 64-bit
@@ -72,12 +132,15 @@ public final class RexcRustFunction: RexcDecodable, @unchecked Sendable {
     let status = withUnsafeBytes(of: &input) { raw in
       slots(context, raw.baseAddress!.assumingMemoryBound(to: Int64.self), &result, &error)
     }
-    guard status == Int32(REXC_OK) else {
-      defer { free(error.ptr) }
-      var reader = RexcReader(error.ptr, error.len, handles: .given)
-      throw RexcRustError(status: status, reader: &reader)
-    }
+    if status != Int32(REXC_OK) { throw _rexcSlotError(status, error) }
     return R(rexcSlot: result)
+  }
+
+  @inline(never) @usableFromInline
+  func _rexcSlotError(_ status: Int32, _ error: rexc_buf) -> RexcRustError {
+    defer { free(error.ptr) }
+    var reader = RexcReader(error.ptr, error.len, handles: .given)
+    return RexcRustError(status: status, reader: &reader)
   }
 
   /// Calls an async Rust closure: Rust runs its future, and the call resumes when it completes. Cancelling the Swift

@@ -271,12 +271,12 @@ public func _rexcCall<R: RexcEncodable>(
 ) -> Int32 {
   do {
     let result = try body()
-    var writer = RexcWriter()
+    var writer = RexcWriter(out: out)
     result.rexcEncode(into: &writer)
     writer.finish(into: out)
     return Int32(REXC_OK)
   } catch {
-    var writer = RexcWriter()
+    var writer = RexcWriter(out: out)
     _rexcEncodeError(error, into: &writer)
     writer.finish(into: out)
     return error is RexcDecodeError ? Int32(REXC_DECODE_ERROR) : Int32(REXC_ERROR)
@@ -342,29 +342,26 @@ public final class RexcTaskHandle: @unchecked Sendable {
 
 /// Starts an async call. The completion runs exactly once, on the thread that finishes the task,
 /// with REXC_OK and the encoded result, REXC_ERROR and the encoded error, or REXC_CANCELLED. Returns a
-/// retained handle for `rexc_apple_task_cancel` and `rexc_apple_task_release`.
+/// retained handle for `rexc_apple_task_cancel` and `rexc_apple_task_release`, or `nil` when `Task.immediate`
+/// completed synchronously before returning.
 public func _rexcStartAsync<R: RexcEncodable & Sendable>(
   context: UnsafeMutableRawPointer?,
   complete: rexc_complete_fn,
   _ body: @escaping @Sendable () async throws -> R
-) -> UnsafeMutableRawPointer {
+) -> UnsafeMutableRawPointer? {
   let completion = RexcCompletion(context: context, complete: complete)
-  let task = Task {
-    var writer = RexcWriter()
-    let status: Int32
-    do {
-      let result = try await body()
-      try Task.checkCancellation()
-      result.rexcEncode(into: &writer)
-      status = Int32(REXC_OK)
-    } catch {
-      _rexcEncodeError(error, into: &writer)
-      status = Task.isCancelled || error is CancellationError ? Int32(REXC_CANCELLED) : Int32(REXC_ERROR)
+  if #available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *) {
+    let caller = _RexcThreadRef(pthread_self())
+    let saved = rexc_tls_swap_completed(nil)
+    let task = Task.immediate {
+      await _rexcFinishUnisolated(completion, caller, body)
     }
-    var out = rexc_buf(ptr: nil, len: 0, cap: 0)
-    writer.finish(into: &out)
-    completion.complete(completion.context, status, out.ptr, out.len)
-    free(out.ptr)
+    let finished = rexc_tls_swap_completed(saved) == context
+    if finished { return nil }
+    return Unmanaged.passRetained(RexcTaskHandle(task: task)).toOpaque()
+  }
+  let task = Task {
+    await _rexcFinishUnisolated(completion, nil, body)
   }
   return Unmanaged.passRetained(RexcTaskHandle(task: task)).toOpaque()
 }
@@ -376,44 +373,79 @@ public func _rexcStartAsyncOnMain<R: RexcEncodable & Sendable>(
   context: UnsafeMutableRawPointer?,
   complete: rexc_complete_fn,
   _ body: @escaping @MainActor @Sendable () async throws -> R
-) -> UnsafeMutableRawPointer {
+) -> UnsafeMutableRawPointer? {
   let completion = RexcCompletion(context: context, complete: complete)
-  let task: Task<Void, Never>
   if #available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *) {
-    task = Task.immediate { @MainActor in await _rexcFinish(completion, body) }
-  } else {
-    task = Task { @MainActor in await _rexcFinish(completion, body) }
+    let caller = _RexcThreadRef(pthread_self())
+    let saved = rexc_tls_swap_completed(nil)
+    let task = Task.immediate { @MainActor in
+      await _rexcFinish(completion, caller, body)
+    }
+    let finished = rexc_tls_swap_completed(saved) == context
+    if finished { return nil }
+    return Unmanaged.passRetained(RexcTaskHandle(task: task)).toOpaque()
   }
+  let task = Task { @MainActor in await _rexcFinish(completion, nil, body) }
   return Unmanaged.passRetained(RexcTaskHandle(task: task)).toOpaque()
+}
+
+private struct _RexcThreadRef: @unchecked Sendable {
+  let raw: pthread_t
+  init(_ raw: pthread_t) { self.raw = raw }
+}
+
+private func _rexcFinishUnisolated<R: RexcEncodable & Sendable>(
+  _ completion: RexcCompletion, _ caller: _RexcThreadRef?, _ body: @Sendable () async throws -> R
+) async {
+  do {
+    let result = try await body()
+    try Task.checkCancellation()
+    RexcWriter.withStackBuffer(capacity: 512) { writer in
+      result.rexcEncode(into: &writer)
+      completion.complete(completion.context, Int32(REXC_OK), writer.ptr, writer.len)
+    }
+  } catch {
+    let status = Task.isCancelled || error is CancellationError ? Int32(REXC_CANCELLED) : Int32(REXC_ERROR)
+    RexcWriter.withStackBuffer(capacity: 512) { writer in
+      _rexcEncodeError(error, into: &writer)
+      completion.complete(completion.context, status, writer.ptr, writer.len)
+    }
+  }
+  if let caller, pthread_equal(pthread_self(), caller.raw) != 0 {
+    rexc_tls_set_completed(completion.context)
+  }
 }
 
 @MainActor
 private func _rexcFinish<R: RexcEncodable & Sendable>(
-  _ completion: RexcCompletion, _ body: @MainActor @Sendable () async throws -> R
+  _ completion: RexcCompletion, _ caller: _RexcThreadRef?, _ body: @MainActor @Sendable () async throws -> R
 ) async {
-  var writer = RexcWriter()
-  let status: Int32
   do {
     let result = try await body()
     try Task.checkCancellation()
-    result.rexcEncode(into: &writer)
-    status = Int32(REXC_OK)
+    RexcWriter.withStackBuffer(capacity: 512) { writer in
+      result.rexcEncode(into: &writer)
+      completion.complete(completion.context, Int32(REXC_OK), writer.ptr, writer.len)
+    }
   } catch {
-    _rexcEncodeError(error, into: &writer)
-    status = Task.isCancelled || error is CancellationError ? Int32(REXC_CANCELLED) : Int32(REXC_ERROR)
+    let status = Task.isCancelled || error is CancellationError ? Int32(REXC_CANCELLED) : Int32(REXC_ERROR)
+    RexcWriter.withStackBuffer(capacity: 512) { writer in
+      _rexcEncodeError(error, into: &writer)
+      completion.complete(completion.context, status, writer.ptr, writer.len)
+    }
   }
-  var out = rexc_buf(ptr: nil, len: 0, cap: 0)
-  writer.finish(into: &out)
-  completion.complete(completion.context, status, out.ptr, out.len)
-  free(out.ptr)
+  if let caller, pthread_equal(pthread_self(), caller.raw) != 0 {
+    rexc_tls_set_completed(completion.context)
+  }
 }
 
 /// A synchronous member isolated to the main actor, called from Rust or JavaScript: it runs at once when the
 /// caller is on the main thread (Bun and Node call from it), and otherwise fails naming the member, since a
 /// blocking hop to the main thread could deadlock. Its async form, which Rust's generated API offers too, works
 /// from any thread.
+@inlinable
 public func _rexcOnMain<R>(_ member: StaticString, _ body: @MainActor () throws -> R) throws -> R {
-  guard Thread.isMainThread else {
+  guard pthread_main_np() != 0 else {
     throw RexcMainThreadError(member: "\(member)")
   }
   // `MainActor.assumeIsolated`, without its `Sendable` bound on the result: the result stays on this (the main) thread.
@@ -446,6 +478,7 @@ extension _RexcUnchecked: RexcEncodable where Value: RexcEncodable {
 /// See `_rexcOnMain`.
 public struct RexcMainThreadError: CodedError, Sendable {
   public let member: String
+  @usableFromInline init(member: String) { self.member = member }
   public var code: String { "ERR_REXC_NOT_MAIN_THREAD" }
   public var description: String {
     "'\(member)' is @MainActor and synchronous, so it runs only when called from the main thread; await its async form instead"
@@ -540,13 +573,13 @@ public final class RexcEventDispatcher: @unchecked Sendable {
   /// running any more, by whichever of the two finishes last. Dropping it under a running delivery would free the
   /// Rust closure that delivery is calling.
   final class Subscriber: @unchecked Sendable {
+    private static let removedBit: UInt64 = 1 << 63
     let token: UInt64
     let context: UnsafeMutableRawPointer?
     let callback: rexc_event_fn
     let drop: rexc_drop_fn?
-    private let state = NSLock()
-    private var running = 0
-    private var removed = false
+    /// Bit 63 = removed; bits 0..62 = in-flight delivery count. Lock-free delivery, exact drop ordering.
+    private let state = Atomic<UInt64>(0)
 
     init(token: UInt64, context: UnsafeMutableRawPointer?, callback: rexc_event_fn, drop: rexc_drop_fn?) {
       self.token = token
@@ -555,28 +588,51 @@ public final class RexcEventDispatcher: @unchecked Sendable {
       self.drop = drop
     }
 
+    @inline(__always)
     func deliver(_ bytes: UnsafeMutablePointer<UInt8>?, _ count: Int) {
-      let starts = state.withLock { () -> Bool in
-        if removed { return false }
-        running += 1
-        return true
+      var current = state.load(ordering: .relaxed)
+      while true {
+        if (current & Self.removedBit) != 0 { return }
+        let (exchanged, observed) = state.compareExchange(
+          expected: current,
+          desired: current &+ 1,
+          ordering: .acquiring
+        )
+        if exchanged { break }
+        current = observed
       }
-      guard starts else { return }
       callback(context, bytes, count)
-      let dropsNow = state.withLock { () -> Bool in
-        running -= 1
-        return removed && running == 0
+      let prev = state.wrappingSubtract(1, ordering: .acquiringAndReleasing).oldValue
+      if (prev &- 1) == Self.removedBit {
+        drop?(context)
       }
-      if dropsNow { drop?(context) }
     }
 
     /// Marks the listener removed; drops its context now, or after the deliveries running now end.
     func remove() {
-      let dropsNow = state.withLock { () -> Bool in
-        removed = true
-        return running == 0
+      let prev = state.bitwiseOr(Self.removedBit, ordering: .acquiringAndReleasing).oldValue
+      if prev == 0 {
+        drop?(context)
       }
-      if dropsNow { drop?(context) }
+    }
+  }
+
+  /// Immutable snapshot of Rust subscribers for fast emit reads without `NSRecursiveLock` or array copying.
+  final class Snapshot: @unchecked Sendable {
+    static let empty = Snapshot(byEvent: [:])
+    let byEvent: [String: [Subscriber]]
+    let singleEvent: String?
+    let singleTargets: [Subscriber]
+
+    init(byEvent: [String: [Subscriber]]) {
+      self.byEvent = byEvent
+      if byEvent.count == 1, let first = byEvent.first {
+        self.singleEvent = first.key
+        self.singleTargets = first.value
+      } else {
+        self.singleEvent = nil
+        self.singleTargets = []
+      }
     }
   }
 
@@ -598,6 +654,8 @@ public final class RexcEventDispatcher: @unchecked Sendable {
   private var counts: [String: Counts] = [:]
   private var nextToken: UInt64 = 1
   private weak var owner: (any RexcModule)?
+  private let rustTotal = Atomic<Int>(0)
+  private let snapshot = Mutex<Snapshot>(.empty)
 
   #if canImport(ExpoModulesCore)
   /// The dispatcher of the Expo adapter that is bound to the current JavaScript runtime, if any.
@@ -613,6 +671,12 @@ public final class RexcEventDispatcher: @unchecked Sendable {
     lock.withLock { self.owner = owner }
   }
 
+  private func publishSnapshotLocked() {
+    let nonEmpty = subscribers.filter { !$0.value.isEmpty }
+    let next = nonEmpty.isEmpty ? Snapshot.empty : Snapshot(byEvent: nonEmpty)
+    snapshot.withLock { $0 = next }
+  }
+
   /// Adds a Rust listener. Returns its token for `unsubscribe`.
   public func subscribe(
     event: String,
@@ -626,6 +690,8 @@ public final class RexcEventDispatcher: @unchecked Sendable {
       subscribers[event, default: []].append(
         Subscriber(token: token, context: context, callback: callback, drop: drop)
       )
+      publishSnapshotLocked()
+      rustTotal.wrappingAdd(1, ordering: .releasing)
       change(event: event) { $0.rust += 1 }
       return token
     }
@@ -636,6 +702,9 @@ public final class RexcEventDispatcher: @unchecked Sendable {
       for (event, list) in subscribers {
         guard let index = list.firstIndex(where: { $0.token == token }) else { continue }
         let removed = subscribers[event]!.remove(at: index)
+        if subscribers[event]?.isEmpty == true { subscribers.removeValue(forKey: event) }
+        publishSnapshotLocked()
+        rustTotal.wrappingSubtract(1, ordering: .releasing)
         change(event: event) { $0.rust -= 1 }
         removed.remove()
         return
@@ -678,18 +747,25 @@ public final class RexcEventDispatcher: @unchecked Sendable {
   }
 
   /// Sends an encoded event to the Rust listeners, on the calling thread.
+  @inline(__always)
   func deliverToRust(_ event: String, encode: (inout RexcWriter) -> Void) {
-    let targets = lock.withLock { subscribers[event] ?? [] }
-    guard !targets.isEmpty else { return }
-    // A platform object in the payload is lent: the caller holds it until every listener has run.
-    var writer = RexcWriter(handles: .lent)
-    encode(&writer)
-    var out = rexc_buf(ptr: nil, len: 0, cap: 0)
-    writer.finish(into: &out)
-    for subscriber in targets {
-      subscriber.deliver(out.ptr, out.len)
+    guard rustTotal.load(ordering: .acquiring) > 0 else { return }
+    let snap = snapshot.withLock { $0 }
+    let targets: [Subscriber]
+    if let single = snap.singleEvent {
+      guard single == event else { return }
+      targets = snap.singleTargets
+    } else {
+      guard let list = snap.byEvent[event], !list.isEmpty else { return }
+      targets = list
     }
-    free(out.ptr)
+    // A platform object in the payload is lent: the caller holds it until every listener has run.
+    RexcWriter.withStackBuffer(capacity: 512, handles: .lent) { writer in
+      encode(&writer)
+      for subscriber in targets {
+        subscriber.deliver(writer.ptr, writer.len)
+      }
+    }
   }
 
   // The emit functions of a Spec's events (`@RexcSpec`) call these.

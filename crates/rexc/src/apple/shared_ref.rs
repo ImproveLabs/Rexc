@@ -75,12 +75,14 @@ fn null() -> Error {
 }
 
 impl Clone for SharedRef {
+    #[inline]
     fn clone(&self) -> Self {
         SharedRef { raw: unsafe { objc_retain(self.raw) } }
     }
 }
 
 impl Drop for SharedRef {
+    #[inline]
     fn drop(&mut self) {
         unsafe { objc_release(self.raw) }
     }

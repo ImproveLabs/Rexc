@@ -1064,18 +1064,25 @@ fn android_setter(member: &Member) -> TokenStream {
 // MARK: - Apple calls
 
 /// The statements that encode arguments into `arguments`: each value in Expo's binary format, and each platform object
-/// lent, since the call borrows it.
+/// lent, since the call borrows it. Uses a 4 KiB stack buffer spilling to heap to avoid malloc on normal calls.
 fn apple_arguments<'a>(values: impl Iterator<Item = (TokenStream, &'a TypeRef)>) -> TokenStream {
-    let statements = values.map(|(name, ty)| {
-        if is_shared_ref(ty).is_some() {
-            quote! { rexc::apple::lend(#name, &mut arguments); }
-        } else {
-            quote! { rexc::Encode::encode(&#name, &mut arguments); }
-        }
-    });
+    let statements: Vec<TokenStream> = values
+        .map(|(name, ty)| {
+            if is_shared_ref(ty).is_some() {
+                quote! { rexc::apple::lend(#name, &mut arguments); }
+            } else {
+                quote! { rexc::Encode::encode(&#name, &mut arguments); }
+            }
+        })
+        .collect();
+    if statements.is_empty() {
+        return quote! {
+            let arguments = rexc::Writer::new();
+        };
+    }
     quote! {
-        #[allow(unused_mut)]
-        let mut arguments = rexc::Writer::new();
+        let mut __rexc_stack = std::mem::MaybeUninit::<[u8; 4096]>::uninit();
+        let mut arguments = unsafe { rexc::Writer::spilling(__rexc_stack.as_mut_ptr() as *mut u8, 4096) };
         #(#statements)*
     }
 }

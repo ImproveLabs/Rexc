@@ -64,7 +64,7 @@ public struct RexcExpoRecordMacro: MemberMacro, ExtensionMacro {
       conformingTo: protocols.filter { !rexcProtocols.contains($0.trimmedDescription) },
       in: mapped
     )
-    extensions += rexcRecordExtensions(for: type, conformingTo: protocols)
+    extensions += rexcRecordExtensions(for: type, declaration: declaration, conformingTo: protocols)
     return extensions
   }
 }
@@ -103,33 +103,72 @@ public struct RexcRecordMacro: MemberMacro, ExtensionMacro {
     conformingTo protocols: [TypeSyntax],
     in context: some MacroExpansionContext
   ) throws -> [ExtensionDeclSyntax] {
-    return rexcRecordExtensions(for: type, conformingTo: protocols)
+    return rexcRecordExtensions(for: type, declaration: declaration, conformingTo: protocols)
   }
+}
+
+private let fixedScalarSizes: [String: Int] = [
+  "Bool": 1, "Swift.Bool": 1,
+  "Int8": 1, "Swift.Int8": 1, "UInt8": 1, "Swift.UInt8": 1,
+  "Int16": 2, "Swift.Int16": 2, "UInt16": 2, "Swift.UInt16": 2,
+  "Int32": 4, "Swift.Int32": 4, "UInt32": 4, "Swift.UInt32": 4,
+  "Float": 4, "Swift.Float": 4,
+  "Int": 8, "Swift.Int": 8, "UInt": 8, "Swift.UInt": 8,
+  "Int64": 8, "Swift.Int64": 8, "UInt64": 8, "Swift.UInt64": 8,
+  "Double": 8, "Swift.Double": 8, "Date": 8, "Foundation.Date": 8,
+]
+
+private func fixedRecordSize(_ record: RexcRecordModel) -> Int? {
+  var fixedSum = 0
+  for field in record.fields {
+    let key = String(field.type.filter { !$0.isWhitespace })
+    guard let size = fixedScalarSizes[key] else { return nil }
+    fixedSum += size
+  }
+  return fixedSum
 }
 
 func rexcRecordMembers(_ record: RexcRecordModel) -> [DeclSyntax] {
   let encodes = record.fields.map { "self.\($0.name).rexcEncode(into: &writer)" }.joined(separator: "\n")
   let decodes = record.fields.map { "self.\($0.name) = try _rexcDecode(&reader)" }.joined(separator: "\n")
-  return [
+  let fixedSum = fixedRecordSize(record)
+  var members: [DeclSyntax] = []
+  if let fixedSum {
+    members.append(
+      """
+      nonisolated public static var _rexcFixedSize: Int { \(raw: fixedSum) }
+      """
+    )
+  }
+  let reservePrefix = fixedSum.map { "writer.reserve(\($0))\n" } ?? ""
+  members.append(
     """
     nonisolated public func rexcEncode(into writer: inout RexcWriter) {
-      \(raw: encodes)
+      \(raw: reservePrefix)\(raw: encodes)
     }
-    """,
+    """
+  )
+  members.append(
     """
     nonisolated public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
       \(raw: decodes)
     }
-    """,
-  ]
+    """
+  )
+  return members
 }
 
-func rexcRecordExtensions(for type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax]) -> [ExtensionDeclSyntax] {
+func rexcRecordExtensions(for type: some TypeSyntaxProtocol, declaration: (any DeclGroupSyntax)? = nil, conformingTo protocols: [TypeSyntax]) -> [ExtensionDeclSyntax] {
   let names = protocols.map(\.trimmedDescription)
   var conformances: [String] = []
   if names.contains("RexcEncodable") { conformances.append("nonisolated RexcEncodable") }
   if names.contains("RexcDecodable") { conformances.append("nonisolated RexcDecodable") }
   if names.contains("Sendable") { conformances.append("Sendable") }
+  if names.contains("_RexcFixedSize"),
+     let structDecl = declaration?.as(StructDeclSyntax.self),
+     fixedRecordSize(recordModel(structDecl)) != nil {
+    conformances.append("nonisolated _RexcFixedSize")
+  }
   guard !conformances.isEmpty else {
     return []
   }

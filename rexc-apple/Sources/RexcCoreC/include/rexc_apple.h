@@ -92,4 +92,9 @@ typedef int32_t (*rexc_closure_slots_fn)(void *ctx, const int64_t *slots, int64_
 /// An async Rust closure: Rust runs the future and calls `complete(complete_ctx, status, ptr, len)` once.
 typedef void (*rexc_closure_async_fn)(void *ctx, const uint8_t *args, size_t len, void *complete_ctx, rexc_complete_fn complete);
 
+/// Thread-local inline-completion marker used by `_rexcStartAsync` / `_rexcStartAsyncOnMain` to skip allocating
+/// `RexcTaskHandle` when `Task.immediate` completes synchronously on the caller's thread.
+void *rexc_tls_swap_completed(void *next);
+void rexc_tls_set_completed(void *ctx);
+
 #endif

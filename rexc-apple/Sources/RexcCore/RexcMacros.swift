@@ -70,9 +70,10 @@ public macro Rexc(_ arguments: Any...) = #externalMacro(module: "RexcMacros", ty
   named(_PropNames),
   named(decode),
   named(encode),
-  named(rexcEncode)
+  named(rexcEncode),
+  named(_rexcFixedSize)
 )
-@attached(extension, conformances: Record, RexcEncodable, RexcDecodable, Sendable)
+@attached(extension, conformances: Record, RexcEncodable, RexcDecodable, Sendable, _RexcFixedSize)
 public macro RexcRecord() = #externalMacro(module: "RexcMacros", type: "RexcExpoRecordMacro")
 
 /// `@Union`, plus the binary encoding that Rust reads and writes (an Int32 case index, then the case's value).
@@ -122,11 +123,11 @@ public macro RexcModule() = #externalMacro(module: "RexcMacros", type: "RexcModu
 @attached(peer)
 public macro Rexc(_ arguments: Any...) = #externalMacro(module: "RexcMacros", type: "RexcMemberMacro")
 
-@attached(member, names: named(init), named(rexcEncode))
+@attached(member, names: named(init), named(rexcEncode), named(_rexcFixedSize))
 // spike/node-host: the implementation adds the Node half's conformance (RexcNodeMacros.swift).
 @attached(
   extension,
-  conformances: RexcEncodable, RexcDecodable, Sendable, RexcNodeRepresentable,
+  conformances: RexcEncodable, RexcDecodable, Sendable, RexcNodeRepresentable, _RexcFixedSize,
   names: named(init), named(_rexcNodeDecode), named(_rexcNodeEncode)
 )
 public macro RexcRecord() = #externalMacro(module: "RexcMacros", type: "RexcNodeRecordMacro")

@@ -150,23 +150,32 @@ impl Writer {
         self.put_i32(count as i32);
     }
 
+    #[inline]
     pub fn put_str(&mut self, value: &str) {
-        if value.is_ascii() {
+        #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+        {
             self.put_count(value.len());
             self.put_bytes(value.as_bytes());
-        } else {
-            let units: Vec<u16> = value.encode_utf16().collect();
-            assert!(
-                units.len() <= i32::MAX as usize,
-                "Rexc: a string of {} UTF-16 units doesn't fit Expo's i32 prefix",
-                units.len()
-            );
-            self.put_i32(-(units.len() as i32));
-            let mut bytes = Vec::with_capacity(units.len() * 2);
-            for unit in units {
-                bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        #[cfg(not(all(target_vendor = "apple", not(feature = "jvm"))))]
+        {
+            if value.is_ascii() {
+                self.put_count(value.len());
+                self.put_bytes(value.as_bytes());
+            } else {
+                let units = value.encode_utf16().count();
+                assert!(
+                    units <= i32::MAX as usize,
+                    "Rexc: a string of {units} UTF-16 units doesn't fit Expo's i32 prefix",
+                );
+                self.put_i32(-(units as i32));
+                if let Some(spill) = &mut self.spill {
+                    spill.reserve(units * 2);
+                }
+                for unit in value.encode_utf16() {
+                    self.put_bytes(&unit.to_le_bytes());
+                }
             }
-            self.put_bytes(&bytes);
         }
     }
 }
@@ -191,6 +200,7 @@ impl<'a> Reader<'a> {
     }
 
     /// A length or count prefix, checked against the bytes left, so a corrupt count can't reserve memory.
+    #[inline]
     pub fn count(&mut self) -> Result<usize> {
         let count = self.i32()?;
         if count < 0 || count as usize > self.remaining() {
@@ -199,6 +209,7 @@ impl<'a> Reader<'a> {
         Ok(count as usize)
     }
 
+    #[inline]
     pub fn bytes(&mut self, count: usize) -> Result<&'a [u8]> {
         let end = self.position.checked_add(count).filter(|end| *end <= self.data.len()).ok_or_else(underflow)?;
         let bytes = &self.data[self.position..end];
@@ -206,37 +217,59 @@ impl<'a> Reader<'a> {
         Ok(bytes)
     }
 
+    #[inline]
     fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
         Ok(self.bytes(N)?.try_into().unwrap())
     }
 
+    #[inline]
     pub fn bool(&mut self) -> Result<bool> {
         Ok(self.array::<1>()?[0] != 0)
     }
+    #[inline]
     pub fn i32(&mut self) -> Result<i32> {
         Ok(i32::from_le_bytes(self.array()?))
     }
+    #[inline]
     pub fn i64(&mut self) -> Result<i64> {
         Ok(i64::from_le_bytes(self.array()?))
     }
+    #[inline]
     pub fn f32(&mut self) -> Result<f32> {
         Ok(f32::from_le_bytes(self.array()?))
     }
+    #[inline]
     pub fn f64(&mut self) -> Result<f64> {
         Ok(f64::from_le_bytes(self.array()?))
     }
 
+    #[inline]
     pub fn string(&mut self) -> Result<String> {
         let prefix = self.i32()?;
         if prefix >= 0 {
             let bytes = self.bytes(prefix as usize)?;
-            Ok(bytes.iter().map(|b| *b as char).collect())
-        } else {
-            let units = (-(prefix as i64)) as usize;
-            let bytes = self.bytes(units.checked_mul(2).ok_or_else(underflow)?)?;
-            let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-            String::from_utf16(&units).map_err(|_| Error::decode("a string was not valid UTF-16"))
+            #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+            {
+                return std::str::from_utf8(bytes)
+                    .map(|s| s.to_owned())
+                    .map_err(|_| Error::decode("a string was not valid UTF-8"));
+            }
+            #[cfg(not(all(target_vendor = "apple", not(feature = "jvm"))))]
+            {
+                if bytes.is_ascii() {
+                    // SAFETY: ASCII bytes are always valid UTF-8.
+                    return Ok(unsafe { String::from_utf8_unchecked(bytes.to_vec()) });
+                }
+                return Ok(bytes.iter().map(|b| *b as char).collect());
+            }
         }
+        let units = (-(prefix as i64)) as usize;
+        let bytes = self.bytes(units.checked_mul(2).ok_or_else(underflow)?)?;
+        let mut out = String::with_capacity(units);
+        for res in char::decode_utf16(bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]))) {
+            out.push(res.map_err(|_| Error::decode("a string was not valid UTF-16"))?);
+        }
+        Ok(out)
     }
 }
 
@@ -273,9 +306,14 @@ pub trait Decode: Sized {
     }
 
     /// A list of these, after its `i32` count. `u8` reads its bytes at once.
+    #[inline]
     fn decode_vec(input: &mut Reader<'_>) -> Result<Vec<Self>> {
         let count = input.count()?;
-        (0..count).map(|_| Self::decode(input)).collect()
+        let mut out = Vec::with_capacity(count.min(1 << 16));
+        for _ in 0..count {
+            out.push(Self::decode(input)?);
+        }
+        Ok(out)
     }
 }
 
@@ -636,6 +674,9 @@ mod tests {
     #[test]
     fn strings_use_ascii_or_utf16() {
         assert_eq!(round_trip("Rexc".to_owned()), vec![4, 0, 0, 0, b'R', b'e', b'x', b'c']);
+        #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+        assert_eq!(round_trip("é".to_owned()), vec![2, 0, 0, 0, 0xc3, 0xa9]);
+        #[cfg(not(all(target_vendor = "apple", not(feature = "jvm"))))]
         assert_eq!(round_trip("é".to_owned()), vec![0xff, 0xff, 0xff, 0xff, 0xe9, 0x00]);
         assert_eq!(round_trip(Url("https://x".into()))[0], 9);
     }
@@ -657,6 +698,10 @@ mod tests {
     /// The bytes Swift's codec writes for the same values (`rexc-apple/Tests/RexcCoreTests/CodecTests.swift`).
     #[test]
     fn the_golden_bytes_of_both_platforms() {
+        #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+        let golden = "0700000005000000706c61696e01000000000000f83f00000000000000c00a00000068c3a96c6c6f20e29c93\
+                      020000000100000000000000feffffffffffffff000100000000000000000008400000000000001040010000803e";
+        #[cfg(not(all(target_vendor = "apple", not(feature = "jvm"))))]
         let golden = "0700000005000000706c61696e01000000000000f83f00000000000000c0f9ffffff6800e9006c006c006f0020001327\
                       020000000100000000000000feffffffffffffff000100000000000000000008400000000000001040010000803e";
         let golden: Vec<u8> =

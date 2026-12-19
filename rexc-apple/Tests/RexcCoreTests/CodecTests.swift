@@ -2,10 +2,12 @@ import Foundation
 import RexcCore
 import Testing
 
-/// Rexc's codec is Expo's Android binary format on both platforms. Bytes that the Android spike's Rust codec (`rexc-android/src/codec.rs` at e28e953) wrote for:
-/// a `Tick { count: 7, label: "plain", at: Point { x: 1.5, y: -2 } }`, the string "héllo ✓",
-/// `List<Long>` [1, -2], a null `String?`, the union `Target.At(At { x: 3, y: 4 })` (member 1),
-/// `true` and the Float 0.25. See `rexc-apple-scratch/android-golden/src/main.rs`.
+/// Apple Rust <-> Swift wire golden bytes (native UTF-8 strings).
+let appleGolden =
+  "0700000005000000706c61696e01000000000000f83f00000000000000c00a00000068c3a96c6c6f20e29c93"
+  + "020000000100000000000000feffffffffffffff000100000000000000000008400000000000001040010000803e"
+
+/// Expo's Android binary format golden bytes (UTF-16LE non-ASCII strings): RexcReader still decodes these.
 let androidGolden =
   "0700000005000000706c61696e01000000000000f83f00000000000000c0f9ffffff6800e9006c006c006f0020001327"
   + "020000000100000000000000feffffffffffffff000100000000000000000008400000000000001040010000803e"
@@ -42,8 +44,8 @@ func encodeExpected() -> [UInt8] {
   return Array(UnsafeBufferPointer(start: buffer.ptr, count: buffer.len))
 }
 
-@Test func swiftWritesTheBytesOfTheAndroidCodec() {
-  #expect(encodeExpected() == bytes(hex: androidGolden))
+@Test func swiftWritesTheBytesOfTheAppleCodec() {
+  #expect(encodeExpected() == bytes(hex: appleGolden))
 }
 
 @Test func swiftReadsTheBytesOfTheAndroidCodec() throws {
@@ -83,8 +85,8 @@ func encodeExpected() -> [UInt8] {
     defer { free(buffer.ptr) }
     return Array(UnsafeBufferPointer(start: buffer.ptr, count: buffer.len))
   }
-  #expect(encoded { "Rexc".rexcEncode(into: &$0) } == [3, 0, 0, 0, 0x52, 0x65, 0x78])
-  #expect(encoded { "é".rexcEncode(into: &$0) } == [0xff, 0xff, 0xff, 0xff, 0xe9, 0x00])
+  #expect(encoded { "Rexc".rexcEncode(into: &$0) } == [4, 0, 0, 0, 0x52, 0x65, 0x78, 0x63])
+  #expect(encoded { "é".rexcEncode(into: &$0) } == [2, 0, 0, 0, 0xc3, 0xa9])
   #expect(encoded { Data([1, 2]).rexcEncode(into: &$0) } == [2, 0, 0, 0, 1, 2])
   #expect(encoded { [Int32(5)].rexcEncode(into: &$0) } == [1, 0, 0, 0, 5, 0, 0, 0])
   #expect(encoded { ["k": true].rexcEncode(into: &$0) } == [1, 0, 0, 0, 1, 0, 0, 0, 0x6b, 1])

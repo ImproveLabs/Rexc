@@ -108,13 +108,14 @@ impl Module {
     #[inline]
     pub fn call<R: Decode>(&self, entry: Entry, arguments: &Writer) -> Result<R> {
         let thunk: BufferThunk = unsafe { std::mem::transmute(entry.get()) };
-        let mut out = RexcBuf::empty();
         let bytes = arguments.bytes();
-        let status = thunk(self.instance, bytes.as_ptr(), bytes.len(), &mut out);
-        if status != REXC_OK {
-            return Err(error_from_status(status, out.as_slice()));
-        }
-        decode_all(out.as_slice())
+        super::rexc_buf::with_stack_buf(|out| {
+            let status = thunk(self.instance, bytes.as_ptr(), bytes.len(), out);
+            if status != REXC_OK {
+                return Err(error_from_status(status, out.as_slice()));
+            }
+            decode_all(out.as_slice())
+        })
     }
 
     /// Calls a buffer thunk whose result is a platform object (`SharedRef<T>`), which Swift gives with a retain that
@@ -211,11 +212,12 @@ impl Module {
         }
         extern "C" fn run(job: *mut c_void) {
             let job = unsafe { Box::from_raw(job as *mut Job) };
-            let mut out = RexcBuf::empty();
-            let status =
-                (job.thunk)(job.instance as *const c_void, job.arguments.as_ptr(), job.arguments.len(), &mut out);
-            let bytes = out.as_slice();
-            (job.complete)(job.context, status, bytes.as_ptr(), bytes.len());
+            super::rexc_buf::with_stack_buf(|out| {
+                let status =
+                    (job.thunk)(job.instance as *const c_void, job.arguments.as_ptr(), job.arguments.len(), out);
+                let bytes = out.as_slice();
+                (job.complete)(job.context, status, bytes.as_ptr(), bytes.len());
+            });
         }
         extern "C" {
             static _dispatch_main_q: c_void;
