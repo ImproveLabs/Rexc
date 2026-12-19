@@ -70,6 +70,7 @@ tasks.matching { it.name.startsWith("compile") && it.name.contains("Kotlin") }.c
 }
 
 dependencies {
+    compileOnly(project(":unsafe-stub"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
 
     androidTestImplementation("androidx.test:runner:1.6.2")

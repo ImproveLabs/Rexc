@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "rexc-android-floors-benchmark"
+include(":unsafe-stub")

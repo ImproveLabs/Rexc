@@ -28,8 +28,13 @@
     let a = performance.now(), b = a;
     while (b === a) b = performance.now();
     const worker = (url) => {
-      const w = new Worker(url, { type: "module" });
-      return { post: (m) => w.postMessage(m), onmessage: (f) => (w.onmessage = (e) => f(e.data)), terminate: () => w.terminate() };
+      const w = new Worker(url);
+      return {
+        post: (m) => w.postMessage(m),
+        onmessage: (f) => (w.onmessage = (e) => f(e.data)),
+        onerror: (f) => (w.onerror = (e) => f(e)),
+        terminate: () => w.terminate(),
+      };
     };
     const info = await run({
       platform,
@@ -37,7 +42,7 @@
       jsstring: await bytes("../build/jsstring.wasm"),
       tiny: await bytes("../build/tiny.wasm"),
       worker,
-      workerUrl: new URL("../bench/worker.mjs", import.meta.url),
+      workerUrl: new URL("./worker.js", import.meta.url),
     });
     publish(JSON.stringify(report({
       host: platform,

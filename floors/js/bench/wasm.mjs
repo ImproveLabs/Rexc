@@ -191,7 +191,15 @@ export async function run({ platform, floor, jsstring, tiny, worker, workerUrl }
     const w = worker(workerUrl);
     const waiting = [];
     let onEvent = null, eventMode = false;
-    w.onmessage((d) => { if (!eventMode && typeof d === "number") waiting.shift()(d); else onEvent(d); });
+    let resolveBoot = null, rejectBoot = null;
+    const booted = new Promise((res, rej) => { resolveBoot = res; rejectBoot = rej; });
+    if (w.onerror) w.onerror((err) => rejectBoot?.(new Error(`worker error: ${err?.message ?? err}`)));
+    w.onmessage((d) => {
+      if (d && typeof d === "object" && d.booted) { resolveBoot?.(); resolveBoot = null; return; }
+      if (!eventMode && typeof d === "number") waiting.shift()(d);
+      else onEvent?.(d);
+    });
+    await booted;
     const ask = (v) => new Promise((r) => { waiting.push(r); w.post(v); });
     if ((await ask(41)) !== 42) throw Error("worker");
     await benchAsync(`async.one-at-a-time@${platform}/worker-post-message`, one(ask), { n: 2000 });

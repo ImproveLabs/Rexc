@@ -4,7 +4,7 @@ const port = typeof self !== "undefined" && typeof self.postMessage === "functio
   : await (async () => { const { parentPort } = await import("node:worker_threads"); return { post: (m, t) => parentPort.postMessage(m, t), on: (f) => parentPort.on("message", f) }; })();
 port.on((d) => {
   if (typeof d === "number") return port.post(d + 1);
-  if (d.sab) {
+  if (d && d.sab) {
     const s = new Int32Array(d.sab);
     port.post({ ready: true });
     let last = 0;
@@ -17,7 +17,7 @@ port.on((d) => {
       Atomics.notify(s, 2);
     }
   }
-  if (d.events) {
+  if (d && d.events) {
     const n = d.events, batch = d.batch;
     if (!batch) { for (let i = 0; i < n; i++) port.post(i); return; }
     for (let i = 0; i < n; i += batch) {
@@ -27,3 +27,4 @@ port.on((d) => {
     }
   }
 });
+port.post({ booted: true });

@@ -230,7 +230,7 @@ if (parseOnly.length) {
   const outRoot = join(here, "build/outputs/connected_android_test_additional_output");
   for (let t = 1; t <= trials; t++) {
     console.error(`=== Android ART (${platform}) trial ${t}/${trials} ===`);
-    sh(gradle, ["connectedAndroidTest", "--no-daemon", "--rerun-tasks"], here, true);
+    sh(gradle, ["connectedReleaseAndroidTest", "--rerun", "--no-daemon"], here, true);
     const found = findBenchmarkJsons(outRoot);
     if (!found.length) throw new Error(`No benchmarkData.json found under ${outRoot}`);
     found.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
