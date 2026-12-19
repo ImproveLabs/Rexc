@@ -108,16 +108,19 @@ export async function bench(id, fn, { per = 1, unit = "ns/op" } = {}) {
 }
 
 /** Asynchronous benchmark backed by mitata.measure. `fn(n)` awaits `n * per` operations. */
-export async function benchAsync(id, fn, { n = 1, per = 1, unit = "ns/op", ms = false } = {}) {
+export async function benchAsync(id, fn, { n = 1, per = 1, unit = "ns/op", ms = false, samples = null, warmup = null } = {}) {
   if (skip(id)) return;
   const effN = config.quick ? Math.max(1, Math.round(n / 4)) : n;
   const divisor = ms ? 1e6 : effN * per;
+  const minS = config.quick ? 3 : (samples ?? 11);
+  const maxS = config.quick ? 5 : Math.max(minS, samples ?? 21);
+  const warmS = config.quick ? 1 : (warmup ?? 3);
   const opts = {
     gc: false,
-    min_cpu_time: config.quick ? 50e6 : config.browser ? 400e6 : 300e6,
-    min_samples: config.quick ? 3 : 11,
-    max_samples: config.quick ? 5 : 21,
-    warmup_samples: config.quick ? 1 : 3,
+    min_cpu_time: config.quick ? 50e6 : config.browser ? 350e6 : 300e6,
+    min_samples: minS,
+    max_samples: maxS,
+    warmup_samples: warmS,
     batch_samples: 1,
     batch_unroll: 1,
   };

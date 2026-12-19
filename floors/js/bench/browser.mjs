@@ -61,6 +61,10 @@ try {
       const context = await browser.newContext();
       const page = await context.newPage();
       page.on("pageerror", (err) => console.error(`[${name} pageerror]`, err));
+      page.on("console", (msg) => {
+        const text = msg.text();
+        if (text.startsWith("[floor] ")) console.error(`[${name}] ${text.slice(8)}`);
+      });
       const qs = new URLSearchParams({ platform });
       if (quick) qs.set("quick", "1");
       if (filter) qs.set("filter", filter);

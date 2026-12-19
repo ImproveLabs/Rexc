@@ -11,7 +11,7 @@
 
   const log = document.getElementById("log");
   const publish = (text) => { document.getElementById("result").textContent = text; };
-  globalThis.floorLog = (line) => { log.textContent += line + "\n"; };
+  globalThis.floorLog = (line) => { log.textContent += line + "\n"; console.log("[floor] " + line); };
 
   const params = new URLSearchParams(location.search);
   const quick = params.has("quick");

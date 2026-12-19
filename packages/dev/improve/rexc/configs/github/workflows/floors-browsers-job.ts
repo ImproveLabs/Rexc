@@ -1,10 +1,14 @@
 import { checkoutStep, setupBunStep, setupNodeStep, sh, uploadArtifactStep } from "wac-fest";
 
-/** Headless browser Wasm floors (Chromium, Firefox, WebKit) via Playwright + mitata on Linux. */
+/** Headless browser Wasm floors (Chromium, Firefox, WebKit) via Playwright + mitata in parallel. */
 export const floorsBrowsersJob = {
-  name: "Floors: Browsers (Playwright + mitata)",
+  name: "Floors: Browser (${{ matrix.browser }})",
   "runs-on": "ubuntu-24.04",
-  "timeout-minutes": 45,
+  "timeout-minutes": 30,
+  strategy: {
+    "fail-fast": false,
+    matrix: { browser: ["chromium", "firefox", "webkit"] },
+  },
   steps: [
     checkoutStep(),
     setupNodeStep("26"),
@@ -14,11 +18,11 @@ export const floorsBrowsersJob = {
       run: "sudo apt-get update -qq && sudo apt-get install -y -qq clang lld wabt",
     },
     {
-      name: "Install Playwright browsers and build wasm modules",
+      name: "Install Playwright browser and build wasm modules",
       "working-directory": "floors/js",
       run: sh`
         bun install --frozen-lockfile
-        npx playwright install --with-deps chromium firefox webkit
+        npx playwright install --with-deps \${{ matrix.browser }}
         mkdir -p build
         clang --target=wasm32 -O3 -nostdlib -fno-builtin -Wl,--no-entry -Wl,--export-dynamic -Wl,--import-undefined \
           -Wl,--initial-memory=16777216 wasm/floor.c -o build/floor.wasm
@@ -27,16 +31,14 @@ export const floorsBrowsersJob = {
       `,
     },
     {
-      name: "Run Chromium, Firefox and WebKit Wasm benchmarks",
+      name: "Run ${{ matrix.browser }} Wasm benchmarks",
       "working-directory": "floors/js",
       run: sh`
         TRIALS="\${{ inputs.trials || '3' }}"
-        node run.mjs --suite=browsers --browsers=chromium,firefox,webkit --trials="$TRIALS" --out-dir=results/ci-browsers
-        for f in results/ci-browsers/wasm-chromium.md results/ci-browsers/wasm-firefox.md results/ci-browsers/wasm-webkit.md; do
-          [ -f "$f" ] && cat "$f" >> "$GITHUB_STEP_SUMMARY"
-        done
+        node run.mjs --suite=browsers --browsers=\${{ matrix.browser }} --trials="$TRIALS" --out-dir=results/ci-\${{ matrix.browser }}
+        cat results/ci-\${{ matrix.browser }}/wasm-\${{ matrix.browser }}.md >> "$GITHUB_STEP_SUMMARY"
       `,
     },
-    uploadArtifactStep("floors-browsers", "floors/js/results/ci-browsers"),
+    uploadArtifactStep("floors-browser-${{ matrix.browser }}", "floors/js/results/ci-${{ matrix.browser }}"),
   ],
 };

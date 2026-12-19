@@ -229,8 +229,8 @@ export async function run({ platform, floor, jsstring, tiny, worker, workerUrl }
       onEvent = (d) => { if (typeof d === "number") handler(d); else for (let k = 0; k < d.length; k++) handler(d[k]); };
       w.post({ events: N, batch });
     }).finally(() => { eventMode = false; });
-    await benchAsync(`event.events-100k@${platform}/worker-post-message-per-event`, events(0), { n: 1, unit: "ms/100k", ms: true });
-    await benchAsync(`event.events-100k@${platform}/worker-post-message-batch-1024`, events(1024), { n: 1, unit: "ms/100k", ms: true });
+    await benchAsync(`event.events-100k@${platform}/worker-post-message-per-event`, events(0), { n: 1, unit: "ms/100k", ms: true, samples: 5, warmup: 1 });
+    await benchAsync(`event.events-100k@${platform}/worker-post-message-batch-1024`, events(1024), { n: 1, unit: "ms/100k", ms: true, samples: 7, warmup: 1 });
     w.terminate();
   }
   return { firstInstantiateMs, builtins };

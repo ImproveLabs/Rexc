@@ -44,10 +44,10 @@ function baseRunner() {
 }
 
 function runJsonJob(cmd, argv) {
-  const r = spawnSync(cmd, argv, { cwd: root, env, encoding: "utf8", maxBuffer: 64 << 20, timeout: 30 * 60e3 });
+  const r = spawnSync(cmd, argv, { cwd: root, env, encoding: "utf8", maxBuffer: 64 << 20, timeout: 30 * 60e3, stdio: ["ignore", "pipe", "inherit"] });
   const line = (r.stdout ?? "").trim().split("\n").reverse().find((l) => l.startsWith("{"));
   if (r.status !== 0 || !line) {
-    throw new Error(`${cmd} ${argv.join(" ")} failed (${r.status}):\n${(r.stderr ?? "").slice(-3000)}\n${(r.stdout ?? "").slice(-1000)}`);
+    throw new Error(`${cmd} ${argv.join(" ")} failed (${r.status}):\n${(r.stdout ?? "").slice(-1000)}`);
   }
   return JSON.parse(line);
 }

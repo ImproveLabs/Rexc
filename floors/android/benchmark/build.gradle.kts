@@ -4,6 +4,13 @@ plugins {
     id("androidx.benchmark") version "1.4.1"
 }
 
+val syncSharedKotlin = tasks.register<Sync>("syncSharedKotlin") {
+    from("../kotlin") {
+        include("Model.kt", "N.kt")
+    }
+    into(layout.buildDirectory.dir("generated/shared-kotlin"))
+}
+
 android {
     namespace = "floors.bench"
     compileSdk = 35
@@ -53,10 +60,13 @@ android {
     sourceSets {
         getByName("main") {
             java.srcDirs("../java")
-            kotlin.srcDirs("../kotlin")
-            kotlin.exclude("Main.kt")
+            kotlin.srcDirs(layout.buildDirectory.dir("generated/shared-kotlin"))
         }
     }
+}
+
+tasks.matching { it.name.startsWith("compile") && it.name.contains("Kotlin") }.configureEach {
+    dependsOn(syncSharedKotlin)
 }
 
 dependencies {

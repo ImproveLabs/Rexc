@@ -221,9 +221,16 @@ jobs:
           path: floors/js/results/ci
           if-no-files-found: error
   browsers:
-    name: 'Floors: Browsers (Playwright + mitata)'
+    name: 'Floors: Browser (${{ matrix.browser }})'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        browser:
+          - chromium
+          - firefox
+          - webkit
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -237,29 +244,27 @@ jobs:
           bun-version: 1.4.5
       - name: Install clang, lld and wabt
         run: sudo apt-get update -qq && sudo apt-get install -y -qq clang lld wabt
-      - name: Install Playwright browsers and build wasm modules
+      - name: Install Playwright browser and build wasm modules
         working-directory: floors/js
         run: |
           bun install --frozen-lockfile
-          npx playwright install --with-deps chromium firefox webkit
+          npx playwright install --with-deps ${{ matrix.browser }}
           mkdir -p build
           clang --target=wasm32 -O3 -nostdlib -fno-builtin -Wl,--no-entry -Wl,--export-dynamic -Wl,--import-undefined \
             -Wl,--initial-memory=16777216 wasm/floor.c -o build/floor.wasm
           wat2wasm wasm/jsstring.wat -o build/jsstring.wasm
           wat2wasm wasm/tiny.wat -o build/tiny.wasm
-      - name: Run Chromium, Firefox and WebKit Wasm benchmarks
+      - name: Run ${{ matrix.browser }} Wasm benchmarks
         working-directory: floors/js
         run: |
           TRIALS="${{ inputs.trials || '3' }}"
-          node run.mjs --suite=browsers --browsers=chromium,firefox,webkit --trials="$TRIALS" --out-dir=results/ci-browsers
-          for f in results/ci-browsers/wasm-chromium.md results/ci-browsers/wasm-firefox.md results/ci-browsers/wasm-webkit.md; do
-            [ -f "$f" ] && cat "$f" >> "$GITHUB_STEP_SUMMARY"
-          done
-      - name: Upload floors-browsers
+          node run.mjs --suite=browsers --browsers=${{ matrix.browser }} --trials="$TRIALS" --out-dir=results/ci-${{ matrix.browser }}
+          cat results/ci-${{ matrix.browser }}/wasm-${{ matrix.browser }}.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload floors-browser-${{ matrix.browser }}
         uses: actions/upload-artifact@v7
         with:
-          name: floors-browsers
-          path: floors/js/results/ci-browsers
+          name: floors-browser-${{ matrix.browser }}
+          path: floors/js/results/ci-${{ matrix.browser }}
           if-no-files-found: error
   summary:
     name: 'Floors: Summary'

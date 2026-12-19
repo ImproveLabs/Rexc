@@ -520,8 +520,15 @@ static void* worker_main(void* arg) {
   (void)arg;
   for (;;) {
     // Spin briefly before sleeping so a steady stream does not pay a wake-up per job.
-    for (int i = 0; i < 20000 && atomic_load_explicit(&in_count, memory_order_acquire) == 0; i++)
+    for (int i = 0; i < 20000 && atomic_load_explicit(&in_count, memory_order_acquire) == 0; i++) {
+#if defined(__aarch64__)
       __asm__ volatile("yield");
+#elif defined(__x86_64__)
+      __asm__ volatile("pause");
+#else
+      atomic_signal_fence(memory_order_seq_cst);
+#endif
+    }
     pthread_mutex_lock(&in_lock);
     while (!in_head) {
       worker_sleeping = true;
