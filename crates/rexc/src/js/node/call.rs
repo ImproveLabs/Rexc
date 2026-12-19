@@ -13,11 +13,14 @@ pub(super) struct NodeCall {
     pub method: u32,
     pub args: *const napi_value,
     pub count: usize,
-    /// Output spans of `string` borrow this until the next table operation.
+    /// Uninitialized inline buffer for single-pass string reads <= 255 bytes (avoids heap Vec alloc and 2-pass N-API probe).
+    pub inline_scratch: std::mem::MaybeUninit<[u8; 256]>,
+    /// Heap fallback for string reads > 255 bytes.
     pub scratch: Vec<u8>,
 }
 
 impl NodeCall {
+    #[inline]
     pub fn new(env: napi_env, scope: &Scope, args: &[napi_value]) -> Self {
         Self {
             env,
@@ -27,6 +30,7 @@ impl NodeCall {
             method: 0,
             args: args.as_ptr(),
             count: args.len(),
+            inline_scratch: std::mem::MaybeUninit::uninit(),
             scratch: Vec::new(),
         }
     }

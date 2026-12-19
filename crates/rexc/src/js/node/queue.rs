@@ -136,12 +136,18 @@ unsafe extern "C" fn drain(env: napi_env, _: napi_value, _: *mut c_void, _: *mut
     }
     let Some(scope) = Scope::get(env) else { return };
     let batch = scope.queue.take();
-    let mut events = batch.into_iter();
-    for mut event in events.by_ref() {
-        if scope.closed.get() {
-            break;
+    let mut events = batch.into_iter().peekable();
+    while events.peek().is_some() && !scope.closed.get() {
+        let mut handles = std::ptr::null_mut();
+        sys::napi_open_handle_scope(env, &mut handles);
+        for _ in 0..256 {
+            if scope.closed.get() {
+                break;
+            }
+            let Some(mut event) = events.next() else { break };
+            let _ = catch_unwind(AssertUnwindSafe(|| scope.deliver(&mut event)));
         }
-        let _ = catch_unwind(AssertUnwindSafe(|| scope.deliver(&mut event)));
+        sys::napi_close_handle_scope(env, handles);
     }
     drop(events);
 }

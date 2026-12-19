@@ -83,39 +83,60 @@ unsafe extern "C" fn kind(raw: Raw, h: Handle) -> u8 {
 
 unsafe extern "C" fn number(raw: Raw, h: Handle, result: *mut f64) -> bool {
     let c = NodeCall::from(raw);
-    type_of(c.env, value(h)) == Some(ValueType::napi_number) && ok(sys::napi_get_value_double(c.env, value(h), result))
+    ok(sys::napi_get_value_double(c.env, value(h), result))
 }
 
 unsafe extern "C" fn boolean(raw: Raw, h: Handle, result: *mut bool) -> bool {
     let c = NodeCall::from(raw);
-    type_of(c.env, value(h)) == Some(ValueType::napi_boolean) && ok(sys::napi_get_value_bool(c.env, value(h), result))
+    ok(sys::napi_get_value_bool(c.env, value(h), result))
 }
 
 unsafe extern "C" fn bigint(raw: Raw, h: Handle, result: *mut u64) -> bool {
     let c = NodeCall::from(raw);
     let mut lossless = false;
-    type_of(c.env, value(h)) == Some(ValueType::napi_bigint)
-        && ok(sys::napi_get_value_bigint_uint64(c.env, value(h), result, &mut lossless))
-        && lossless
+    ok(sys::napi_get_value_bigint_uint64(c.env, value(h), result, &mut lossless)) && lossless
 }
 
-/// UTF-8 into the call's scratch buffer. Node-API replaces lone surrogates, as the Hermes path decodes them.
+/// UTF-8 into the call's inline stack buffer (single N-API call for strings <= 255 bytes), spilling to `c.scratch`
+/// only for longer strings. Node-API replaces lone surrogates, as the Hermes path decodes them.
 unsafe extern "C" fn read_string(raw: Raw, h: Handle, result: *mut Span, wide: *mut bool) -> bool {
     let c = NodeCall::from(raw);
-    if type_of(c.env, value(h)) != Some(ValueType::napi_string) {
+    let val = value(h);
+    let buf_ptr = c.inline_scratch.as_mut_ptr().cast::<u8>();
+    const INLINE_CAP: usize = 256;
+    let mut written = 0usize;
+    let status = sys::napi_get_value_string_utf8(
+        c.env,
+        val,
+        buf_ptr.cast(),
+        INLINE_CAP,
+        &mut written,
+    );
+    if !ok(status) {
         return false;
     }
-    let mut len = 0;
-    if !ok(sys::napi_get_value_string_utf8(c.env, value(h), std::ptr::null_mut(), 0, &mut len)) {
+    if written < INLINE_CAP - 1 {
+        *result = Span { data: buf_ptr, len: written };
+        *wide = false;
+        return true;
+    }
+    // Probe full length if the string filled the inline buffer.
+    let mut len = 0usize;
+    if !ok(sys::napi_get_value_string_utf8(c.env, val, std::ptr::null_mut(), 0, &mut len)) {
         return false;
+    }
+    if len == written {
+        *result = Span { data: buf_ptr, len: written };
+        *wide = false;
+        return true;
     }
     c.scratch.clear();
     c.scratch.resize(len + 1, 0);
-    let mut written = 0;
-    if !ok(sys::napi_get_value_string_utf8(c.env, value(h), c.scratch.as_mut_ptr().cast(), len + 1, &mut written)) {
+    let mut full = 0usize;
+    if !ok(sys::napi_get_value_string_utf8(c.env, val, c.scratch.as_mut_ptr().cast(), len + 1, &mut full)) {
         return false;
     }
-    *result = Span { data: c.scratch.as_ptr(), len: written };
+    *result = Span { data: c.scratch.as_ptr(), len: full };
     *wide = false;
     true
 }
@@ -168,16 +189,14 @@ unsafe extern "C" fn length(raw: Raw, h: Handle, result: *mut usize) -> bool {
 
 unsafe extern "C" fn numbers(raw: Raw, h: Handle, dest: *mut f64, len: usize, invalid: *mut Handle) -> bool {
     let c = NodeCall::from(raw);
+    let arr = value(h);
     for index in 0..len {
         let mut element = std::ptr::null_mut();
-        if !ok(sys::napi_get_element(c.env, value(h), index as u32, &mut element)) {
-            return false;
-        }
-        if type_of(c.env, element) != Some(ValueType::napi_number) {
-            *invalid = handle(element);
+        if !ok(sys::napi_get_element(c.env, arr, index as u32, &mut element)) {
             return false;
         }
         if !ok(sys::napi_get_value_double(c.env, element, dest.add(index))) {
+            *invalid = handle(element);
             return false;
         }
     }

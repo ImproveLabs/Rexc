@@ -119,21 +119,21 @@ impl Scope {
             return;
         }
         let env = self.env;
-        let mut handles = std::ptr::null_mut();
-        unsafe { sys::napi_open_handle_scope(env, &mut handles) };
         let mut call = NodeCall::new(env, self, &[]);
         call.target = event.id;
         call.method = event.method;
         let result = unsafe { (job.run)(job.payload.data, &API, call.raw()) };
-        let failure = take_exception(env)
-            .or_else(|| result.is_null().then(|| error(env, "ERR_REXC_JS", "invalid Rexc result")));
+        let failure = if result.is_null() {
+            Some(take_exception(env).unwrap_or_else(|| error(env, "ERR_REXC_JS", "invalid Rexc result")))
+        } else {
+            take_exception(env)
+        };
         match failure {
             Some(failure) if event.listener => self.report(failure),
             Some(failure) => self.settle(event.id, failure, true),
             None if !event.listener => self.settle(event.id, super::call::value(result), false),
             None => {}
         }
-        unsafe { sys::napi_close_handle_scope(env, handles) };
     }
 
     /// A listener threw. Without a reporter, the exception is uncaught, as in an EventEmitter listener.

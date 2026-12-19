@@ -288,6 +288,21 @@ extension Float: RexcNodeRepresentable {
 extension String: RexcNodeRepresentable {
   @inlinable
   public static func _rexcNodeDecode(_ value: OpaquePointer, _ env: OpaquePointer) throws(RexcNodeError) -> String {
+    // Single-pass stack read for strings <= 255 UTF-8 bytes (avoids 2-pass N-API probe).
+    var inlineWritten = 0
+    var inlineStatus = napi_ok
+    let inlineStr: String? = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { buf in
+      inlineStatus = buf.withMemoryRebound(to: CChar.self) {
+        napi_get_value_string_utf8(env, value, $0.baseAddress, 256, &inlineWritten)
+      }
+      guard inlineStatus == napi_ok else { return nil }
+      if inlineWritten < 255 {
+        return inlineWritten == 0 ? "" : String(decoding: buf[..<inlineWritten], as: UTF8.self)
+      }
+      return nil
+    }
+    if inlineStatus != napi_ok { throw castError("a string") }
+    if let inlineStr { return inlineStr }
     var length = 0
     guard napi_get_value_string_utf8(env, value, nil, 0, &length) == napi_ok else { throw castError("a string") }
     if length == 0 { return "" }
@@ -307,7 +322,11 @@ extension String: RexcNodeRepresentable {
     var text = self
     var value: OpaquePointer?
     let status = text.withUTF8 { bytes in
-      napi_create_string_utf8(env, UnsafeRawPointer(bytes.baseAddress)?.assumingMemoryBound(to: CChar.self), bytes.count, &value)
+      let ptr = UnsafeRawPointer(bytes.baseAddress)?.assumingMemoryBound(to: CChar.self)
+      if _rexcIsASCII(bytes) {
+        return napi_create_string_latin1(env, ptr, bytes.count, &value)
+      }
+      return napi_create_string_utf8(env, ptr, bytes.count, &value)
     }
     try made(env, status)
     return value!
@@ -556,5 +575,26 @@ public struct RexcNodeObject {
   public func set<T: RexcNodeRepresentable>(_ name: StaticString, _ field: T) throws(RexcNodeError) {
     let encoded = try field._rexcNodeEncode(env)
     try made(env, napi_set_named_property(env, value, UnsafeRawPointer(name.utf8Start).assumingMemoryBound(to: CChar.self), encoded))
+  }
+
+  /// Constructs a JS record object in one call via a per-env cached JS literal factory, preserving a monomorphic
+  /// hidden class and avoiding N separate `napi_set_named_property` calls.
+  @inlinable
+  public static func makeRecord<T>(
+    _ env: OpaquePointer,
+    _ type: T.Type,
+    fields: StaticString,
+    count: Int,
+    _ fill: (UnsafeMutableBufferPointer<OpaquePointer?>) throws(RexcNodeError) -> Void
+  ) throws(RexcNodeError) -> OpaquePointer {
+    let factory = try _rexcNodeRecordFactory(env, ObjectIdentifier(type), fields)
+    return try withUnsafeTemporaryAllocation(of: OpaquePointer?.self, capacity: count) { args throws(RexcNodeError) in
+      try fill(args)
+      var undefined: OpaquePointer?
+      napi_get_undefined(env, &undefined)
+      var result: OpaquePointer?
+      try made(env, napi_call_function(env, undefined, factory, count, args.baseAddress, &result))
+      return result!
+    }
   }
 }

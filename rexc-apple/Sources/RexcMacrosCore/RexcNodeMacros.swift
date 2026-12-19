@@ -148,9 +148,20 @@ func rexcNodeRecordExtension(_ record: RexcRecordModel, type: some TypeSyntaxPro
   let reads = record.fields.map { field in
     "self.\(field.name) = try object.field(\(stringLiteral(withoutBackticks(field.name))), (\(field.type)).self, hasDefault: \(field.hasDefault))"
   }.joined(separator: "\n")
-  let writes = record.fields.map { field in
-    "try object.set(\(stringLiteral(withoutBackticks(field.name))), self.\(field.name))"
-  }.joined(separator: "\n")
+  let encodeBody: String
+  if record.fields.isEmpty {
+    encodeBody = "try RexcNodeObject(env, record: \(stringLiteral(record.name))).value"
+  } else {
+    let fieldNames = record.fields.map { withoutBackticks($0.name) }.joined(separator: ",")
+    let fills = record.fields.enumerated().map { idx, field in
+      "args[\(idx)] = try self.\(field.name)._rexcNodeEncode(env)"
+    }.joined(separator: "\n")
+    encodeBody = """
+      try RexcNodeObject.makeRecord(env, Self.self, fields: \(stringLiteral(fieldNames)), count: \(record.fields.count)) { args throws(RexcNodeError) in
+      \(fills)
+      }
+      """
+  }
   return DeclSyntax(
     """
     extension \(type.trimmed): RexcNodeRepresentable {
@@ -162,9 +173,7 @@ func rexcNodeRecordExtension(_ record: RexcRecordModel, type: some TypeSyntaxPro
         try Self(_rexcNode: RexcNodeObject(value, env, record: \(literal: record.name)))
       }
       nonisolated public func _rexcNodeEncode(_ env: OpaquePointer) throws(RexcNodeError) -> OpaquePointer {
-        let object = try RexcNodeObject(env, record: \(literal: record.name))
-        \(raw: writes)
-        return object.value
+        \(raw: encodeBody)
       }
       #endif
     }

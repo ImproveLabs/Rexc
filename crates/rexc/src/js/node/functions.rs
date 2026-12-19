@@ -113,12 +113,12 @@ unsafe fn call_member(env: napi_env, info: sys::napi_callback_info) -> napi_valu
         return scope.begin(member, &mut call);
     }
     let result = (member.invoke)(&API, call.raw());
+    if !result.is_null() {
+        return super::call::value(result);
+    }
     if pending(env) {
         return std::ptr::null_mut();
     }
-    if result.is_null() {
-        throw(env, "ERR_REXC_ABI", "incompatible Rexc JS table");
-        return std::ptr::null_mut();
-    }
-    super::call::value(result)
+    throw(env, "ERR_REXC_ABI", "incompatible Rexc JS table");
+    std::ptr::null_mut()
 }

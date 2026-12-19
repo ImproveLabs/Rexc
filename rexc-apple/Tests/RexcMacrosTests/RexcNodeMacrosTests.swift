@@ -117,10 +117,10 @@ struct RexcNodeMacrosTests {
           try Self(_rexcNode: RexcNodeObject(value, env, record: "Point"))
         }
         nonisolated public func _rexcNodeEncode(_ env: OpaquePointer) throws(RexcNodeError) -> OpaquePointer {
-          let object = try RexcNodeObject(env, record: "Point")
-          try object.set("x", self.x)
-          try object.set("extension", self.`extension`)
-          return object.value
+          try RexcNodeObject.makeRecord(env, Self.self, fields: "x,extension", count: 2) { args throws(RexcNodeError) in
+            args[0] = try self.x._rexcNodeEncode(env)
+            args[1] = try self.`extension`._rexcNodeEncode(env)
+          }
         }
         #endif
       }
