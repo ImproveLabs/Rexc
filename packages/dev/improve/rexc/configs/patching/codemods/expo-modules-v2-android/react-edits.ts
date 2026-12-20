@@ -173,7 +173,7 @@ export const REACT_EDITS: AnchoredEdits = {
             "target_compile_options(rexc-core PRIVATE\n" +
             "        ${EXPO_MODULES_V2_WARNINGS}\n" +
             "        $<$<NOT:$<CONFIG:Debug>>:-O3 -flto=thin>\n" +
-            "        -fno-exceptions -fno-rtti\n" +
+            "        -fno-rtti\n" +
             "        $<$<BOOL:${ANDROID}>:-fno-emulated-tls>\n" +
             ")\n" +
             "target_link_libraries(rexc-core PRIVATE log)\n" +

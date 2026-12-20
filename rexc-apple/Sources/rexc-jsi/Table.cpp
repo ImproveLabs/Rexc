@@ -145,13 +145,12 @@ Handle make_record(Call* c, size_t* slot, const Span* keySpans, size_t keysLen, 
                    size_t len) {
   auto& rt = c->rt;
   if (keysLen == 0) return c->keep(Object(rt));
-  std::atomic_ref<size_t> slotRef(*slot);
-  size_t id = slotRef.load(std::memory_order_relaxed);
+  size_t id = __atomic_load_n(slot, __ATOMIC_RELAXED);
   if (id == 0) {
     static std::atomic<size_t> nextRecordSlot{1};
     size_t candidate = nextRecordSlot.fetch_add(1, std::memory_order_relaxed);
     size_t expected = 0;
-    if (slotRef.compare_exchange_strong(expected, candidate, std::memory_order_relaxed)) {
+    if (__atomic_compare_exchange_n(slot, &expected, candidate, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
       id = candidate;
     } else {
       id = expected;

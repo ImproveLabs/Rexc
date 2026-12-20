@@ -3184,7 +3184,7 @@ index 4931ec0..a7f4689 100644
      include("expo-modules-v2-react/**", "CMakeLists.txt")
    }
 diff --git a/react/src/main/cpp/CMakeLists.txt b/react/src/main/cpp/CMakeLists.txt
-index 50e38f9..a6318be 100644
+index 50e38f9..e5bcb83 100644
 --- a/react/src/main/cpp/CMakeLists.txt
 +++ b/react/src/main/cpp/CMakeLists.txt
 @@ -24,6 +24,26 @@ set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
@@ -3273,7 +3273,7 @@ index 50e38f9..a6318be 100644
 +target_compile_options(rexc-core PRIVATE
 +        ${EXPO_MODULES_V2_WARNINGS}
 +        $<$<NOT:$<CONFIG:Debug>>:-O3 -flto=thin>
-+        -fno-exceptions -fno-rtti
++        -fno-rtti
 +        $<$<BOOL:${ANDROID}>:-fno-emulated-tls>
 +)
 +target_link_libraries(rexc-core PRIVATE log)
