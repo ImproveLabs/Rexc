@@ -42,7 +42,7 @@ macro_rules! scalar {
         })*
     };
 }
-scalar!((), bool, i8, i16, i32, i64, u8, u16, u32, u64, f32, f64, str, String, crate::Url, crate::Date);
+scalar!((), bool, i8, i16, i32, i64, u8, u16, u32, u64, f32, f64, str, String, crate::Url, crate::Date, crate::JsonValue);
 
 macro_rules! container {
     ($($ty:ty),*) => {
@@ -51,7 +51,7 @@ macro_rules! container {
         })*
     };
 }
-container!(Vec<T>, [T], Option<T>, std::collections::HashMap<String,T>);
+container!(Vec<T>, [T], Option<T>, std::collections::HashMap<String,T>, crate::JsOption<T>, crate::OrderedMap<T>);
 
 macro_rules! pointer {
     ($($ty:ty),*) => {
