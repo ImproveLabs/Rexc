@@ -15,6 +15,36 @@ fn recursive_fields_retain_their_binary_codec() {
     assert_eq!(rexc::wire::Text::of::<Tree>(), "Tree{children:[Tree],number:u32}");
 }
 
+#[derive(Debug, PartialEq, rexc::Record)]
+pub struct InherentCollision {
+    pub label: String,
+    pub value: u32,
+}
+
+impl InherentCollision {
+    pub const MIN_WIRE_SIZE: usize = 999;
+
+    pub fn encode(&self) -> Vec<u8> {
+        vec![self.value as u8]
+    }
+
+    pub fn decode(_bytes: &[u8]) -> Self {
+        Self { label: "inherent".into(), value: 0 }
+    }
+}
+
+#[test]
+fn record_list_codec_ignores_inherent_encode_and_decode_methods() {
+    let items = vec![
+        InherentCollision { label: "a".into(), value: 1 },
+        InherentCollision { label: "bb".into(), value: 2 },
+    ];
+    let mut writer = rexc::Writer::new();
+    rexc::Encode::encode(&items, &mut writer);
+    let decoded: Vec<InherentCollision> = rexc::decode_all(&writer.into_bytes()).unwrap();
+    assert_eq!(decoded, items);
+}
+
 #[path = "fixtures/platform_fields.rs"]
 mod platform_fields;
 

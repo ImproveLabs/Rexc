@@ -92,7 +92,7 @@ pub fn expand(input: &DeriveInput, kind: Derive) -> syn::Result<TokenStream> {
                             }
                             out.put_count(items.len());
                             for item in items {
-                                item.encode(out);
+                                <Self as rexc::Encode>::encode(item, out);
                             }
                         }
                     }
@@ -134,15 +134,15 @@ pub fn expand(input: &DeriveInput, kind: Derive) -> syn::Result<TokenStream> {
                             }
                             let mut out = Vec::with_capacity(count);
                             for _ in 0..count {
-                                out.push(Self::decode(input)?);
+                                out.push(<Self as rexc::Decode>::decode(input)?);
                             }
                             Ok(out)
                         } else {
                             let count = input.count()?;
-                            let cap = count.min(input.remaining() / Self::MIN_WIRE_SIZE.max(1));
+                            let cap = count.min(input.remaining() / <Self as rexc::Decode>::MIN_WIRE_SIZE.max(1));
                             let mut out = Vec::with_capacity(cap);
                             for _ in 0..count {
-                                out.push(Self::decode(input)?);
+                                out.push(<Self as rexc::Decode>::decode(input)?);
                             }
                             Ok(out)
                         }
