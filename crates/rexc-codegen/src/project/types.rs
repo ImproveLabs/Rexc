@@ -11,7 +11,11 @@ use std::path::{Path, PathBuf};
 pub(super) fn names(ty: &TypeRef, out: &mut Vec<String>) {
     match ty {
         TypeRef::Named(name) => out.push(name.clone()),
-        TypeRef::Optional(inner) | TypeRef::List(inner) | TypeRef::Map(inner) => names(inner, out),
+        TypeRef::Optional(inner)
+        | TypeRef::List(inner)
+        | TypeRef::Map(inner)
+        | TypeRef::JsOption(inner)
+        | TypeRef::OrderedMap(inner) => names(inner, out),
         TypeRef::Closure { parameters, result, .. } => {
             parameters.iter().for_each(|p| names(p, out));
             names(result, out);

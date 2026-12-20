@@ -50,6 +50,9 @@ pub enum Shape {
     Optional(Box<Shape>),
     Array(Box<Shape>),
     Dictionary(Box<Shape>),
+    JsOption(Box<Shape>),
+    OrderedMap(Box<Shape>),
+    JsonValue,
     Named(String),
 }
 
@@ -58,7 +61,11 @@ impl Shape {
     pub fn names(&self, out: &mut Vec<String>) {
         match self {
             Shape::Named(name) => out.push(name.clone()),
-            Shape::Optional(inner) | Shape::Array(inner) | Shape::Dictionary(inner) => inner.names(out),
+            Shape::Optional(inner)
+            | Shape::Array(inner)
+            | Shape::Dictionary(inner)
+            | Shape::JsOption(inner)
+            | Shape::OrderedMap(inner) => inner.names(out),
             _ => {}
         }
     }
@@ -277,6 +284,9 @@ pub fn shape(ty: &Type) -> Result<Shape> {
                 .help("pass the listener separately to a Rust module or object method"))
         }
         "Option" => Shape::Optional(Box::new(shape(argument(0)?)?)),
+        "JsOption" => Shape::JsOption(Box::new(shape(argument(0)?)?)),
+        "OrderedMap" => Shape::OrderedMap(Box::new(shape(argument(0)?)?)),
+        "JsonValue" => Shape::JsonValue,
         "Vec" => match shape(argument(0)?)? {
             Shape::Scalar("u8") => Shape::Data,
             element => Shape::Array(Box::new(element)),

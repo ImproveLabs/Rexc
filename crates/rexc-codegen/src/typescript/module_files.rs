@@ -100,7 +100,11 @@ pub(super) fn reachable_names(krate: &Crate<'_>, mut pending: Vec<String>) -> BT
 pub(crate) fn type_names(ty: &TypeRef, out: &mut Vec<String>) {
     match ty {
         TypeRef::Named(name) => out.push(name.clone()),
-        TypeRef::Optional(inner) | TypeRef::List(inner) | TypeRef::Map(inner) => type_names(inner, out),
+        TypeRef::Optional(inner)
+        | TypeRef::List(inner)
+        | TypeRef::Map(inner)
+        | TypeRef::JsOption(inner)
+        | TypeRef::OrderedMap(inner) => type_names(inner, out),
         TypeRef::Closure { parameters, result, .. } => {
             parameters.iter().for_each(|p| type_names(p, out));
             type_names(result, out);
@@ -263,6 +267,9 @@ pub(crate) fn ts_type(ty: &TypeRef, used: &mut BTreeSet<String>, inputs: Option<
         TypeRef::Optional(inner) => format!("{} | null", ts_type(inner, used, inputs)),
         TypeRef::List(inner) => list(&ts_type(inner, used, inputs)),
         TypeRef::Map(inner) => format!("Record<string, {}>", ts_type(inner, used, inputs)),
+        TypeRef::JsOption(inner) => format!("{} | null | undefined", ts_type(inner, used, inputs)),
+        TypeRef::OrderedMap(inner) => format!("Record<string, {}>", ts_type(inner, used, inputs)),
+        TypeRef::JsonValue => "(boolean | number | string | null | undefined | unknown[] | { [key: string]: unknown })".to_string(),
         TypeRef::Named(name) => {
             used.insert(inputs.unwrap_or(name).to_string());
             inputs.map_or_else(|| name.clone(), |namespace| format!("{namespace}.{name}"))
@@ -298,6 +305,10 @@ pub(crate) fn shape(shape: &Shape, in_union: bool) -> String {
         // TypeScript permits recursion through a literal index signature, but not through a mapped type alias.
         Shape::Dictionary(inner) if in_union => format!("{{ [key: string]: {} }}", self::shape(inner, in_union)),
         Shape::Dictionary(inner) => format!("Record<string, {}>", self::shape(inner, in_union)),
+        Shape::JsOption(inner) => format!("{} | null | undefined", self::shape(inner, in_union)),
+        Shape::OrderedMap(inner) if in_union => format!("{{ [key: string]: {} }}", self::shape(inner, in_union)),
+        Shape::OrderedMap(inner) => format!("Record<string, {}>", self::shape(inner, in_union)),
+        Shape::JsonValue => "(boolean | number | string | null | undefined | unknown[] | { [key: string]: unknown })".to_string(),
         Shape::Named(name) => name.clone(),
     }
 }
@@ -305,7 +316,11 @@ pub(crate) fn shape(shape: &Shape, in_union: bool) -> String {
 pub(crate) fn i64_shape(shape: &Shape) -> bool {
     match shape {
         Shape::Scalar("i64") => true,
-        Shape::Optional(inner) | Shape::Array(inner) | Shape::Dictionary(inner) => i64_shape(inner),
+        Shape::Optional(inner)
+        | Shape::Array(inner)
+        | Shape::Dictionary(inner)
+        | Shape::JsOption(inner)
+        | Shape::OrderedMap(inner) => i64_shape(inner),
         _ => false,
     }
 }

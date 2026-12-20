@@ -48,13 +48,17 @@ fn convert(krate: &Crate<'_>, op: &str, ty: &Shape, var: &str) -> Option<String>
                 Some(format!("{var}.map((item) => {value})"))
             }
         }
-        Shape::Dictionary(t) => {
+        Shape::Dictionary(t) | Shape::OrderedMap(t) => {
             let value = convert(krate, op, t, "item")?;
             if op == "encode" {
                 Some(format!("rexcWebEncode.map({var}, (item) => {value})"))
             } else {
                 Some(format!("Object.fromEntries(Object.entries({var}).map(([key, item]) => [key, {value}]))"))
             }
+        }
+        Shape::JsOption(t) => {
+            let value = convert(krate, op, t, var)?;
+            Some(format!("({var} === undefined ? undefined : {var} === null ? null : {value})"))
         }
         _ => None,
     }
@@ -85,7 +89,10 @@ pub(super) fn helpers(
     let needs_encoder = module.functions.iter().flat_map(|f| &f.parameters).any(|p| {
         p.ty.any(&|t| match t {
             rexc_decl::TypeRef::Named(name) => !krate.is_object(name) && has_handles(krate, name),
-            rexc_decl::TypeRef::Map(inner) | rexc_decl::TypeRef::List(inner) => {
+            rexc_decl::TypeRef::Map(inner)
+            | rexc_decl::TypeRef::OrderedMap(inner)
+            | rexc_decl::TypeRef::JsOption(inner)
+            | rexc_decl::TypeRef::List(inner) => {
                 super::web_codec::contains_object(krate, inner)
             }
             _ => false,

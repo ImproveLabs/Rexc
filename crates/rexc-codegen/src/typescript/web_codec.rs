@@ -35,6 +35,13 @@ pub fn decode_output(krate: &Crate<'_>, ty: &TypeRef, used: &mut BTreeSet<String
             let value = decode_output(krate, inner, used)?;
             format!("Object.fromEntries(Object.entries(__out as Record<string, unknown>).map(([key, __out]) => [key, {value}]))")
         }
+        TypeRef::JsOption(inner) if contains_object(krate, inner) => {
+            format!("(__out === undefined ? undefined : __out === null ? null : {})", decode_output(krate, inner, used)?)
+        }
+        TypeRef::OrderedMap(inner) if contains_object(krate, inner) => {
+            let value = decode_output(krate, inner, used)?;
+            format!("Object.fromEntries(Object.entries(__out as Record<string, unknown>).map(([key, __out]) => [key, {value}]))")
+        }
         TypeRef::Unit => "undefined".to_string(),
         TypeRef::Buffer => "(__out as Uint8Array)".to_string(),
         TypeRef::Activity | TypeRef::SharedRef => {
@@ -70,6 +77,13 @@ pub fn encode_type(krate: &Crate<'_>, ty: &TypeRef, var: &str) -> Result<String,
             Ok(format!("rexcWebEncode.list({var}, (item) => {})", encode_type(krate, inner, "item")?))
         }
         TypeRef::Map(inner) if contains_object(krate, inner) => {
+            let value = encode_type(krate, inner, "item")?;
+            Ok(format!("rexcWebEncode.map({var}, (item) => {value})"))
+        }
+        TypeRef::JsOption(inner) if contains_object(krate, inner) => {
+            Ok(format!("({var} === undefined ? undefined : {var} === null ? null : {})", encode_type(krate, inner, var)?))
+        }
+        TypeRef::OrderedMap(inner) if contains_object(krate, inner) => {
             let value = encode_type(krate, inner, "item")?;
             Ok(format!("rexcWebEncode.map({var}, (item) => {value})"))
         }

@@ -580,3 +580,141 @@ impl<T: JsArg> JsArg for HashMap<String, T> {
         write_map(self, T::to_export)
     }
 }
+
+impl<T: JsArg> JsArg for crate::JsOption<T> {
+    fn from_js(value: &JsValue) -> Result<Self> {
+        if value.is_undefined() {
+            Ok(crate::JsOption::Undefined)
+        } else if value.is_null() {
+            Ok(crate::JsOption::Null)
+        } else {
+            T::from_js(value).map(crate::JsOption::Value)
+        }
+    }
+    fn to_js_value(&self) -> JsValue {
+        match self {
+            crate::JsOption::Undefined => JsValue::UNDEFINED,
+            crate::JsOption::Null => JsValue::NULL,
+            crate::JsOption::Value(v) => v.to_js_value(),
+        }
+    }
+    fn from_export(value: &JsValue) -> Result<Self> {
+        if value.is_undefined() {
+            Ok(crate::JsOption::Undefined)
+        } else if value.is_null() {
+            Ok(crate::JsOption::Null)
+        } else {
+            T::from_export(value).map(crate::JsOption::Value)
+        }
+    }
+    fn to_export(&self) -> Result<JsValue> {
+        match self {
+            crate::JsOption::Undefined => Ok(JsValue::UNDEFINED),
+            crate::JsOption::Null => Ok(JsValue::NULL),
+            crate::JsOption::Value(v) => v.to_export(),
+        }
+    }
+}
+
+fn read_ordered_map<T>(value: &JsValue, read: fn(&JsValue) -> Result<T>) -> Result<crate::OrderedMap<T>> {
+    let object = as_object(value)?;
+    let mut entries = Vec::new();
+    for key in Object::keys(&object).iter() {
+        let key = read_string(&key)?;
+        let item = read_field(&object, &key, read)?;
+        entries.push((key, item));
+    }
+    Ok(crate::OrderedMap::from_vec(entries))
+}
+
+fn write_ordered_map<T>(map: &crate::OrderedMap<T>, write: fn(&T) -> Result<JsValue>) -> Result<JsValue> {
+    // Define own properties even for a dictionary key named __proto__, preserving insertion order.
+    let entries = Array::new();
+    for (key, value) in map.iter() {
+        entries.push(&Array::of2(&write_string(key), &write(value)?));
+    }
+    Object::from_entries(&entries).map(Into::into).map_err(|_| bad_arg("invalid ordered map entries"))
+}
+
+impl<T: JsArg> JsArg for crate::OrderedMap<T> {
+    fn from_js(value: &JsValue) -> Result<Self> {
+        read_ordered_map(value, T::from_js)
+    }
+    fn to_js_value(&self) -> JsValue {
+        write_ordered_map(self, |v| Ok(v.to_js_value())).expect("Rexc ordered map entries")
+    }
+    fn from_export(value: &JsValue) -> Result<Self> {
+        read_ordered_map(value, T::from_export)
+    }
+    fn to_export(&self) -> Result<JsValue> {
+        write_ordered_map(self, T::to_export)
+    }
+}
+
+fn read_json_value(value: &JsValue, depth: usize) -> Result<crate::JsonValue> {
+    if depth > 128 {
+        return Err(bad_arg("JsonValue nesting exceeds maximum depth"));
+    }
+    if value.is_undefined() {
+        Ok(crate::JsonValue::Undefined)
+    } else if value.is_null() {
+        Ok(crate::JsonValue::Null)
+    } else if let Some(b) = value.as_bool() {
+        Ok(crate::JsonValue::Bool(b))
+    } else if let Some(n) = value.as_f64() {
+        Ok(crate::JsonValue::Number(n))
+    } else if let Some(s) = value.as_string() {
+        Ok(crate::JsonValue::String(s))
+    } else if Array::is_array(value) {
+        let array = Array::from(value);
+        let mut items = Vec::with_capacity(array.length() as usize);
+        for item in array.iter() {
+            items.push(read_json_value(&item, depth + 1)?);
+        }
+        Ok(crate::JsonValue::Array(items))
+    } else if value.is_object() {
+        let object = Object::from(value.clone());
+        let mut entries = Vec::new();
+        for key in Object::keys(&object).iter() {
+            let key = read_string(&key)?;
+            let item = read_json_value(&object_get(&object, &key)?, depth + 1)?;
+            entries.push((key, item));
+        }
+        Ok(crate::JsonValue::Object(crate::OrderedMap::from_vec(entries)))
+    } else {
+        Err(bad_arg(format!("expected JSON value, got {}", js_kind(value))))
+    }
+}
+
+fn write_json_value(value: &crate::JsonValue) -> Result<JsValue> {
+    match value {
+        crate::JsonValue::Undefined => Ok(JsValue::UNDEFINED),
+        crate::JsonValue::Null => Ok(JsValue::NULL),
+        crate::JsonValue::Bool(b) => Ok(JsValue::from_bool(*b)),
+        crate::JsonValue::Number(n) => Ok(JsValue::from_f64(*n)),
+        crate::JsonValue::String(s) => Ok(write_string(s)),
+        crate::JsonValue::Array(items) => {
+            let array = Array::new();
+            for item in items {
+                array.push(&write_json_value(item)?);
+            }
+            Ok(array.into())
+        }
+        crate::JsonValue::Object(map) => write_ordered_map(map, write_json_value),
+    }
+}
+
+impl JsArg for crate::JsonValue {
+    fn from_js(value: &JsValue) -> Result<Self> {
+        read_json_value(value, 0)
+    }
+    fn to_js_value(&self) -> JsValue {
+        write_json_value(self).expect("Rexc JsonValue")
+    }
+    fn from_export(value: &JsValue) -> Result<Self> {
+        read_json_value(value, 0)
+    }
+    fn to_export(&self) -> Result<JsValue> {
+        write_json_value(self)
+    }
+}

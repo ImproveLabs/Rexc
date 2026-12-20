@@ -236,6 +236,9 @@ pub enum TypeRef {
     Optional(Box<TypeRef>),
     List(Box<TypeRef>),
     Map(Box<TypeRef>),
+    JsOption(Box<TypeRef>),
+    OrderedMap(Box<TypeRef>),
+    JsonValue,
     /// A record, enum or union some Rexc derive declares.
     Named(String),
     Buffer,
@@ -253,7 +256,11 @@ impl TypeRef {
     pub fn any(&self, pred: &dyn Fn(&TypeRef) -> bool) -> bool {
         pred(self)
             || match self {
-                TypeRef::Optional(inner) | TypeRef::List(inner) | TypeRef::Map(inner) => inner.any(pred),
+                TypeRef::Optional(inner)
+                | TypeRef::List(inner)
+                | TypeRef::Map(inner)
+                | TypeRef::JsOption(inner)
+                | TypeRef::OrderedMap(inner) => inner.any(pred),
                 TypeRef::Closure { parameters, result, .. } => {
                     parameters.iter().any(|p| p.any(pred)) || result.any(pred)
                 }
@@ -1032,6 +1039,13 @@ pub(crate) fn type_ref(ty: &Type, position: Position) -> Result<TypeRef> {
             }
             TypeRef::Optional(Box::new(type_ref(inner, inner_position)?))
         }
+        "JsOption" if bare || rexc => {
+            TypeRef::JsOption(Box::new(type_ref(argument(0)?, Position::Nested)?))
+        }
+        "OrderedMap" if bare || rexc => {
+            TypeRef::OrderedMap(Box::new(type_ref(argument(0)?, Position::Nested)?))
+        }
+        "JsonValue" if bare || rexc => TypeRef::JsonValue,
         "Vec" if bare => {
             owned_parameter("&[T]")?;
             match type_ref(argument(0)?, Position::Nested)? {

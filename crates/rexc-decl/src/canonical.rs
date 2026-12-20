@@ -89,6 +89,17 @@ fn write(out: &mut String, ty: &TypeRef, find: Find<'_>, open: &mut Vec<String>)
             write(out, inner, find, open);
             out.push('}');
         }
+        TypeRef::JsOption(inner) => {
+            out.push_str("jsOption<");
+            write(out, inner, find, open);
+            out.push('>');
+        }
+        TypeRef::OrderedMap(inner) => {
+            out.push_str("{ordered:");
+            write(out, inner, find, open);
+            out.push('}');
+        }
+        TypeRef::JsonValue => out.push_str("json"),
         TypeRef::Closure { parameters, result, is_async } => {
             out.push_str(if *is_async { "async fn(" } else { "fn(" });
             for (index, p) in parameters.iter().enumerate() {
@@ -180,6 +191,17 @@ fn shape(out: &mut String, ty: &Shape, find: Find<'_>, open: &mut Vec<String>) {
             shape(out, inner, find, open);
             out.push('}');
         }
+        Shape::JsOption(inner) => {
+            out.push_str("jsOption<");
+            shape(out, inner, find, open);
+            out.push('>');
+        }
+        Shape::OrderedMap(inner) => {
+            out.push_str("{ordered:");
+            shape(out, inner, find, open);
+            out.push('}');
+        }
+        Shape::JsonValue => out.push_str("json"),
         Shape::Named(name) => named(out, name, find, open),
     }
 }

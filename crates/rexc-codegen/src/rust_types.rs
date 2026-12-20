@@ -169,6 +169,9 @@ impl RustTypes {
             Shape::Optional(inner) => format!("{}?", Self::swift_type(inner)),
             Shape::Array(inner) => format!("[{}]", Self::swift_type(inner)),
             Shape::Dictionary(inner) => format!("[String: {}]", Self::swift_type(inner)),
+            Shape::JsOption(inner) => format!("JsOption<{}>", Self::swift_type(inner)),
+            Shape::OrderedMap(inner) => format!("OrderedMap<{}>", Self::swift_type(inner)),
+            Shape::JsonValue => "JsonValue".into(),
             Shape::Named(name) => name.clone(),
         }
     }
@@ -189,6 +192,9 @@ impl RustTypes {
             Shape::Optional(_) => "nil".into(),
             Shape::Array(_) => "[]".into(),
             Shape::Dictionary(_) => "[:]".into(),
+            Shape::JsOption(_) => ".undefined".into(),
+            Shape::OrderedMap(_) => "OrderedMap()".into(),
+            Shape::JsonValue => ".undefined".into(),
             Shape::Named(name) => match self.find(name) {
                 Some(RustType::Record { .. }) => format!("{name}()"),
                 Some(RustType::Enum { cases, .. }) => format!(".{}", swift_identifier(&lower_camel_ident(&cases[0]))),
@@ -453,6 +459,9 @@ impl RustTypes {
             Shape::Optional(inner) => format!("{}?", self.kotlin_type_with(inner, named)?),
             Shape::Array(inner) => format!("List<{}>", self.kotlin_type_with(inner, named)?),
             Shape::Dictionary(inner) => format!("Map<String, {}>", self.kotlin_type_with(inner, named)?),
+            Shape::JsOption(inner) => format!("JsOption<{}>", self.kotlin_type_with(inner, named)?),
+            Shape::OrderedMap(inner) => format!("OrderedMap<{}>", self.kotlin_type_with(inner, named)?),
+            Shape::JsonValue => "JsonValue".into(),
             Shape::Named(name) => named(name)?,
         })
     }

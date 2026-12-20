@@ -303,7 +303,7 @@ pub(crate) fn tagged_union(
 
 fn field_type(ty: &Shape, input: bool, in_union: bool) -> (&'static str, String) {
     let value = shape(ty, in_union);
-    if input && matches!(ty, Shape::Optional(_)) {
+    if input && matches!(ty, Shape::Optional(_) | Shape::JsOption(_)) {
         ("?", format!("{value} | undefined"))
     } else {
         ("", value)

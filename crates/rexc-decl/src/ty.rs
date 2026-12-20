@@ -23,6 +23,12 @@ pub enum Ty {
     List(Box<Ty>),
     /// A map with String keys.
     Map(Box<Ty>),
+    /// Three-state optional distinguishing `undefined` from `null`.
+    JsOption(Box<Ty>),
+    /// An insertion-ordered map with String keys.
+    OrderedMap(Box<Ty>),
+    /// An arbitrary JSON value preserving `undefined` vs `null` and key order.
+    JsonValue,
     Record(String),
     Enum(String),
     Union(String),

@@ -38,6 +38,7 @@ mod executor;
 #[doc(hidden)]
 pub mod fields;
 mod host;
+mod js_types;
 pub mod services;
 pub mod wire;
 
@@ -51,6 +52,7 @@ pub use error::{Error, ErrorKind, Result};
 pub use error_codes::ErrorCodes;
 pub use executor::{block_on, poll_once};
 pub use host::has_host;
+pub use js_types::{JsonValue, JsOption, OrderedMap};
 /// Layouts and views over shared memory (`rexc_buffer::layout!`).
 pub use rexc_buffer;
 /// Declare a platform module on a trait or a Rust module on an inherent impl.
