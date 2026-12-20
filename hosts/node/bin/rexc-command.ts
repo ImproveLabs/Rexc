@@ -11,8 +11,10 @@ import {
   type CodegenCrate,
   codegenCrates,
   codegenTargetDir,
+  ensureLinkCrates,
   findCodegen,
   linkCrate,
+  type LinkTarget,
   newModule,
   type Platform,
   type Profile,
@@ -22,6 +24,7 @@ import {
   resolveModules,
   rexcPathsFor,
   runCodegen,
+  syncCargoLocks,
   verify,
   verifyCodegen,
   verifyWebWarnings,
@@ -269,14 +272,46 @@ const autolinkingCommand = defineCommand({
         project: { type: "string", description: "App root directory (defaults to current working directory)" },
         only: { type: "string", description: "Link only the named module, as a per-module test library" },
         platform: { type: "string", description: "'node' for the Node add-on's link crate (.rexc/node/link)" },
+        all: { type: "boolean", default: false, description: "Generate both the native and Node add-on link crates" },
+        "if-stale": { type: "boolean", default: false, description: "Only regenerate when missing, older than package.json/Cargo.toml, or referencing a missing path" },
+        lock: { type: "boolean", default: false, description: "Refresh Cargo.lock offline via `cargo metadata --offline` after writing" },
       },
       run({ args }) {
-        const resolution = resolveModules(args.project ?? process.cwd());
+        if (args.all && (args.only || args.platform)) {
+          throw new Error("--all cannot be combined with --only or --platform");
+        }
+        const project = args.project ?? process.cwd();
         const node = parseBuildPlatform(args.platform) === "node";
-        const crate = linkCrate(resolution, { only: args.only, node });
-        for (const warning of crate.warnings) console.warn(warning);
-        writeLinkCrate(crate, resolution.projectRoot);
-        console.log(crate.dir);
+        const platforms: LinkTarget[] = args.all ? ["native", "node"] : [node ? "node" : "native"];
+        const warnLocks = (locks: ReturnType<typeof syncCargoLocks>, root: string) => {
+          for (const lock of locks) {
+            if (!lock.ok) {
+              const label =
+                resolve(lock.dir) === resolve(root)
+                  ? "Cargo.lock"
+                  : `${relative(root, lock.dir)}/Cargo.lock`;
+              console.warn(`${label} not refreshed (${lock.error}): run \`cargo metadata --offline\``);
+            }
+          }
+        };
+        if (args["if-stale"]) {
+          if (args.only) throw new Error("--if-stale cannot be combined with --only");
+          const result = ensureLinkCrates(project, { platforms, lock: args.lock });
+          for (const warning of result.warnings) console.warn(warning);
+          warnLocks(result.locks, resolve(project));
+          for (const dir of result.dirs) console.log(dir);
+          return;
+        }
+        const resolution = resolveModules(project);
+        const dirs: string[] = [];
+        for (const platform of platforms) {
+          const crate = linkCrate(resolution, { only: args.only, node: platform === "node" });
+          for (const warning of crate.warnings) console.warn(warning);
+          writeLinkCrate(crate, resolution.projectRoot);
+          dirs.push(crate.dir);
+          console.log(crate.dir);
+        }
+        if (args.lock) warnLocks(syncCargoLocks(dirs), resolution.projectRoot);
       },
     }),
   },

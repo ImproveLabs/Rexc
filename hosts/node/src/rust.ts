@@ -2,8 +2,9 @@
 // the `rexc` crate: rexc_js.h over Node-API) and installs its modules in `globalThis.expo.modules`, where every generated
 // `<Module>.gen.ts` looks them up, as it does on Hermes. Runs unchanged on Bun and on Node.
 
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** What the add-on's scope holds: pending calls, held listeners, live object wrappers, listener errors reported. */
@@ -247,4 +248,56 @@ export function loadedRustModule(name: string): Record<string, unknown> | undefi
     if (Object.hasOwn(library.modules, name)) return library.modules[name];
   }
   return undefined;
+}
+
+export interface EnsureRexcRustOptions extends LoadRustOptions {
+  /** Explicit path to the built Node add-on. Defaults to `<projectRoot>/.rexc/node/rexc_node.node`. */
+  library?: string | URL;
+  /** Project directory (or directory to walk up from to locate `.rexc/node/rexc_node.node`). Defaults to `process.cwd()`. */
+  project?: string;
+  /** Warn instead of throwing when the add-on is missing. Default false. */
+  optional?: boolean;
+}
+
+/** Find `<dir>/.rexc/node/rexc_node.node`, walking up parent directories from `start`. */
+export function findRexcRustLibrary(start = process.cwd()): string | undefined {
+  for (let dir = resolve(start); ; dir = dirname(dir)) {
+    const candidate = join(dir, ".rexc", "node", "rexc_node.node");
+    if (existsSync(candidate)) return candidate;
+    if (dirname(dir) === dir) return undefined;
+  }
+}
+
+function defaultLibraryPath(start: string): string {
+  const found = findRexcRustLibrary(start);
+  if (found) return found;
+  for (let dir = resolve(start); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, "package.json"))) return join(dir, ".rexc", "node", "rexc_node.node");
+    if (dirname(dir) === dir) return join(resolve(start), ".rexc", "node", "rexc_node.node");
+  }
+}
+
+const warnedMissing = new Set<string>();
+
+/**
+ * Load the built Rust Node/Bun add-on (`.rexc/node/rexc_node.node`) into `globalThis.expo.modules` if not already
+ * loaded. Safe to call repeatedly. Throws `ERR_REXC_NO_LIBRARY` when missing unless `optional: true`.
+ */
+export function ensureRexcRustLoaded(options: EnsureRexcRustOptions = {}): RexcRustLibrary | undefined {
+  const library =
+    options.library !== undefined ? toPath(options.library) : defaultLibraryPath(options.project ?? process.cwd());
+  if (!existsSync(library)) {
+    if (options.optional) {
+      if (!warnedMissing.has(library)) {
+        warnedMissing.add(library);
+        console.warn(`Rust modules are not loaded: ${library} is missing. Build it with \`rexc rust build --platform node\`.`);
+      }
+      return undefined;
+    }
+    throw Object.assign(
+      new Error(`rexc-node: no library at ${library}; build it with \`rexc rust build --platform node\``),
+      { code: "ERR_REXC_NO_LIBRARY" },
+    );
+  }
+  return loadRexcRustLibrary(library, { global: options.global });
 }

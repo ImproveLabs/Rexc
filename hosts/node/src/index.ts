@@ -11,7 +11,15 @@ import { fileURLToPath } from "node:url";
 import { moduleContract, nodeModules, readManifest, type MemberFingerprint, type ModuleContract } from "./manifest.ts";
 import { loadedRustModule } from "./rust.ts";
 
-export { loadRexcRustLibrary, type LoadRustOptions, type RexcRustLibrary, type RexcRustStats } from "./rust.ts";
+export {
+  ensureRexcRustLoaded,
+  findRexcRustLibrary,
+  loadRexcRustLibrary,
+  type EnsureRexcRustOptions,
+  type LoadRustOptions,
+  type RexcRustLibrary,
+  type RexcRustStats,
+} from "./rust.ts";
 
 /** Three-state optional matching Rust's `rexc::JsOption<T>`. */
 export type JsOption<T> = T | null | undefined;

@@ -11,9 +11,11 @@ import {
   crateManifestPath,
   ConfigError,
   crateSourceDir,
+  ensureLinkCrates,
   explainAutolinking,
   findCodegen,
   gradlePath,
+  isLinkCrateStale,
   linkCrate,
   newModule,
   readAppConfig,
@@ -1107,5 +1109,53 @@ watch-crate = { path = "../watch-crate" }
     expect(existsSync(join(app, ".rexc/link/+.rs"))).toBe(true);
     expect(existsSync(join(app, ".rexc/link/src/lib.rs"))).toBe(false);
     expect(verify(resolution)).toEqual([]);
+  });
+
+  test("isLinkCrateStale detects missing, outdated, and broken path entries; ensureLinkCrates regenerates and touches mtimes", async () => {
+    const app = makeTemp("rexc-link-stale-");
+    writeJson(join(app, "package.json"), { name: "link-stale-app" });
+
+    expect(isLinkCrateStale(app)).toBe(true);
+
+    const first = ensureLinkCrates(app);
+    expect(first.updated).toBe(true);
+    expect(first.dirs).toHaveLength(2);
+    expect(existsSync(join(app, ".rexc/link/Cargo.toml"))).toBe(true);
+    expect(existsSync(join(app, ".rexc/node/link/Cargo.toml"))).toBe(true);
+    expect(isLinkCrateStale(app)).toBe(false);
+
+    // Second call is a no-op.
+    const second = ensureLinkCrates(app);
+    expect(second.updated).toBe(false);
+    expect(second.dirs).toEqual([]);
+
+    // Touching package.json marks the link crate stale until ensureLinkCrates refreshes it.
+    await new Promise((r) => setTimeout(r, 20));
+    writeJson(join(app, "package.json"), { name: "link-stale-app", description: "updated" });
+    expect(isLinkCrateStale(app)).toBe(true);
+    const third = ensureLinkCrates(app);
+    expect(third.updated).toBe(true);
+    expect(isLinkCrateStale(app)).toBe(false);
+
+    // A dangling path dependency makes the manifest stale even with a newer mtime.
+    const nodeManifest = join(app, ".rexc/node/link/Cargo.toml");
+    writeFile(
+      nodeManifest,
+      readFileSync(nodeManifest, "utf8") + '\n[dependencies.missing]\npath = "../../does-not-exist"\n',
+    );
+    expect(isLinkCrateStale(app)).toBe(true);
+  });
+
+  test("autolinking link --all --if-stale writes both link crates", () => {
+    const app = makeTemp("rexc-link-cli-all-");
+    writeJson(join(app, "package.json"), { name: "link-cli-all-app" });
+    const result = spawnSync(
+      process.execPath,
+      [REXC_CLI, "autolinking", "link", "--project", app, "--all", "--if-stale"],
+      { encoding: "utf8" },
+    );
+    expect(result.status).toBe(0);
+    expect(existsSync(join(app, ".rexc/link/Cargo.toml"))).toBe(true);
+    expect(existsSync(join(app, ".rexc/node/link/Cargo.toml"))).toBe(true);
   });
 });
