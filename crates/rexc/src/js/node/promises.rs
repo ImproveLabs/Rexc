@@ -140,6 +140,9 @@ impl Scope {
         if result.is_null() {
             return Err(error(env, "ERR_REXC_JS", "invalid Rexc future"));
         }
+        if !c.started {
+            self.settle(id, super::call::value(result), false);
+        }
         Ok(())
     }
 
@@ -200,6 +203,7 @@ unsafe extern "C" fn on_abort(env: napi_env, info: sys::napi_callback_info) -> n
 pub(super) unsafe extern "C" fn start(raw: Raw, cancel: Owned) -> *mut c_void {
     let cancel = Guard::from(cancel);
     let c = NodeCall::from(raw);
+    c.started = true;
     let target = c.target;
     let mut promises = c.scope().promises.borrow_mut();
     let Some(pending) = promises.get_mut(&target) else { return std::ptr::null_mut() };

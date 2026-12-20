@@ -206,15 +206,33 @@ fn check_settings(settings: &serde_json::Value, keys: &[&str], place: &str) -> R
 /// [`share_metadata()`]. One store for the process, so that the threads of one `rexc-codegen` run share each run.
 static METADATA: Mutex<BTreeMap<PathBuf, Arc<serde_json::Value>>> = Mutex::new(BTreeMap::new());
 
-/// A crate read, by its canonical manifest and whether it was read as a root (`read_with`'s `root_project`).
-type ReadKey = (PathBuf, bool);
+/// A crate read, by its canonical manifest.
+#[derive(Clone)]
+struct CachedRead {
+    project: Rc<Project>,
+    has_lib: bool,
+    was_fully_read: bool,
+}
 
 thread_local! {
     /// Whether this thread called [`share_metadata()`].
     static SHARING: Cell<bool> = const { Cell::new(false) };
     /// Each crate this thread read, once it shares: a crate that many crates depend on is read once per thread, not
     /// once per crate that reaches it. Per thread because declarations hold `syn` values, which cannot be sent.
-    static READS: RefCell<HashMap<ReadKey, Rc<Project>>> = RefCell::default();
+    static READS: RefCell<HashMap<PathBuf, CachedRead>> = RefCell::default();
+    /// Memoized `Path::canonicalize()` results for the current thread.
+    static CANONICAL: RefCell<HashMap<PathBuf, PathBuf>> = RefCell::default();
+}
+
+pub(super) fn canonicalize(path: &Path) -> std::io::Result<PathBuf> {
+    if let Some(cached) = CANONICAL.with_borrow(|cache| cache.get(path).cloned()) {
+        return Ok(cached);
+    }
+    let canonical = path.canonicalize()?;
+    CANONICAL.with_borrow_mut(|cache| {
+        cache.insert(path.to_path_buf(), canonical.clone());
+    });
+    Ok(canonical)
 }
 
 /// Keeps each `cargo metadata` run for the rest of the process, for every crate it lists, and each crate this thread
@@ -227,7 +245,7 @@ pub fn share_metadata() {
 }
 
 fn metadata(manifest_path: &Path) -> Result<Arc<serde_json::Value>, String> {
-    let manifest_path = &manifest_path.canonicalize().unwrap_or_else(|_| manifest_path.to_path_buf());
+    let manifest_path = &canonicalize(manifest_path).unwrap_or_else(|_| manifest_path.to_path_buf());
     // Held while Cargo runs, so threads that need the same workspace wait for one run instead of starting their own.
     let mut shared = SHARING.get().then(|| METADATA.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
     if let Some(metadata) = shared.as_ref().and_then(|cache| cache.get(manifest_path)) {
@@ -281,6 +299,26 @@ pub fn manifest_of(manifest_path: &Path, package: &str) -> Result<PathBuf, Strin
         })
 }
 
+/// Manifests of all workspace members in `manifest_path`'s workspace that depend on `rexc`.
+pub fn workspace_rexc_manifests(manifest_path: &Path) -> Result<Vec<PathBuf>, String> {
+    let metadata = metadata(manifest_path)?;
+    let members: Vec<&serde_json::Value> = metadata["workspace_members"].as_array().into_iter().flatten().collect();
+    Ok(metadata["packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| members.contains(&&p["id"]))
+        .filter(|p| {
+            p["dependencies"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|d| d["name"] == "rexc" && d["kind"].is_null())
+        })
+        .filter_map(|p| p["manifest_path"].as_str().map(PathBuf::from))
+        .collect())
+}
+
 /// Reads the crate of `manifest_path` (a `Cargo.toml`) and the Rexc crates it depends on by path.
 pub fn read(manifest_path: &Path) -> Result<Rc<Project>, String> {
     read_with(manifest_path, &mut Vec::new(), true)
@@ -296,7 +334,7 @@ pub fn read_declared(manifest_path: &Path) -> Result<Option<Rc<Project>>, String
 /// `root_project` is a crate generated for: it must have a library, and its path dependencies are read even when it
 /// declares nothing itself.
 fn read_with(manifest_path: &Path, ancestors: &mut Vec<PathBuf>, root_project: bool) -> Result<Rc<Project>, String> {
-    let manifest_path = manifest_path.canonicalize().map_err(|e| format!("{}: {e}", manifest_path.display()))?;
+    let manifest_path = canonicalize(manifest_path).map_err(|e| format!("{}: {e}", manifest_path.display()))?;
     if ancestors.contains(&manifest_path) {
         return Err(coded(
             PACKAGE,
@@ -305,18 +343,34 @@ fn read_with(manifest_path: &Path, ancestors: &mut Vec<PathBuf>, root_project: b
             "remove the dependency cycle",
         ));
     }
-    let key = (manifest_path, root_project);
-    if let Some(project) = READS.with_borrow(|reads| reads.get(&key).cloned()) {
-        return Ok(project);
+    if let Some(cached) = READS.with_borrow(|reads| reads.get(&manifest_path).cloned()) {
+        if root_project && !cached.has_lib {
+            return Err(coded(
+                PACKAGE,
+                &manifest_path.display().to_string(),
+                "the package has no library target, where Rexc reads declarations from",
+                "declare the modules and types in the crate's `src/lib.rs`",
+            ));
+        }
+        if cached.was_fully_read || !root_project {
+            return Ok(cached.project);
+        }
     }
-    let project = Rc::new(read_uncached(&key.0, ancestors, root_project)?);
+    let (project, has_lib, was_fully_read) = read_uncached(&manifest_path, ancestors, root_project)?;
+    let project = Rc::new(project);
     if SHARING.get() {
-        READS.with_borrow_mut(|reads| reads.insert(key, project.clone()));
+        READS.with_borrow_mut(|reads| {
+            reads.insert(manifest_path, CachedRead { project: project.clone(), has_lib, was_fully_read });
+        });
     }
     Ok(project)
 }
 
-fn read_uncached(manifest_path: &Path, ancestors: &mut Vec<PathBuf>, root_project: bool) -> Result<Project, String> {
+fn read_uncached(
+    manifest_path: &Path,
+    ancestors: &mut Vec<PathBuf>,
+    root_project: bool,
+) -> Result<(Project, bool, bool), String> {
     let manifest_path = manifest_path.to_path_buf();
     let metadata = metadata(&manifest_path)?;
     let package = metadata["packages"]
@@ -410,8 +464,9 @@ fn read_uncached(manifest_path: &Path, ancestors: &mut Vec<PathBuf>, root_projec
     // read, as Nitrogen reads only `.nitro.ts` files. A crate generated for is read either way.
     let declares = root_project
         || package["dependencies"].as_array().into_iter().flatten().any(|d| d["name"] == "rexc" && d["kind"].is_null());
+    let has_lib = lib.is_some();
     match lib {
-        Some(_) if !declares => return Ok(project),
+        Some(_) if !declares => return Ok((project, has_lib, false)),
         Some(lib) => walk(Path::new(lib), true, &root, &mut project, None, "")?,
         None if root_project => {
             return Err(coded(
@@ -422,7 +477,7 @@ fn read_uncached(manifest_path: &Path, ancestors: &mut Vec<PathBuf>, root_projec
             ))
         }
         // A dependency with no library, or whose library is a proc-macro crate, can hold no declarations.
-        None => return Ok(project),
+        None => return Ok((project, false, false)),
     }
     if project.kotlin_package.is_none() {
         project.kotlin_package =
@@ -445,7 +500,7 @@ fn read_uncached(manifest_path: &Path, ancestors: &mut Vec<PathBuf>, root_projec
                 continue;
             };
             let path = Path::new(path);
-            let path = path.canonicalize().map_err(|error| format!("{}: {error}", path.display()))?;
+            let path = canonicalize(path).map_err(|error| format!("{}: {error}", path.display()))?;
             project.dependency_imports.insert(import, Some(path.clone()));
             if !seen.insert(path.clone()) {
                 continue;
@@ -457,5 +512,5 @@ fn read_uncached(manifest_path: &Path, ancestors: &mut Vec<PathBuf>, root_projec
         }
         ancestors.pop();
     }
-    Ok(project)
+    Ok((project, has_lib, true))
 }

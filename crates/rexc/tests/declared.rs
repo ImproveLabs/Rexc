@@ -66,7 +66,7 @@ mod apple {
         unsafe {
             let ptr = malloc(bytes.len().max(1)) as *mut u8;
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
-            *out = RexcBuf { ptr, len: bytes.len(), cap: bytes.len() };
+            std::ptr::write(out, RexcBuf { ptr, len: bytes.len(), cap: bytes.len() });
         }
     }
 

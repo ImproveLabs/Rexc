@@ -23,17 +23,26 @@ pub fn conversions(input: &DeriveInput, kind: Derive) -> syn::Result<TokenStream
     let (read, write) = match (&input.data, kind) {
         (Data::Struct(data), Derive::Record) => {
             let fields: Vec<_> = data.fields.iter().map(|f| f.ident.as_ref().unwrap()).collect();
-            let keys: Vec<_> = fields.iter().map(|id| key(&lower_camel(&id.unraw().to_string()))).collect();
+            let field_names: Vec<String> = fields.iter().map(|id| lower_camel(&id.unraw().to_string())).collect();
+            let keys: Vec<_> = field_names.iter().map(|n| key(n)).collect();
+            let write = if fields.is_empty() {
+                quote! { call.object() }
+            } else {
+                let vars: Vec<_> = (0..fields.len()).map(|i| format_ident!("__rexc_v_{i}")).collect();
+                quote! {
+                    static __REXC_FACTORY_SLOT: ::std::sync::atomic::AtomicUsize = ::std::sync::atomic::AtomicUsize::new(0);
+                    static __REXC_KEYS: &[&str] = &[#(#field_names),*];
+                    #(let #vars = ::rexc::js::ToJs::to_js(self.#fields, call)?._raw_handle();)*
+                    let __rexc_values = [#(#vars),*];
+                    ::rexc::js::Value::make_record(call, &__REXC_FACTORY_SLOT, __REXC_KEYS, &__rexc_values)
+                }
+            };
             (
                 quote! {
                     let obj=value.record(#label)?;
                     Ok(Self{#(#fields:obj.field(#keys)?,)*})
                 },
-                quote! {
-                    let obj=call.object()?;
-                    #(obj.set(#keys,self.#fields)?;)*
-                    Ok(obj)
-                },
+                write,
             )
         }
         (Data::Enum(data), Derive::Enum) => {

@@ -516,8 +516,8 @@ pub unsafe extern "system" fn Java_rexc_test_BufferKit_bind(
     buffer: *mut c_void,
 ) -> i64 {
     match RexcBuffer::adopt(&host(api, h), buffer)
-        .map_err(|e| e.code)
-        .and_then(|b| Bound::<_, Frame>::new(b).map_err(|e| e.code))
+        .map_err(|e| e.code.clone())
+        .and_then(|b| Bound::<_, Frame>::new(b).map_err(|e| e.code.clone()))
     {
         Ok(bound) => Box::into_raw(Box::new(bound)) as i64,
         Err(_) => 0,

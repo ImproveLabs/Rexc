@@ -512,7 +512,7 @@ pub trait Door {
         }
     });
     let status = std::process::Command::new(tsc)
-        .args(["--noEmit", "--strict", "--target", "ES2022"])
+        .args(["--ignoreConfig", "--noEmit", "--strict", "--target", "ES2022"])
         .arg(output.join("Door.gen.ts"))
         .arg(repo.join("crates/rexc-android-mocks/generated/typescript/RexcTest.gen.ts"))
         .output()

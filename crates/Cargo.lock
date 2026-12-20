@@ -290,6 +290,7 @@ version = "0.11.0"
 dependencies = [
  "proc-macro2",
  "quote",
+ "rexc-decl",
  "syn",
 ]
 

@@ -51,6 +51,43 @@ pub unsafe fn export(env: napi_env, exports: napi_value) -> napi_value {
         };
         define(env, host, string(env, name), function);
     }
+    let directs = super::registry::direct_members();
+    if !directs.is_empty() {
+        let mut by_module = std::ptr::null_mut();
+        if ok(sys::napi_create_object(env, &mut by_module)) {
+            let mut groups: std::collections::HashMap<&'static str, Vec<super::registry::DirectMember>> =
+                std::collections::HashMap::new();
+            for dm in directs {
+                groups.entry(dm.module).or_default().push(dm);
+            }
+            for (module_name, entries) in groups {
+                let mut arr = std::ptr::null_mut();
+                if !ok(sys::napi_create_array_with_length(env, entries.len(), &mut arr)) {
+                    continue;
+                }
+                for (idx, dm) in entries.iter().enumerate() {
+                    let mut obj = std::ptr::null_mut();
+                    if !ok(sys::napi_create_object(env, &mut obj)) {
+                        continue;
+                    }
+                    let mut ptr_val = std::ptr::null_mut();
+                    sys::napi_create_bigint_uint64(env, dm.ptr as u64, &mut ptr_val);
+                    let mut args_arr = std::ptr::null_mut();
+                    sys::napi_create_array_with_length(env, dm.args.len(), &mut args_arr);
+                    for (ai, arg_ty) in dm.args.iter().enumerate() {
+                        sys::napi_set_element(env, args_arr, ai as u32, string(env, arg_ty));
+                    }
+                    define(env, obj, string(env, "name"), string(env, dm.name));
+                    define(env, obj, string(env, "entry"), ptr_val);
+                    define(env, obj, string(env, "args"), args_arr);
+                    define(env, obj, string(env, "ret"), string(env, dm.ret));
+                    sys::napi_set_element(env, arr, idx as u32, obj);
+                }
+                define(env, by_module, string(env, module_name), arr);
+            }
+            define(env, host, string(env, "directMembers"), by_module);
+        }
+    }
     define(env, exports, string(env, "__rexcHost"), host);
     exports
 }

@@ -131,7 +131,7 @@ pub fn report(host: &rexc::android::Host) -> String {
         let ok = back.as_ref().ok() == Some(&sizes);
         let _ = writeln!(out, "sizes {sizes:?}: {}", if ok { "ok" } else { "FAILED" });
     }
-    let past = changes.past_sizes().map_err(|e| (e.code, e.message));
+    let past = changes.past_sizes().map_err(|e| (e.code.clone(), e.message.clone()));
     let ok = past == Err(("ERR_REXC_DECODE".to_owned(), "256 is out of range for a Rust u8".to_owned()));
     let _ = writeln!(out, "past sizes {past:?}: {}", if ok { "ok" } else { "FAILED" });
 
@@ -150,7 +150,7 @@ pub fn report(host: &rexc::android::Host) -> String {
     let _ = writeln!(out, "subscribe_all heard: {:?}", all.lock().unwrap());
 
     changes.set_last(None).expect("clear last");
-    let _ = writeln!(out, "last cleared: {:?}", changes.last().map_err(|e| e.code));
+    let _ = writeln!(out, "last cleared: {:?}", changes.last().map_err(|e| e.code.clone()));
     drop(subscription);
     out
 }

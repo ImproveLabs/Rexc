@@ -78,6 +78,28 @@ impl<'f> Call<'f> {
         self.slot(rexc_jvalue { l: closure.raw_closure() })
     }
 
+    /// A `String` argument (shape code `S`): converted straight into a `jstring` slot in `librexc-core`
+    /// without touching the binary buffer or allocating in Rust. `value` must outlive the call.
+    #[inline]
+    pub fn string(mut self, value: &str) -> Self {
+        self.bytes[self.count] = MaybeUninit::new(rexc_bytes { data: value.as_ptr(), len: value.len() as i64 });
+        self.byte_slots |= 1 << self.count;
+        self.slot(rexc_jvalue { j: 0 })
+    }
+
+    /// A `String?` argument (shape code `S`): `Some(s)` passes a `jstring`, `None` passes null.
+    #[inline]
+    pub fn opt_string(mut self, value: Option<&str>) -> Self {
+        match value {
+            Some(s) => {
+                self.bytes[self.count] = MaybeUninit::new(rexc_bytes { data: s.as_ptr(), len: s.len() as i64 });
+                self.byte_slots |= 1 << self.count;
+                self.slot(rexc_jvalue { j: 0 })
+            }
+            None => self.slot(rexc_jvalue { l: std::ptr::null_mut() }),
+        }
+    }
+
     /// A `ByteArray` argument (shape code `B`): copied once, into a Kotlin byte[], when the call is made.
     /// It does not use the binary buffer, so it has no 256 KiB limit. `value` must outlive the call.
     #[inline]
@@ -164,18 +186,21 @@ impl<'f> Call<'f> {
         let api = self.function.api;
         let mut result = rexc_result { value: rexc_jvalue { j: 0 }, data: std::ptr::null(), len: 0, is_null: 0 };
         let mut error = std::ptr::null_mut();
-        // Ask the VM for the thread's JNIEnv inside `api.call` (never cached across calls; CoexistenceTest).
         let status = unsafe {
             (api.call)(self.function.raw, self.slots.as_ptr() as *const rexc_jvalue, &mut result, &mut error)
         };
         if status != 0 {
             return Err(unsafe { Error::take(api, error) });
         }
-        let generation = CALLS.with(|calls| {
-            let next = calls.get().wrapping_add(1);
-            calls.set(next);
-            next
-        });
+        let generation = if self.function.borrows_scratch {
+            CALLS.with(|calls| {
+                let next = calls.get().wrapping_add(1);
+                calls.set(next);
+                next
+            })
+        } else {
+            0
+        };
         let owns_buffer = self.function.buffer_result && result.is_null == 0;
         let owns_ref = self.function.ref_result && result.is_null == 0;
         Ok(Outcome { result, generation, api, owns_buffer, owns_ref })
@@ -184,7 +209,7 @@ impl<'f> Call<'f> {
     /// Starts an async (`suspend`) member now. Dropping the returned future cancels the Kotlin coroutine; a call that
     /// failed to start fails when awaited.
     pub fn start<T: Decode + Send + 'static>(self) -> AsyncCall<T> {
-        AsyncCall { state: Some(self.start_pending()), local: None }
+        AsyncCall { state: Some(self.start_pending()), local: None, ready: None }
     }
 
     fn start_pending<T: Decode + Send + 'static>(mut self) -> Result<Pending<T>> {
@@ -262,38 +287,26 @@ impl Drop for Outcome {
 
 impl Outcome {
     #[inline]
-    pub fn unit(self) {
-        std::mem::forget(self);
-    }
+    pub fn unit(self) {}
     #[inline]
     pub fn bool(self) -> bool {
-        let v = unsafe { self.result.value.z != 0 };
-        std::mem::forget(self);
-        v
+        unsafe { self.result.value.z != 0 }
     }
     #[inline]
     pub fn int(self) -> i32 {
-        let v = unsafe { self.result.value.i };
-        std::mem::forget(self);
-        v
+        unsafe { self.result.value.i }
     }
     #[inline]
     pub fn long(self) -> i64 {
-        let v = unsafe { self.result.value.j };
-        std::mem::forget(self);
-        v
+        unsafe { self.result.value.j }
     }
     #[inline]
     pub fn float(self) -> f32 {
-        let v = unsafe { self.result.value.f };
-        std::mem::forget(self);
-        v
+        unsafe { self.result.value.f }
     }
     #[inline]
     pub fn double(self) -> f64 {
-        let v = unsafe { self.result.value.d };
-        std::mem::forget(self);
-        v
+        unsafe { self.result.value.d }
     }
 
     fn bytes(&self) -> Result<&[u8]> {
@@ -311,37 +324,25 @@ impl Outcome {
     }
 
     /// A `String?` returned in a JNI slot.
-    #[inline]
     pub fn opt_string(self) -> Result<Option<String>> {
-        let out = if self.result.is_null != 0 {
+        if self.result.is_null != 0 {
             Ok(None)
         } else {
-            let bytes = self.bytes()?;
-            Ok(Some(match std::str::from_utf8(bytes) {
-                Ok(text) => text.to_owned(),
-                Err(_) => String::from_utf8_lossy(bytes).into_owned(),
-            }))
-        };
-        std::mem::forget(self);
-        out
+            Ok(Some(String::from_utf8_lossy(self.bytes()?).into_owned()))
+        }
     }
 
     /// A `String` returned in a JNI slot.
-    #[inline]
     pub fn string(self) -> Result<String> {
         self.opt_string()?.ok_or_else(|| Error::new("ERR_REXC_NULL", "a non-null String result was null"))
     }
 
     /// A `ByteArray` returned in its JNI slot.
-    #[inline]
     pub fn byte_array(self) -> Result<Vec<u8>> {
-        let out = if self.result.is_null != 0 {
-            Err(Error::new("ERR_REXC_NULL", "a non-null ByteArray result was null"))
-        } else {
-            Ok(self.bytes()?.to_vec())
-        };
-        std::mem::forget(self);
-        out
+        if self.result.is_null != 0 {
+            return Err(Error::new("ERR_REXC_NULL", "a non-null ByteArray result was null"));
+        }
+        Ok(self.bytes()?.to_vec())
     }
 
     /// A `SharedRef<T>?` returned in its JNI slot (shape code `P`): the object it carries.
@@ -372,8 +373,6 @@ impl Outcome {
     /// A buffered result.
     #[inline]
     pub fn decode<T: Decode>(self) -> Result<T> {
-        let out = T::decode(&mut Reader::new(self.bytes()?));
-        std::mem::forget(self);
-        out
+        T::decode(&mut Reader::new(self.bytes()?))
     }
 }

@@ -1,14 +1,36 @@
 // MARK: - Errors
 
-/// A failure of a call: the code that JavaScript would see on the same error (a Swift `CodedError`'s or a Kotlin
-/// `CodedException`'s code, else the error's type name) and its message, or one of Rexc's own codes
-/// (`ERR_REXC_DRIFT`, `ERR_REXC_DECODE`, ...), which [`Error::kind`] names.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Error {
+pub struct ErrorData {
     pub kind: ErrorKind,
     pub code: String,
     pub message: String,
     fields: Vec<u8>,
+}
+
+/// A failure of a call: the code that JavaScript would see on the same error (a Swift `CodedError`'s or a Kotlin
+/// `CodedException`'s code, else the error's type name) and its message, or one of Rexc's own codes
+/// (`ERR_REXC_DRIFT`, `ERR_REXC_DECODE`, ...), which [`Error::kind`] names.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Error(Box<ErrorData>);
+
+const _: () = assert!(std::mem::size_of::<Error>() == std::mem::size_of::<usize>());
+const _: () = assert!(std::mem::size_of::<Result<usize>>() == 2 * std::mem::size_of::<usize>());
+
+impl std::ops::Deref for Error {
+    type Target = ErrorData;
+
+    #[inline]
+    fn deref(&self) -> &ErrorData {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Error {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut ErrorData {
+        &mut self.0
+    }
 }
 
 /// What kind of failure an [`Error`] is. A module's own errors are `Thrown`.
@@ -34,40 +56,46 @@ pub enum ErrorKind {
 
 impl Error {
     /// An error with a code; its kind follows from the code.
+    #[cold]
     pub fn new(code: impl Into<String>, message: impl Into<String>) -> Error {
         let code = code.into();
         Self::with_kind(kind_of(&code), code, message)
     }
 
+    #[cold]
     pub fn with_kind(kind: ErrorKind, code: impl Into<String>, message: impl Into<String>) -> Error {
-        Error { kind, code: code.into(), message: message.into(), fields: Vec::new() }
+        Error(Box::new(ErrorData { kind, code: code.into(), message: message.into(), fields: Vec::new() }))
     }
 
     #[doc(hidden)]
     pub fn with_fields(mut self, fields: Vec<u8>) -> Self {
-        self.fields = fields;
+        self.0.fields = fields;
         self
     }
 
     #[doc(hidden)]
     pub fn fields(&self) -> &[u8] {
-        &self.fields
+        &self.0.fields
     }
 
     /// What an [`AsyncClosure`](crate::AsyncClosure)'s future returns to give up: the module's call waiting on it is
     /// cancelled.
+    #[cold]
     pub fn cancelled(message: impl Into<String>) -> Error {
         Error::with_kind(ErrorKind::Cancelled, "ERR_REXC_CANCELLED", message)
     }
 
+    #[inline]
     pub fn kind(&self) -> ErrorKind {
-        self.kind
+        self.0.kind
     }
 
+    #[cold]
     pub(crate) fn decode(message: impl Into<String>) -> Error {
         Error::with_kind(ErrorKind::Decode, "ERR_REXC_DECODE", message)
     }
 
+    #[cold]
     #[allow(dead_code)]
     pub(crate) fn drift(message: impl Into<String>) -> Error {
         Error::with_kind(ErrorKind::Drift, "ERR_REXC_DRIFT", message)
@@ -103,13 +131,15 @@ impl std::error::Error for Error {}
 /// A view that failed (`ERR_REXC_BUFFER_CLOSED`, `ERR_REXC_LAYOUT_DRIFT`, ...) as a member's error, so code that returns
 /// `rexc::Result`, a mock's member among it, makes a view with `?`.
 impl From<rexc_buffer::Error> for Error {
+    #[cold]
     fn from(error: rexc_buffer::Error) -> Error {
-        Error::new(error.code, error.message)
+        Error::new(&*error.code, &*error.message)
     }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+#[cold]
 pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     payload
         .downcast_ref::<&str>()

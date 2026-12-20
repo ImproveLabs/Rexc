@@ -144,33 +144,57 @@ pub fn host() -> Result<Host> {
 }
 
 /// A generated module's binding to the current host, made on first use and made again when the host changes (a
-/// `RexcHost` closed and another started): what generated `Module::get()` returns on Android. Holding the `Arc` keeps
-/// calling the host it was bound to; call `get()` again after a host change.
-pub struct HostCache<T> {
-    slot: Mutex<Option<(usize, Arc<T>)>>,
+/// `RexcHost` closed and another started): what generated `Module::get()` returns on Android. Holding the reference
+/// keeps calling the host it was bound to; call `get()` again after a host change.
+pub struct HostCache<T: 'static> {
+    host_id: std::sync::atomic::AtomicUsize,
+    ptr: std::sync::atomic::AtomicPtr<T>,
+    init: Mutex<()>,
 }
 
-impl<T> HostCache<T> {
+impl<T: 'static> HostCache<T> {
     pub const fn new() -> Self {
-        HostCache { slot: Mutex::new(None) }
+        HostCache {
+            host_id: std::sync::atomic::AtomicUsize::new(0),
+            ptr: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
+            init: Mutex::new(()),
+        }
     }
 
     /// The binding for the current host, from `bind` the first time that host is seen.
-    pub fn get(&self, bind: impl FnOnce(&Host) -> Result<T>) -> Result<Arc<T>> {
+    #[inline]
+    pub fn get(&self, bind: impl FnOnce(&Host) -> Result<T>) -> Result<&'static T> {
+        use std::sync::atomic::Ordering;
         let host = host()?;
-        let mut slot = self.slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((id, module)) = slot.as_ref() {
-            if *id == host.id() {
-                return Ok(module.clone());
+        let id = host.id();
+        if self.host_id.load(Ordering::Acquire) == id {
+            let ptr = self.ptr.load(Ordering::Acquire);
+            if !ptr.is_null() {
+                return Ok(unsafe { &*ptr });
             }
         }
-        let module = Arc::new(bind(&host)?);
-        *slot = Some((host.id(), module.clone()));
+        self.get_slow(&host, bind)
+    }
+
+    #[cold]
+    fn get_slow(&self, host: &Host, bind: impl FnOnce(&Host) -> Result<T>) -> Result<&'static T> {
+        use std::sync::atomic::Ordering;
+        let _guard = self.init.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let id = host.id();
+        if self.host_id.load(Ordering::Relaxed) == id {
+            let ptr = self.ptr.load(Ordering::Relaxed);
+            if !ptr.is_null() {
+                return Ok(unsafe { &*ptr });
+            }
+        }
+        let module: &'static T = Box::leak(Box::new(bind(host)?));
+        self.ptr.store(module as *const T as *mut T, Ordering::Release);
+        self.host_id.store(id, Ordering::Release);
         Ok(module)
     }
 }
 
-impl<T> Default for HostCache<T> {
+impl<T: 'static> Default for HostCache<T> {
     fn default() -> Self {
         Self::new()
     }

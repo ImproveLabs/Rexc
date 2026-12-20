@@ -397,7 +397,10 @@ fn swift_view(out: &mut String, desc: &'static LayoutDesc) {
     let _ = writeln!(out, "  }}");
     let _ = writeln!(out);
     let _ = writeln!(out, "  /// A view at `base` inside `buffer`, unchecked (nested views).");
-    let _ = writeln!(out, "  public init(unchecked buffer: RexcBuffer, at base: UnsafeMutableRawPointer) {{");
+    let _ = writeln!(
+        out,
+        "  @inlinable @inline(__always) public init(unchecked buffer: RexcBuffer, at base: UnsafeMutableRawPointer) {{"
+    );
     let _ = writeln!(out, "    self.buffer = buffer");
     let _ = writeln!(out, "    self.base = base");
     let _ = writeln!(out, "  }}");
@@ -413,12 +416,19 @@ fn swift_view(out: &mut String, desc: &'static LayoutDesc) {
         let at = format!("base + {}", field.offset);
         match &field.kind {
             Kind::Layout(nested) => {
-                let _ =
-                    writeln!(out, "  public var {name}: {v} {{ {v}(unchecked: buffer, at: {at}) }}", v = nested.view);
+                let _ = writeln!(
+                    out,
+                    "  @inlinable @inline(__always) public var {name}: {v} {{ {v}(unchecked: buffer, at: {at}) }}",
+                    v = nested.view
+                );
             }
             Kind::Array(element, count) => match element {
                 Kind::Layout(nested) => {
-                    let _ = writeln!(out, "  public func {name}(at index: Int) -> {v} {{", v = nested.view);
+                    let _ = writeln!(
+                        out,
+                        "  @inlinable @inline(__always) public func {name}(at index: Int) -> {v} {{",
+                        v = nested.view
+                    );
                     let _ = writeln!(
                         out,
                         "    precondition(index >= 0 && index < {count}, \"{} index out of range\")",
@@ -436,7 +446,10 @@ fn swift_view(out: &mut String, desc: &'static LayoutDesc) {
                 scalar => {
                     let (ty, ..) = swift_scalar(scalar);
                     let slot = format!("{at} + index * {}", scalar.size());
-                    let _ = writeln!(out, "  public func {name}(at index: Int) -> {ty} {{");
+                    let _ = writeln!(
+                        out,
+                        "  @inlinable @inline(__always) public func {name}(at index: Int) -> {ty} {{"
+                    );
                     let _ = writeln!(
                         out,
                         "    precondition(index >= 0 && index < {count}, \"{} index out of range\")",
@@ -447,7 +460,7 @@ fn swift_view(out: &mut String, desc: &'static LayoutDesc) {
                     if !field.out {
                         let _ = writeln!(
                             out,
-                            "  public func set{}(_ value: {ty}, at index: Int) {{",
+                            "  @inlinable @inline(__always) public func set{}(_ value: {ty}, at index: Int) {{",
                             capitalized(&camel(field.name))
                         );
                         let _ = writeln!(
@@ -463,9 +476,17 @@ fn swift_view(out: &mut String, desc: &'static LayoutDesc) {
             scalar => {
                 let (ty, ..) = swift_scalar(scalar);
                 let _ = writeln!(out, "  public var {name}: {ty} {{");
-                let _ = writeln!(out, "    get {{ {} }}", swift_get(scalar, &at, ""));
+                let _ = writeln!(
+                    out,
+                    "    @inlinable @inline(__always) get {{ {} }}",
+                    swift_get(scalar, &at, "")
+                );
                 if !field.out {
-                    let _ = writeln!(out, "    nonmutating set {{ {} }}", swift_put(scalar, &at, "newValue", ""));
+                    let _ = writeln!(
+                        out,
+                        "    @inlinable @inline(__always) nonmutating set {{ {} }}",
+                        swift_put(scalar, &at, "newValue", "")
+                    );
                 }
                 let _ = writeln!(out, "  }}");
                 if field.sync {
@@ -476,13 +497,13 @@ fn swift_view(out: &mut String, desc: &'static LayoutDesc) {
                     );
                     let _ = writeln!(
                         out,
-                        "  public func {plain}Acquire() -> {ty} {{ {} }}",
+                        "  @inlinable @inline(__always) public func {plain}Acquire() -> {ty} {{ {} }}",
                         swift_get(scalar, &at, "_acquire")
                     );
                     let _ = writeln!(out, "  /// A Release store: publishes the writes made before it.");
                     let _ = writeln!(
                         out,
-                        "  public func set{}Release(_ value: {ty}) {{ {} }}",
+                        "  @inlinable @inline(__always) public func set{}Release(_ value: {ty}) {{ {} }}",
                         capitalized(&plain),
                         swift_put(scalar, &at, "value", "_release")
                     );

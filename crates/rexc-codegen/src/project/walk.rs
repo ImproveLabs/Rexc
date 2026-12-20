@@ -15,7 +15,10 @@ pub(super) fn walk(
 ) -> Result<(), String> {
     let source = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let relative = file.strip_prefix(root).unwrap_or(file).display().to_string();
-    let parsed = syn::parse_file(&source).map_err(|e| rexc_decl::Diagnostic::from(e).in_file(&relative))?;
+    let Some(stripped) = preprocess_rust_source(&source) else {
+        return Ok(());
+    };
+    let parsed = syn::parse_file(&stripped).map_err(|e| rexc_decl::Diagnostic::from(e).in_file(&relative))?;
     if rexc_decl::test_only(&parsed.attrs) {
         return Ok(());
     }
@@ -109,4 +112,226 @@ fn walk_items(
         }
     }
     Ok(())
+}
+
+/// Scans `source` lexically to:
+/// 1. Return `None` immediately if the file has no `#` attributes, no `const` items, and no `mod` items.
+/// 2. Otherwise, replace the interior of `fn <ident> ... { ... }` bodies with spaces (preserving all `\n`
+///    newlines so line/column spans stay identical) so `syn::parse_file` skips parsing function bodies.
+fn preprocess_rust_source(source: &str) -> Option<String> {
+    let bytes = source.as_bytes();
+    let mut out = bytes.to_vec();
+    let mut has_relevant = false;
+    let mut i = 0;
+
+    // State for tracking `fn <ident> ... { body }`.
+    let mut in_fn_sig = false;
+    let mut fn_saw_ident = false;
+    let mut sig_paren_depth: usize = 0;
+    let mut sig_bracket_depth: usize = 0;
+
+    while i < bytes.len() {
+        if let Some(next) = skip_non_code(bytes, i) {
+            i = next;
+            continue;
+        }
+        let b = bytes[i];
+        if b == b'#' {
+            has_relevant = true;
+            i += 1;
+            continue;
+        }
+        if is_ident_start(b) {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && is_ident_continue(bytes[i]) {
+                i += 1;
+            }
+            let word = &bytes[start..i];
+            if word == b"mod" || word == b"const" {
+                has_relevant = true;
+            }
+            if word == b"fn" && !in_fn_sig {
+                in_fn_sig = true;
+                fn_saw_ident = false;
+                sig_paren_depth = 0;
+                sig_bracket_depth = 0;
+            } else if in_fn_sig && !fn_saw_ident && sig_paren_depth == 0 && sig_bracket_depth == 0 {
+                fn_saw_ident = true;
+            }
+            continue;
+        }
+        if in_fn_sig {
+            match b {
+                b'(' => sig_paren_depth += 1,
+                b')' => sig_paren_depth = sig_paren_depth.saturating_sub(1),
+                b'[' => sig_bracket_depth += 1,
+                b']' => sig_bracket_depth = sig_bracket_depth.saturating_sub(1),
+                b';' if sig_paren_depth == 0 && sig_bracket_depth == 0 => {
+                    in_fn_sig = false;
+                }
+                b'{' if fn_saw_ident && sig_paren_depth == 0 && sig_bracket_depth == 0 => {
+                    in_fn_sig = false;
+                    i = blank_balanced_braces(bytes, &mut out, i);
+                    continue;
+                }
+                b'{' if !fn_saw_ident && sig_paren_depth == 0 && sig_bracket_depth == 0 => {
+                    // e.g. `fn` pointer type or unexpected `{` before ident
+                    in_fn_sig = false;
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+
+    if !has_relevant {
+        return None;
+    }
+    // `out` only replaced ASCII non-newline bytes inside `{ ... }` with ASCII `b' '`, so UTF-8 validity is preserved.
+    Some(unsafe { String::from_utf8_unchecked(out) })
+}
+
+fn blank_balanced_braces(bytes: &[u8], out: &mut [u8], open_brace: usize) -> usize {
+    let mut depth: usize = 1;
+    let mut i = open_brace + 1;
+    while i < bytes.len() && depth > 0 {
+        if let Some(next) = skip_non_code(bytes, i) {
+            for b in &mut out[i..next] {
+                if *b != b'\n' {
+                    *b = b' ';
+                }
+            }
+            i = next;
+            continue;
+        }
+        match bytes[i] {
+            b'{' => {
+                depth += 1;
+                out[i] = b' ';
+            }
+            b'}' => {
+                depth -= 1;
+                if depth > 0 {
+                    out[i] = b' ';
+                }
+            }
+            b'\n' => {}
+            _ => out[i] = b' ',
+        }
+        i += 1;
+    }
+    i
+}
+
+/// If `bytes[i..]` starts a comment, string literal, raw string literal, or char literal,
+/// returns `Some(end_index)` past the token.
+fn skip_non_code(bytes: &[u8], i: usize) -> Option<usize> {
+    let b = bytes[i];
+    // Line comment `//`
+    if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+        let mut j = i + 2;
+        while j < bytes.len() && bytes[j] != b'\n' {
+            j += 1;
+        }
+        return Some(j);
+    }
+    // Nested block comment `/* ... */`
+    if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+        let mut depth = 1usize;
+        let mut j = i + 2;
+        while j < bytes.len() && depth > 0 {
+            if bytes[j] == b'/' && bytes.get(j + 1) == Some(&b'*') {
+                depth += 1;
+                j += 2;
+            } else if bytes[j] == b'*' && bytes.get(j + 1) == Some(&b'/') {
+                depth -= 1;
+                j += 2;
+            } else {
+                j += 1;
+            }
+        }
+        return Some(j);
+    }
+    // Normal string `"..."` or byte string `b"..."`
+    if b == b'"' || (b == b'b' && bytes.get(i + 1) == Some(&b'"')) {
+        let mut j = if b == b'b' { i + 2 } else { i + 1 };
+        while j < bytes.len() {
+            if bytes[j] == b'\\' {
+                j += 2;
+            } else if bytes[j] == b'"' {
+                return Some(j + 1);
+            } else {
+                j += 1;
+            }
+        }
+        return Some(bytes.len());
+    }
+    // Raw string `r#"..."#`, `br#"..."#`, `cr#"..."#`
+    let raw_start = if b == b'r' {
+        Some(i + 1)
+    } else if (b == b'b' || b == b'c') && bytes.get(i + 1) == Some(&b'r') {
+        Some(i + 2)
+    } else {
+        None
+    };
+    if let Some(mut j) = raw_start {
+        let mut hashes = 0usize;
+        while j < bytes.len() && bytes[j] == b'#' {
+            hashes += 1;
+            j += 1;
+        }
+        if j < bytes.len() && bytes[j] == b'"' {
+            j += 1;
+            while j < bytes.len() {
+                if bytes[j] == b'"' {
+                    let mut k = j + 1;
+                    let mut matched = 0usize;
+                    while matched < hashes && k < bytes.len() && bytes[k] == b'#' {
+                        matched += 1;
+                        k += 1;
+                    }
+                    if matched == hashes {
+                        return Some(k);
+                    }
+                }
+                j += 1;
+            }
+            return Some(bytes.len());
+        }
+    }
+    // Char literal `'x'` / `'\n'` / `'\u{...}'` vs lifetime `'a`
+    if b == b'\'' {
+        if bytes.get(i + 1) == Some(&b'\\') {
+            let mut j = i + 2;
+            while j < bytes.len() && bytes[j] != b'\'' && bytes[j] != b'\n' {
+                j += 1;
+            }
+            return Some(if j < bytes.len() && bytes[j] == b'\'' { j + 1 } else { j });
+        }
+        // Single-char literal `'x'` (UTF-8 char)
+        if let Some(&next) = bytes.get(i + 1) {
+            if next != b'\'' && next != b'\n' {
+                let mut j = i + 1;
+                while j < bytes.len() && (bytes[j] & 0b1100_0000) == 0b1000_0000 {
+                    j += 1;
+                }
+                j += 1; // advance past first byte of char
+                if bytes.get(j) == Some(&b'\'') {
+                    return Some(j + 1);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[inline]
+fn is_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_'
+}
+
+#[inline]
+fn is_ident_continue(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
 }

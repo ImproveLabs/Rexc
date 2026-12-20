@@ -1,15 +1,38 @@
 use std::fmt;
 
-/// A failure with a code, the same on every side.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Error {
+pub struct ErrorData {
     pub code: String,
     pub message: String,
 }
 
+/// A failure with a code, the same on every side.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Error(Box<ErrorData>);
+
+const _: () = assert!(std::mem::size_of::<Error>() == std::mem::size_of::<usize>());
+const _: () = assert!(std::mem::size_of::<std::result::Result<usize, Error>>() == 2 * std::mem::size_of::<usize>());
+
+impl std::ops::Deref for Error {
+    type Target = ErrorData;
+
+    #[inline]
+    fn deref(&self) -> &ErrorData {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Error {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut ErrorData {
+        &mut self.0
+    }
+}
+
 impl Error {
+    #[cold]
     pub fn new(code: &str, message: impl Into<String>) -> Self {
-        Error { code: code.to_string(), message: message.into() }
+        Error(Box::new(ErrorData { code: code.to_string(), message: message.into() }))
     }
 }
 

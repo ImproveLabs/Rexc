@@ -9,23 +9,35 @@ void Scope::close() {
   for (auto& [id, p] : promises) p.detach(rt);
   promises.clear();
   promiseConstructor.reset();
-  deferredName.reset();
+  promiseResolve.reset();
+  promiseReject.reset();
   dateConstructor.reset();
-  objectKeys.reset();
   for (auto& [ptr, w] : wrappers)
     if (auto state = w.state.lock()) state->object.reset();
   wrappers.clear();
   prototypes.clear();
+  constructors.clear();
+  recordFactories.clear();
   keys = Keys();
   report = {};
 }
-Function& Scope::dateCtor() {
+Function& Scope::getDateConstructor() {
   if (!dateConstructor) dateConstructor.emplace(rt.global().getPropertyAsFunction(rt, "Date"));
   return *dateConstructor;
 }
-Function& Scope::objectKeysFn() {
-  if (!objectKeys) objectKeys.emplace(rt.global().getPropertyAsObject(rt, "Object").getPropertyAsFunction(rt, "keys"));
-  return *objectKeys;
+Function& Scope::getPromiseResolve() {
+  if (!promiseResolve) {
+    if (!promiseConstructor) promiseConstructor.emplace(rt.global().getPropertyAsFunction(rt, "Promise"));
+    promiseResolve.emplace(promiseConstructor->getPropertyAsFunction(rt, "resolve"));
+  }
+  return *promiseResolve;
+}
+Function& Scope::getPromiseReject() {
+  if (!promiseReject) {
+    if (!promiseConstructor) promiseConstructor.emplace(rt.global().getPropertyAsFunction(rt, "Promise"));
+    promiseReject.emplace(promiseConstructor->getPropertyAsFunction(rt, "reject"));
+  }
+  return *promiseReject;
 }
 Function Scope::function(const RexcJsMember* member) {
   return Function::createFromHostFunction(
@@ -39,16 +51,16 @@ Function Scope::function(const RexcJsMember* member) {
         auto result = member->invoke(&api, &call);
         if (call.exception) std::rethrow_exception(call.exception);
         if (!result) throw JSError(runtime, "incompatible Rexc JS table");
-        return call.takeResult(result);
+        return Value(runtime, value(result));
       });
 }
-void Scope::deliver(Event& event) {
+void Scope::deliver(Event& event, RexcJsCall& call) {
   if (!event.job.run) {
     listeners.erase(event.id);
     return;
   }
   if (!event.listener && !promises.count(event.id)) return;
-  RexcJsCall call(rt, keys, *this, nullptr, 0);
+  call.reset();
   call.target = event.id;
   call.method = event.method;
   auto job = std::exchange(event.job, {});

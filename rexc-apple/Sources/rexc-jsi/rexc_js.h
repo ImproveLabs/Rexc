@@ -94,6 +94,9 @@ struct RexcJsApi {
   // post.
   void (*post)(void*, uint32_t, RexcJsJob);
   void (*release)(void*);
+  RexcJsHandle (*make_numbers)(RexcJsCall*, const double*, size_t);
+  RexcJsHandle (*make_record)(RexcJsCall*, size_t* slot, const RexcJsSpan* keys, size_t keys_len,
+                              const RexcJsHandle* values, size_t len);
 };
 
 typedef struct {

@@ -1,10 +1,12 @@
 package dev.improve.rexc
 
 import io.github.expo.kolibri.CalledFromNative
+import io.github.expo.kolibri.binary.BinaryBuffer
 import io.github.expo.modules.v2.args.Trampoline
 import io.github.expo.modules.v2.async.AsyncContext
 import io.github.expo.modules.v2.async.JSScheduler
 import io.github.expo.modules.v2.async.PromiseHandle
+import io.github.expo.modules.v2.binary.newSharedView
 import io.github.expo.modules.v2.errors.ThrowableHelper
 import io.github.expo.modules.v2.types.TypeDescriptor
 import java.util.concurrent.ConcurrentHashMap
@@ -65,18 +67,23 @@ object RexcCalls {
     pending.remove(id)
   }
 
+  private class SharedView(val buffer: BinaryBuffer) {
+    val capacity: Int = buffer.limit
+  }
+
+  private val sharedViews = ThreadLocal.withInitial { SharedView(BinaryBuffer.newSharedView()) }
+
   internal fun resolve(id: Long, value: Any?, type: TypeDescriptor) {
     pending.remove(id)
     // A platform object or a RexcBuffer in the result is lent (RexcRefs) until nativeComplete returns: Rust decodes the
     // result inside that call, taking references of its own, so nothing given is left for anyone to release.
     val mark = RexcRefs.mark()
     try {
-      val view = RustFunction.view()
-      val buffer = view.buffer
-      buffer.position = 0
-      buffer.limit = view.capacity
+      val view = sharedViews.get()
+      view.buffer.limit = view.capacity
+      view.buffer.position = 0
       val length = try {
-        Trampoline.writeResultTo(buffer, value, type)
+        Trampoline.writeResultTo(view.buffer, value, type)
       } catch (throwable: Throwable) {
         reject(id, ThrowableHelper.codeOf(throwable), ThrowableHelper.messageOf(throwable))
         return
@@ -87,7 +94,9 @@ object RexcCalls {
       }
       RexcNatives.nativeComplete(id, true, length, null, null, null)
     } finally {
-      RexcRefs.releaseTo(mark)
+      if (RexcRefs.mark() != mark) {
+        RexcRefs.releaseTo(mark)
+      }
     }
   }
 

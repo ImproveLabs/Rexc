@@ -27,6 +27,7 @@ import {
   verifyWebWarnings,
   writeLinkCrate,
 } from "../src/autolinking/index.ts";
+import { clearCrateCache } from "../src/autolinking/crate.ts";
 import { rexcNodeTypesCommand } from "./rexc-node-types-command.ts";
 import { explainAutolinking } from "../src/autolinking/explain.ts";
 import { REXC_CRATES } from "../src/autolinking/crate.ts";
@@ -40,16 +41,22 @@ function findProjectRoot(start: string): string {
 
 type CodegenTarget = Pick<CodegenCrate, "manifest" | "discovered">;
 
-function resolveCodegenManifests(cwd: string, crateArg: string | undefined, all: boolean, projectArg: string | undefined): CodegenTarget[] {
+function resolveCodegenManifests(
+  cwd: string,
+  crateArg: string | undefined,
+  all: boolean,
+  projectArg: string | undefined,
+): { manifests: CodegenTarget[]; resolution?: ReturnType<typeof resolveModules> } {
   if (all || (!crateArg && !existsSync(join(cwd, "Cargo.toml")) && !readModuleConfig(cwd)?.crate)) {
     const projectRoot = findProjectRoot(projectArg ?? cwd);
-    const crates = codegenCrates(resolveModules(projectRoot));
+    const resolution = resolveModules(projectRoot);
+    const crates = codegenCrates(resolution);
     if (crates.length === 0) {
       throw new Error(`no local module crates, link.crates or Cargo workspace crates using rexc in ${projectRoot}`);
     }
-    return crates;
+    return { manifests: crates, resolution };
   }
-  const named = (manifest: string): CodegenTarget[] => [{ manifest, discovered: false }];
+  const named = (manifest: string): { manifests: CodegenTarget[] } => ({ manifests: [{ manifest, discovered: false }] });
   if (crateArg) {
     const target = resolve(cwd, crateArg);
     return named(target.endsWith("Cargo.toml") ? target : join(target, "Cargo.toml"));
@@ -65,33 +72,30 @@ function runCodegenCommand(check: boolean, args: { crate?: string; all: boolean;
   const cwd = process.cwd();
   const projectRoot = args.project ? resolve(cwd, args.project) : existsSync(join(cwd, "package.json")) ? cwd : undefined;
   const rexc = rexcPathsFor(projectRoot ?? cwd);
-  const manifests = resolveCodegenManifests(cwd, args.crate, args.all, args.project);
+  const { manifests, resolution: cachedResolution } = resolveCodegenManifests(cwd, args.crate, args.all, args.project);
   if (args.package && manifests.length > 1) throw new Error("--package picks a member of one workspace: give its Cargo.toml, not --all");
   for (const { manifest } of manifests) {
     if (!existsSync(manifest)) throw new Error(`no Cargo.toml at ${manifest}`);
   }
   const binary = findCodegen(rexc, codegenTargetDir(rexc, projectRoot));
   const subcommand = check ? "check" : "generate";
-  // One rexc-codegen for the crates the app names and one for those found in its Cargo workspace: it runs
-  // `cargo metadata` once per workspace, not once per crate, and reports every crate that fails.
-  let status = 0;
-  for (const discovered of [false, true]) {
-    const group = manifests.filter((m) => m.discovered === discovered).map((m) => m.manifest);
-    if (group.length === 0) continue;
-    const runIn = group.length === 1 ? dirname(group[0]!) : (projectRoot ?? cwd);
-    const shown = (manifest: string) => {
-      const path = relative(runIn, manifest);
-      return group.length > 1 && path && !path.startsWith("..") && !isAbsolute(path) ? path : manifest;
-    };
-    const cliArgs = [subcommand, ...group.flatMap((manifest) => ["--manifest-path", shown(manifest)])];
-    if (args.package) cliArgs.push("--package", args.package);
-    if (discovered) cliArgs.push("--declared-only");
-    const code = runCodegen(binary, cliArgs, runIn);
-    if (status === 0) status = code;
-  }
+  const runIn = manifests.length === 1 ? dirname(manifests[0]!.manifest) : (projectRoot ?? cwd);
+  const shown = (manifest: string) => {
+    const path = relative(runIn, manifest);
+    return manifests.length > 1 && path && !path.startsWith("..") && !isAbsolute(path) ? path : manifest;
+  };
+  const cliArgs = [
+    subcommand,
+    ...manifests.flatMap((m) => [m.discovered ? "--declared-manifest" : "--manifest-path", shown(m.manifest)]),
+  ];
+  if (args.package) cliArgs.push("--package", args.package);
+  const status = runCodegen(binary, cliArgs, runIn);
   if (status !== 0) {
     process.exitCode = status;
     return;
+  }
+  if (!check) {
+    clearCrateCache();
   }
   if (check) {
     for (const { manifest } of manifests) {
@@ -101,7 +105,7 @@ function runCodegenCommand(check: boolean, args: { crate?: string; all: boolean;
     }
   }
   if (!check && projectRoot && manifests.length > 0 && (args.all || args.project)) {
-    const resolution = resolveModules(projectRoot);
+    const resolution = cachedResolution ? resolveModules(projectRoot) : resolveModules(projectRoot);
     const link = linkCrate(resolution);
     for (const warning of link.warnings) console.warn(warning);
     writeLinkCrate(link, projectRoot);
@@ -290,7 +294,7 @@ const rustCommand = defineCommand({
         profile: { type: "string", description: "Cargo profile: 'debug' or 'release'" },
         abis: { type: "string", description: "Comma-separated Android ABIs (default: arm64-v8a)" },
         ndk: { type: "string", description: "Android NDK directory" },
-        "min-sdk": { type: "string", description: "Android minSdk API level (default: 24)" },
+        "min-sdk": { type: "string", description: "Android minSdk API level (default: 29)" },
         sdk: { type: "string", description: "Apple PLATFORM_NAME (iphoneos, iphonesimulator, macosx, xros, xrsimulator)" },
         archs: { type: "string", description: "Comma- or space-separated Apple archs (default: ARCHS env or arm64)" },
         module: { type: "string", description: "Build a per-module test library for this package name" },
@@ -308,7 +312,7 @@ const rustCommand = defineCommand({
         if (platform === "android") {
           const out = args.out ?? join(resolution.projectRoot, ".rexc", "android", "jniLibs");
           const abis = (args.abis ?? "arm64-v8a").split(",").map((s) => s.trim()).filter(Boolean);
-          const minSdk = Number(args["min-sdk"] ?? 24);
+          const minSdk = Number(args["min-sdk"] ?? 29);
           if (!Number.isInteger(minSdk) || minSdk < 1) throw new Error(`invalid --min-sdk: ${args["min-sdk"]}`);
           const built = buildAndroid(
             resolution,

@@ -124,19 +124,24 @@ impl Host {
 }
 
 pub struct HostCache<M> {
-    _marker: std::marker::PhantomData<M>,
+    cache: std::sync::OnceLock<std::sync::Arc<M>>,
 }
 
 impl<M> HostCache<M> {
     pub const fn new() -> Self {
-        HostCache { _marker: std::marker::PhantomData }
+        HostCache { cache: std::sync::OnceLock::new() }
     }
 
-    pub fn get<F>(&self, bind: F) -> Result<M>
+    pub fn get<F>(&self, bind: F) -> Result<std::sync::Arc<M>>
     where
         F: FnOnce(&Host) -> Result<M>,
     {
+        if let Some(cached) = self.cache.get() {
+            return Ok(cached.clone());
+        }
         static HOST: Host = Host;
-        bind(&HOST)
+        let bound = std::sync::Arc::new(bind(&HOST)?);
+        let _ = self.cache.set(bound.clone());
+        Ok(bound)
     }
 }

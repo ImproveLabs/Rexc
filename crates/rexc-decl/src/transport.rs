@@ -28,6 +28,8 @@ pub fn argument(ty: &TypeRef) -> char {
         return code;
     }
     match ty {
+        TypeRef::String => 'S',
+        TypeRef::Optional(inner) if **inner == TypeRef::String => 'S',
         TypeRef::Bytes => 'B',
         TypeRef::List(inner) => match **inner {
             TypeRef::Scalar("i32") => 'N',

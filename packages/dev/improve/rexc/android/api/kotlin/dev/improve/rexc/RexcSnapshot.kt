@@ -111,31 +111,31 @@ class RexcSnapshot(
   }
 
   // Field access at byte offset [at] in the record (the generated accessors' only calls).
-  fun i32(at: Int): Int = words[at ushr 2]
-  fun setI32(at: Int, value: Int) { words[at ushr 2] = value }
-  fun f32(at: Int): Float = Float.fromBits(words[at ushr 2])
-  fun setF32(at: Int, value: Float) { words[at ushr 2] = value.toRawBits() }
-  fun i64(at: Int): Long = (words[at ushr 2].toLong() and 0xFFFFFFFFL) or (words[(at ushr 2) + 1].toLong() shl 32)
-  fun setI64(at: Int, value: Long) { words[at ushr 2] = value.toInt(); words[(at ushr 2) + 1] = (value ushr 32).toInt() }
-  fun f64(at: Int): Double = Double.fromBits(i64(at))
-  fun setF64(at: Int, value: Double) = setI64(at, value.toRawBits())
-  fun i16(at: Int): Short = (words[at ushr 2] ushr ((at and 3) shl 3)).toShort()
-  fun setI16(at: Int, value: Short) {
+  inline fun i32(at: Int): Int = words[at ushr 2]
+  inline fun setI32(at: Int, value: Int) { words[at ushr 2] = value }
+  inline fun f32(at: Int): Float = Float.fromBits(words[at ushr 2])
+  inline fun setF32(at: Int, value: Float) { words[at ushr 2] = value.toRawBits() }
+  inline fun i64(at: Int): Long = (words[at ushr 2].toLong() and 0xFFFFFFFFL) or (words[(at ushr 2) + 1].toLong() shl 32)
+  inline fun setI64(at: Int, value: Long) { words[at ushr 2] = value.toInt(); words[(at ushr 2) + 1] = (value ushr 32).toInt() }
+  inline fun f64(at: Int): Double = Double.fromBits(i64(at))
+  inline fun setF64(at: Int, value: Double) = setI64(at, value.toRawBits())
+  inline fun i16(at: Int): Short = (words[at ushr 2] ushr ((at and 3) shl 3)).toShort()
+  inline fun setI16(at: Int, value: Short) {
     val shift = (at and 3) shl 3
     val w = at ushr 2
     words[w] = (words[w] and (0xFFFF shl shift).inv()) or ((value.toInt() and 0xFFFF) shl shift)
   }
-  fun i8(at: Int): Byte = (words[at ushr 2] ushr ((at and 3) shl 3)).toByte()
-  fun setI8(at: Int, value: Byte) {
+  inline fun i8(at: Int): Byte = (words[at ushr 2] ushr ((at and 3) shl 3)).toByte()
+  inline fun setI8(at: Int, value: Byte) {
     val shift = (at and 3) shl 3
     val w = at ushr 2
     words[w] = (words[w] and (0xFF shl shift).inv()) or ((value.toInt() and 0xFF) shl shift)
   }
-  fun bool(at: Int): Boolean = i8(at) != 0.toByte()
-  fun setBool(at: Int, value: Boolean) = setI8(at, if (value) 1 else 0)
+  inline fun bool(at: Int): Boolean = i8(at) != 0.toByte()
+  inline fun setBool(at: Int, value: Boolean) = setI8(at, if (value) 1 else 0)
 
   /** The byte offset of element [index] of [count], each [width] bytes; throws past the end. */
-  fun element(index: Int, count: Int, width: Int): Int {
+  inline fun element(index: Int, count: Int, width: Int): Int {
     if (index < 0 || index >= count) throw IndexOutOfBoundsException("index $index of $count")
     return index * width
   }

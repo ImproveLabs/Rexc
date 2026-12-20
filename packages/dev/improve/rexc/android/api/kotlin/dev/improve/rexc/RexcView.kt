@@ -1,7 +1,46 @@
 package dev.improve.rexc
 
 import java.lang.invoke.VarHandle
+import java.nio.Buffer
 import java.nio.ByteBuffer
+
+/**
+ * 2-arg `sun.misc.Unsafe` accessors (`get*(null, addr)` / `put*(null, addr, val)`).
+ * On AOSP ART ARM64, 1-arg `Unsafe.getInt(long)` is a 22 ns JNI call, whereas 2-arg
+ * `Unsafe.getInt(Object, long)` with `o = null` is an ART `kUnsafeGet`/`kUnsafePut` intrinsic
+ * compiling to a single `LDR`/`STR`/`LDAR`/`STLR` instruction (~1.5 ns).
+ */
+@PublishedApi
+internal object RexcUnsafe {
+  @JvmField
+  val instance: sun.misc.Unsafe? = try {
+    val field = try {
+      sun.misc.Unsafe::class.java.getDeclaredField("theUnsafe")
+    } catch (_: NoSuchFieldException) {
+      sun.misc.Unsafe::class.java.getDeclaredField("THE_ONE")
+    }
+    field.isAccessible = true
+    field.get(null) as? sun.misc.Unsafe
+  } catch (_: Throwable) {
+    null
+  }
+
+  private val bufferAddressField = try {
+    Buffer::class.java.getDeclaredField("address").apply { isAccessible = true }
+  } catch (_: Throwable) {
+    null
+  }
+
+  fun directAddress(io: ByteBuffer): Long {
+    if (io.capacity() == 0) return 0L
+    val f = bufferAddressField ?: return 0L
+    return try {
+      f.getLong(io)
+    } catch (_: Throwable) {
+      0L
+    }
+  }
+}
 
 /**
  * The base of every view `rexc_buffer::codegen` generates from a Rust layout: one accessor per field at
@@ -19,23 +58,121 @@ abstract class RexcView protected constructor(
 ) {
   @JvmField protected val io: ByteBuffer = buffer.io
 
+  /** Native address of [buffer]'s memory (0 when unavailable, e.g. on JVM without reflective access). */
+  @JvmField @PublishedApi internal val rawAddress: Long = buffer.address
+
   init {
     if (check) buffer.bind(layout, bytes, base)
   }
 
   /** The byte offset of element [index] of [count], each [width] bytes; throws past the end. */
-  protected fun element(index: Int, count: Int, width: Int): Int {
+  protected inline fun element(index: Int, count: Int, width: Int): Int {
     if (index < 0 || index >= count) throw IndexOutOfBoundsException("index $index of $count")
     return index * width
   }
 
-  // Acquire/Release for `sync` fields: the aligned plain access (one load or store of the word) with
-  // VarHandle's static fences (Java 9; Android API 33+). Not VarHandle access methods: their
-  // signature-polymorphic calls compile to plain varargs calls against android.jar, which ART rejects.
-  protected fun acquireInt(at: Int): Int { val value = io.getInt(at); VarHandle.acquireFence(); return value }
-  protected fun releaseInt(at: Int, value: Int) { VarHandle.releaseFence(); io.putInt(at, value) }
-  protected fun acquireLong(at: Int): Long { val value = io.getLong(at); VarHandle.acquireFence(); return value }
-  protected fun releaseLong(at: Int, value: Long) { VarHandle.releaseFence(); io.putLong(at, value) }
+  // Scalar accessors using 2-arg Unsafe ART intrinsics when available, falling back to ByteBuffer.
+  protected inline fun i32(at: Int): Int {
+    val u = RexcUnsafe.instance
+    val addr = rawAddress
+    return if (u != null && addr != 0L) u.getInt(null, addr + at) else io.getInt(at)
+  }
+  protected inline fun setI32(at: Int, value: Int) {
+    val u = RexcUnsafe.instance
+    val addr = rawAddress
+    if (u != null && addr != 0L) u.putInt(null, addr + at, value) else io.putInt(at, value)
+  }
+  protected inline fun f32(at: Int): Float {
+    val u = RexcUnsafe.instance
+    val addr = rawAddress
+    return if (u != null && addr != 0L) u.getFloat(null, addr + at) else io.getFloat(at)
+  }
+  protected inline fun setF32(at: Int, value: Float) {
+    val u = RexcUnsafe.instance
+    val addr = rawAddress
+    if (u != null && addr != 0L) u.putFloat(null, addr + at, value) else io.putFloat(at, value)
+  }
+  protected inline fun i64(at: Int): Long {
+    val u = RexcUnsafe.instance
+    val addr = rawAddress
+    return if (u != null && addr != 0L) u.getLong(null, addr + at) else io.getLong(at)
+  }
+  protected inline fun setI64(at: Int, value: Long) {
+    val u = RexcUnsafe.instance
+    val addr = rawAddress
+    if (u != null && addr != 0L) u.putLong(null, addr + at, value) else io.putLong(at, value)
+  }
+  protected inline fun f64(at: Int): Double {
+    val u = RexcUnsafe.instance
+    val addr = rawAddress
+    return if (u != null && addr != 0L) u.getDouble(null, addr + at) else io.getDouble(at)
+  }
+  protected inline fun setF64(at: Int, value: Double) {
+    val u = RexcUnsafe.instance
+    val addr = rawAddress
+    if (u != null && addr != 0L) u.putDouble(null, addr + at, value) else io.putDouble(at, value)
+  }
+  protected inline fun i16(at: Int): Short {
+    val u = RexcUnsafe.instance
+    val addr = rawAddress
+    return if (u != null && addr != 0L) u.getShort(null, addr + at) else io.getShort(at)
+  }
+  protected inline fun setI16(at: Int, value: Short) {
+    val u = RexcUnsafe.instance
+    val addr = rawAddress
+    if (u != null && addr != 0L) u.putShort(null, addr + at, value) else io.putShort(at, value)
+  }
+  protected inline fun i8(at: Int): Byte {
+    val u = RexcUnsafe.instance
+    val addr = rawAddress
+    return if (u != null && addr != 0L) u.getByte(null, addr + at) else io.get(at)
+  }
+  protected inline fun setI8(at: Int, value: Byte) {
+    val u = RexcUnsafe.instance
+    val addr = rawAddress
+    if (u != null && addr != 0L) u.putByte(null, addr + at, value) else io.put(at, value)
+  }
+  protected inline fun bool(at: Int): Boolean = i8(at) != 0.toByte()
+  protected inline fun setBool(at: Int, value: Boolean) = setI8(at, if (value) 1 else 0)
+
+  // Acquire/Release for `sync` fields: 2-arg Unsafe volatile/ordered ART intrinsics (LDAR/STLR) when
+  // available, falling back to aligned ByteBuffer access with VarHandle fences.
+  protected inline fun acquireInt(at: Int): Int {
+    val u = RexcUnsafe.instance
+    val addr = rawAddress
+    if (u != null && addr != 0L) return u.getIntVolatile(null, addr + at)
+    val value = io.getInt(at)
+    VarHandle.acquireFence()
+    return value
+  }
+  protected inline fun releaseInt(at: Int, value: Int) {
+    val u = RexcUnsafe.instance
+    val addr = rawAddress
+    if (u != null && addr != 0L) {
+      u.putOrderedInt(null, addr + at, value)
+    } else {
+      VarHandle.releaseFence()
+      io.putInt(at, value)
+    }
+  }
+  protected inline fun acquireLong(at: Int): Long {
+    val u = RexcUnsafe.instance
+    val addr = rawAddress
+    if (u != null && addr != 0L) return u.getLongVolatile(null, addr + at)
+    val value = io.getLong(at)
+    VarHandle.acquireFence()
+    return value
+  }
+  protected inline fun releaseLong(at: Int, value: Long) {
+    val u = RexcUnsafe.instance
+    val addr = rawAddress
+    if (u != null && addr != 0L) {
+      u.putOrderedLong(null, addr + at, value)
+    } else {
+      VarHandle.releaseFence()
+      io.putLong(at, value)
+    }
+  }
 }
 
 /** Layout texts as Rust writes them (`rexc_buffer::LayoutDesc::canonical`). */

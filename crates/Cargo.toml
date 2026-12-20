@@ -10,3 +10,8 @@ exclude = ["rexc-android-testkit", "rexc-apple-mocks"]
 edition = "2021"
 license = "MIT"
 publish = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

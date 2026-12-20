@@ -2,6 +2,8 @@ export { rexcWebEncode } from "./arguments.ts";
 export { rexcWebReady, rexcWebRustSyncClosureTableSize, type RexcWebReadyOptions } from "./ready.ts";
 export {
   assertReady,
+  rexcWebBind,
+  rexcWebDirect,
   rexcWebInvoke,
   rexcWebInvokeAsync,
   rexcWebDisposeObject,

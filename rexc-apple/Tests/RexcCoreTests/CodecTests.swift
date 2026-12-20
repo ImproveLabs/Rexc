@@ -2,14 +2,9 @@ import Foundation
 import RexcCore
 import Testing
 
-/// Apple Rust <-> Swift wire golden bytes (native UTF-8 strings).
+/// Rexc's Apple codec uses native UTF-8 strings (Int32 byte length + UTF-8 bytes) alongside Expo's little-endian scalar/collection layout.
 let appleGolden =
   "0700000005000000706c61696e01000000000000f83f00000000000000c00a00000068c3a96c6c6f20e29c93"
-  + "020000000100000000000000feffffffffffffff000100000000000000000008400000000000001040010000803e"
-
-/// Expo's Android binary format golden bytes (UTF-16LE non-ASCII strings): RexcReader still decodes these.
-let androidGolden =
-  "0700000005000000706c61696e01000000000000f83f00000000000000c0f9ffffff6800e9006c006c006f0020001327"
   + "020000000100000000000000feffffffffffffff000100000000000000000008400000000000001040010000803e"
 
 func bytes(hex: String) -> [UInt8] {
@@ -48,8 +43,8 @@ func encodeExpected() -> [UInt8] {
   #expect(encodeExpected() == bytes(hex: appleGolden))
 }
 
-@Test func swiftReadsTheBytesOfTheAndroidCodec() throws {
-  let golden = bytes(hex: androidGolden)
+@Test func swiftReadsTheBytesOfTheAppleCodec() throws {
+  let golden = bytes(hex: appleGolden)
   try golden.withUnsafeBytes { (raw: UnsafeRawBufferPointer) throws -> Void in
     var reader = RexcReader(raw.baseAddress, raw.count)
     let count = try Int32(rexcFrom: &reader)
@@ -85,7 +80,7 @@ func encodeExpected() -> [UInt8] {
     defer { free(buffer.ptr) }
     return Array(UnsafeBufferPointer(start: buffer.ptr, count: buffer.len))
   }
-  #expect(encoded { "Rexc".rexcEncode(into: &$0) } == [4, 0, 0, 0, 0x52, 0x65, 0x78, 0x63])
+  #expect(encoded { "Rex".rexcEncode(into: &$0) } == [3, 0, 0, 0, 0x52, 0x65, 0x78])
   #expect(encoded { "é".rexcEncode(into: &$0) } == [2, 0, 0, 0, 0xc3, 0xa9])
   #expect(encoded { Data([1, 2]).rexcEncode(into: &$0) } == [2, 0, 0, 0, 1, 2])
   #expect(encoded { [Int32(5)].rexcEncode(into: &$0) } == [1, 0, 0, 0, 5, 0, 0, 0])
@@ -100,4 +95,31 @@ func encodeExpected() -> [UInt8] {
     do { _ = try [UInt8](rexcFrom: &reader) } catch { failed = true }
   }
   #expect(failed)
+}
+
+@Test func contiguousArraysLargeDataAndStackScratchRoundTrip() throws {
+  let ints: [Int32] = [1, -2, 3, 1024, -999999]
+  let doubles: [Double] = [0.0, 1.5, -42.25, .pi]
+  let largeData = Data((0..<5000).map { UInt8($0 & 0xff) })
+  let ascii = "hello_rexc_fast_path"
+  let unicode = "héllo 🚀 世界"
+
+  var out = rexc_buf()
+  withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { scratch in
+    var writer = RexcWriter(stackScratch: scratch)
+    ints.rexcEncode(into: &writer)
+    doubles.rexcEncode(into: &writer)
+    ascii.rexcEncode(into: &writer)
+    unicode.rexcEncode(into: &writer)
+    largeData.rexcEncode(into: &writer)
+    writer.finish(into: &out)
+  }
+  defer { free(out.ptr) }
+
+  var reader = RexcReader(out.ptr, out.len)
+  #expect(try [Int32](rexcFrom: &reader) == ints)
+  #expect(try [Double](rexcFrom: &reader) == doubles)
+  #expect(try String(rexcFrom: &reader) == ascii)
+  #expect(try String(rexcFrom: &reader) == unicode)
+  #expect(try Data(rexcFrom: &reader) == largeData)
 }

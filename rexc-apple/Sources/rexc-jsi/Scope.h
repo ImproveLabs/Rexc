@@ -1,8 +1,6 @@
 #pragma once
 #include "Call.h"
 #include "Queue.h"
-#include <optional>
-#include <string>
 #include <unordered_map>
 namespace rexc::js {
 namespace jsi = facebook::jsi;
@@ -39,21 +37,23 @@ struct Scope : std::enable_shared_from_this<Scope> {
   decltype(Host::report) report;
   bool closed = false;
   uint64_t next = 1;
-  // Reused across string reads on the JS thread (consumed immediately by String::from_js).
   std::string scratch;
   std::u16string wide;
   std::optional<jsi::Function> promiseConstructor;
   std::optional<jsi::PropNameID> deferredName;
+  std::optional<jsi::Function> promiseResolve;
+  std::optional<jsi::Function> promiseReject;
   std::optional<jsi::Function> dateConstructor;
-  std::optional<jsi::Function> objectKeys;
   std::unordered_map<uint64_t, Callback> listeners;
   std::unordered_map<uint64_t, Deferred> promises;
   std::unordered_map<void*, Wrapper> wrappers;
   size_t sweepAt = 64;
   std::unordered_map<const RexcJsModule*, jsi::Object> prototypes;
+  std::unordered_map<const RexcJsModule*, jsi::Function> constructors;
   std::unordered_map<std::string, std::vector<std::string>> expected;
+  std::unordered_map<size_t, jsi::Function> recordFactories;
   void close();
-  void deliver(Event&);
+  void deliver(Event&, RexcJsCall&);
   void fail(const Event&, const jsi::JSError&);
   jsi::Function function(const RexcJsMember*);
   jsi::Value begin(const RexcJsMember*, RexcJsCall&);
@@ -61,8 +61,10 @@ struct Scope : std::enable_shared_from_this<Scope> {
   void abort(uint64_t);
   void expect(const jsi::Object&);
   jsi::Object& prototype(const RexcJsModule*);
-  jsi::Function& dateCtor();
-  jsi::Function& objectKeysFn();
+  jsi::Function& constructor(const RexcJsModule*);
+  jsi::Function& getDateConstructor();
+  jsi::Function& getPromiseResolve();
+  jsi::Function& getPromiseReject();
 };
 RexcJsHandle wrap(RexcJsCall*, const RexcJsModule*, RexcJsOwned);
 void* unwrap(RexcJsCall*, RexcJsHandle, const RexcJsModule*, bool*);

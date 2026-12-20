@@ -35,13 +35,12 @@ pub fn web_buffer(item: &ItemImpl, decl: &RustModuleDecl, object: bool) -> Token
         .map(|(function, method)| buffer_member(ty, function, method, object))
         .collect();
     quote! {
-        ::rexc::on_web! {
-            impl #ty {
-                pub const REXC_WEB: ::rexc::web::BufferModule = ::rexc::web::BufferModule::new(
-                    #name,
-                    &[#(#members),*],
-                );
-            }
+        #[cfg(target_arch = "wasm32")]
+        impl #ty {
+            pub const REXC_WEB: ::rexc::web::BufferModule = ::rexc::web::BufferModule::new(
+                #name,
+                &[#(#members),*],
+            );
         }
     }
 }

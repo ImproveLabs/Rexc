@@ -144,19 +144,19 @@ fn drift_messages_cover_kind_offset_extra_and_size() {
 #[test]
 fn small_closed_and_out_of_range_buffers_are_errors() {
     let small = HeapRegion::new(64).unwrap();
-    assert_eq!(small.view::<Wrist>().err().map(|e: Error| e.code), Some(ERR_TOO_SMALL.to_string()));
+    assert_eq!(small.view::<Wrist>().err().map(|e: Error| e.code.clone()), Some(ERR_TOO_SMALL.to_string()));
 
     let region = HeapRegion::new(Wrist::SIZE).unwrap();
     let view = region.view::<Wrist>().unwrap();
     region.close();
-    assert_eq!(region.view::<Wrist>().err().map(|e| e.code), Some(ERR_CLOSED.to_string()));
+    assert_eq!(region.view::<Wrist>().err().map(|e| e.code.clone()), Some(ERR_CLOSED.to_string()));
     // A view made before closing keeps working: closing retires the buffer, it frees nothing.
     view.op().set(3);
     assert_eq!(view.op().get(), 3);
 
     let mut out = [0u8; 8];
-    assert_eq!(region.bytes().read(124, &mut out).err().map(|e| e.code), Some(ERR_RANGE.to_string()));
-    assert_eq!(region.bytes().write(usize::MAX, &out).err().map(|e| e.code), Some(ERR_RANGE.to_string()));
+    assert_eq!(region.bytes().read(124, &mut out).err().map(|e| e.code.clone()), Some(ERR_RANGE.to_string()));
+    assert_eq!(region.bytes().write(usize::MAX, &out).err().map(|e| e.code.clone()), Some(ERR_RANGE.to_string()));
 }
 
 #[test]
@@ -229,5 +229,5 @@ fn a_bound_region_hands_out_views_without_rechecking() {
     assert_eq!(bound.view().op().get(), 5);
     let stale = HeapRegion::new(Wrist::SIZE).unwrap();
     stale.view::<WristStale>().unwrap();
-    assert_eq!(rexc_buffer::Bound::<_, Wrist>::new(stale).err().map(|e| e.code), Some(ERR_LAYOUT_DRIFT.to_string()));
+    assert_eq!(rexc_buffer::Bound::<_, Wrist>::new(stale).err().map(|e| e.code.clone()), Some(ERR_LAYOUT_DRIFT.to_string()));
 }

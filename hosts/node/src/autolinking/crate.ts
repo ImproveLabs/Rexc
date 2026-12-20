@@ -158,7 +158,22 @@ export function crateManifestPath(dir: string, crateToml?: Table, workspace = en
   return join(dir, manifestDir, manifestFile);
 }
 
+const crateCache = new Map<string, ResolvedCrate>();
+
+export function clearCrateCache(): void {
+  crateCache.clear();
+}
+
 export function readCrate(dir: string): ResolvedCrate {
+  const key = resolve(dir);
+  const cached = crateCache.get(key);
+  if (cached) return cached;
+  const result = readCrateUncached(dir);
+  crateCache.set(key, result);
+  return result;
+}
+
+function readCrateUncached(dir: string): ResolvedCrate {
   const manifest = join(dir, "Cargo.toml");
   if (!existsSync(manifest)) throw new ConfigError(`${manifest}: no Cargo.toml`);
   let toml: Table;

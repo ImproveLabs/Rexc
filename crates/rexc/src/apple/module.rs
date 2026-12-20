@@ -1,11 +1,10 @@
 use std::ffi::{c_void, CStr};
-use std::marker::PhantomData;
 use std::sync::Arc;
 
 use super::async_call::{complete, end_task, AsyncCall, Shared};
 use super::rexc_core::{rexc_apple_event_subscribe, rexc_apple_event_unsubscribe};
 use super::shared_ref;
-use super::status::{error_from_status, REXC_ERROR, REXC_OK};
+use super::status::{error_from_status, REXC_DECODE_ERROR, REXC_ERROR, REXC_OK};
 use super::{Abi, AsyncThunk, BufferThunk, Kind, RexcBuf, SharedRef, VTable, ABI_VERSION, MAIN_ACTOR};
 use crate::codec::{decode_all, Decode, Writer};
 use crate::{Error, Result};
@@ -98,9 +97,11 @@ impl Module {
     #[inline]
     pub fn direct<R>(value: R, error: RexcBuf) -> Result<R> {
         if error.ptr.is_null() {
+            std::mem::forget(error);
             Ok(value)
         } else {
-            Err(error_from_status(REXC_ERROR, error.as_slice()))
+            let status = if error.cap == isize::MAX as usize { REXC_DECODE_ERROR } else { REXC_ERROR };
+            Err(error_from_status(status, error.as_slice()))
         }
     }
 
@@ -152,7 +153,7 @@ impl Module {
         let context = Arc::into_raw(shared.clone()) as *mut c_void;
         let bytes = arguments.bytes();
         let handle = thunk(self.instance, bytes.as_ptr(), bytes.len(), context, complete::<R>);
-        AsyncCall { shared, handle, local: None, end_task: Some(end_task), _result: PhantomData }
+        AsyncCall::remote(shared, handle, Some(end_task))
     }
 
     /// Calls a buffer thunk on the main queue and resolves with its result: the async form of a synchronous
@@ -233,7 +234,34 @@ impl Module {
             _kept: kept,
         });
         unsafe { dispatch_async_f(&_dispatch_main_q, Box::into_raw(job) as *mut c_void, run) };
-        AsyncCall { shared, handle: std::ptr::null_mut(), local: None, end_task: None, _result: PhantomData }
+        AsyncCall::remote(shared, std::ptr::null_mut(), None)
+    }
+
+    /// Runs a direct-ABI sync `@MainActor` thunk on the main dispatch queue without encoding/decoding a buffer.
+    #[doc(hidden)]
+    pub fn run_on_main_direct<R, F>(&self, run_thunk: F) -> AsyncCall<R>
+    where
+        R: Send + 'static,
+        F: FnOnce(*const c_void) -> Result<R> + Send + 'static,
+    {
+        struct Job<R, F> {
+            shared: Arc<Shared<R>>,
+            instance: usize,
+            run_thunk: F,
+        }
+        extern "C" fn run<R, F: FnOnce(*const c_void) -> Result<R>>(job: *mut c_void) {
+            let job = unsafe { Box::from_raw(job as *mut Job<R, F>) };
+            let result = (job.run_thunk)(job.instance as *const c_void);
+            job.shared.complete_direct(result);
+        }
+        extern "C" {
+            static _dispatch_main_q: c_void;
+            fn dispatch_async_f(queue: *const c_void, context: *mut c_void, work: extern "C" fn(*mut c_void));
+        }
+        let shared = Shared::new_direct();
+        let job = Box::new(Job { shared: shared.clone(), instance: self.instance as usize, run_thunk });
+        unsafe { dispatch_async_f(&_dispatch_main_q, Box::into_raw(job) as *mut c_void, run::<R, F>) };
+        AsyncCall::remote(shared, std::ptr::null_mut(), None)
     }
 
     /// Adds a listener of a Swift `@Event`. It runs on the thread that sends the event, with the payload or the error
@@ -243,42 +271,56 @@ impl Module {
         P: Decode,
         F: Fn(Result<P>) + Send + Sync + 'static,
     {
-        let callback: Box<dyn Fn(&[u8]) + Send + Sync> = Box::new(move |bytes: &[u8]| listener(decode_all::<P>(bytes)));
-        let context = Box::into_raw(Box::new(callback)) as *mut c_void;
+        extern "C" fn deliver<P: Decode, F: Fn(Result<P>) + Send + Sync>(
+            context: *mut c_void,
+            ptr: *const u8,
+            len: usize,
+        ) {
+            let listener = unsafe { &*(context as *const F) };
+            let bytes = if ptr.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(ptr, len) } };
+            // A panic must not unwind into Swift.
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener(decode_all::<P>(bytes)))).is_err() {
+                eprintln!("Rexc: an event listener panicked");
+            }
+        }
+        extern "C" fn drop_listener<F>(context: *mut c_void) {
+            drop(unsafe { Box::from_raw(context as *mut F) });
+        }
+        unsafe fn unsubscribe(instance: *const c_void, token: u64) {
+            rexc_apple_event_unsubscribe(instance, token);
+        }
+
+        let context = Box::into_raw(Box::new(listener)) as *mut c_void;
         let token = unsafe {
-            rexc_apple_event_subscribe(self.instance, event.as_ptr(), event.len(), context, deliver, drop_listener)
+            rexc_apple_event_subscribe(
+                self.instance,
+                event.as_ptr(),
+                event.len(),
+                context,
+                deliver::<P, F>,
+                drop_listener::<F>,
+            )
         };
-        // The removal is kept with the subscription, so only a build that subscribes to Swift references Swift's
-        // symbol: a mock build of Kotlin modules on this backend links without RexcCore.
-        let instance = self.instance as usize;
-        let remove = move || unsafe { rexc_apple_event_unsubscribe(instance as *const c_void, token) };
-        Subscription { on_drop: Some(Box::new(remove)) }
+        Subscription {
+            inner: Some(SubscriptionInner::Apple { instance: self.instance as usize, token, unsubscribe }),
+        }
     }
 }
 
-extern "C" fn deliver(context: *mut c_void, ptr: *const u8, len: usize) {
-    let callback = unsafe { &*(context as *const Box<dyn Fn(&[u8]) + Send + Sync>) };
-    let bytes = if ptr.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(ptr, len) } };
-    // A panic must not unwind into Swift.
-    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(bytes))).is_err() {
-        eprintln!("Rexc: an event listener panicked");
-    }
-}
-
-extern "C" fn drop_listener(context: *mut c_void) {
-    drop(unsafe { Box::from_raw(context as *mut Box<dyn Fn(&[u8]) + Send + Sync>) });
+enum SubscriptionInner {
+    Apple { instance: usize, token: u64, unsubscribe: unsafe fn(*const c_void, u64) },
+    Fn(Box<dyn FnOnce() + Send + Sync>),
 }
 
 /// A listener of a Swift `@Event`. Dropping it removes the listener.
 pub struct Subscription {
-    /// For a listener that Rust keeps (a mock's, [`Subscription::from_fn`]): what removes it.
-    on_drop: Option<Box<dyn FnOnce() + Send + Sync>>,
+    inner: Option<SubscriptionInner>,
 }
 
 impl Subscription {
     /// A subscription to a listener that Rust keeps, such as a mock module's: dropping it runs `remove`.
     pub fn from_fn(remove: impl FnOnce() + Send + Sync + 'static) -> Subscription {
-        Subscription { on_drop: Some(Box::new(remove)) }
+        Subscription { inner: Some(SubscriptionInner::Fn(Box::new(remove))) }
     }
 }
 
@@ -287,8 +329,12 @@ unsafe impl Sync for Subscription {}
 
 impl Drop for Subscription {
     fn drop(&mut self) {
-        if let Some(remove) = self.on_drop.take() {
-            remove();
+        match self.inner.take() {
+            Some(SubscriptionInner::Apple { instance, token, unsubscribe }) => unsafe {
+                unsubscribe(instance as *const c_void, token);
+            },
+            Some(SubscriptionInner::Fn(remove)) => remove(),
+            None => {}
         }
     }
 }

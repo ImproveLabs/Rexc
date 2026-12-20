@@ -3,6 +3,7 @@
 // `<Module>.gen.ts` looks them up, as it does on Hermes. Runs unchanged on Bun and on Node.
 
 import { realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 /** What the add-on's scope holds: pending calls, held listeners, live object wrappers, listener errors reported. */
@@ -13,9 +14,141 @@ export interface RexcRustStats {
   reports: number;
 }
 
+interface RustDirectMember {
+  name: string;
+  entry: bigint;
+  args: string[];
+  ret: string;
+}
+
 interface RustHost {
   stats(): RexcRustStats;
   onListenerError(reporter: ((error: unknown) => void) | undefined): void;
+  directMembers?: Record<string, RustDirectMember[]>;
+}
+
+type BunFFI = {
+  linkSymbols(symbols: Record<string, { ptr: number; args: unknown[]; returns: unknown }>): {
+    symbols: Record<string, (...args: unknown[]) => unknown>;
+  };
+  FFIType: Record<string, unknown>;
+};
+
+let bunFFI: BunFFI | null | undefined;
+function getBunFFI(): BunFFI | null {
+  if (bunFFI !== undefined) return bunFFI;
+  if (typeof (globalThis as { Bun?: unknown }).Bun === "undefined") {
+    bunFFI = null;
+    return null;
+  }
+  try {
+    bunFFI = createRequire(import.meta.url)("bun:ffi") as BunFFI;
+  } catch {
+    bunFFI = null;
+  }
+  return bunFFI;
+}
+
+function mapFFIType(FFIType: Record<string, unknown>, name: string): unknown | undefined {
+  switch (name) {
+    case "bool": return FFIType.bool;
+    case "i8": return FFIType.i8;
+    case "i16": return FFIType.i16;
+    case "i32": return FFIType.i32;
+    case "i64": return FFIType.i64;
+    case "u8": return FFIType.u8;
+    case "u16": return FFIType.u16;
+    case "u32": return FFIType.u32;
+    case "u64": return FFIType.u64;
+    case "f32": return FFIType.f32;
+    case "f64": return FFIType.f64;
+    case "void": return FFIType.void;
+    default: return undefined;
+  }
+}
+
+function makeArgValidator(kind: string): (v: unknown) => boolean {
+  switch (kind) {
+    case "bool": return (v) => typeof v === "boolean";
+    case "f32":
+    case "f64": return (v) => typeof v === "number";
+    case "i8": return (v) => typeof v === "number" && Number.isInteger(v) && v >= -128 && v <= 127;
+    case "i16": return (v) => typeof v === "number" && Number.isInteger(v) && v >= -32768 && v <= 32767;
+    case "i32": return (v) => typeof v === "number" && Number.isInteger(v) && v >= -2147483648 && v <= 2147483647;
+    case "u8": return (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 255;
+    case "u16": return (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 65535;
+    case "u32": return (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 4294967295;
+    case "i64":
+    case "u64": return (v) => typeof v === "bigint";
+    default: return () => false;
+  }
+}
+
+function installRustDirectMembers(modules: Record<string, Record<string, unknown>>, host: RustHost): void {
+  const byModule = host.directMembers;
+  if (!byModule) return;
+  const ffi = getBunFFI();
+  if (!ffi) return;
+  for (const [moduleName, directs] of Object.entries(byModule)) {
+    const mod = modules[moduleName];
+    if (!mod || directs.length === 0) continue;
+    const defs: Record<string, { ptr: number; args: unknown[]; returns: unknown }> = {};
+    const valid: RustDirectMember[] = [];
+    for (const dm of directs) {
+      const prop = Object.getOwnPropertyDescriptor(mod, dm.name);
+      if (!prop || !prop.configurable || typeof prop.value !== "function") continue;
+      const args: unknown[] = [];
+      let ok = true;
+      for (const a of dm.args) {
+        const mapped = mapFFIType(ffi.FFIType, a);
+        if (mapped === undefined) { ok = false; break; }
+        args.push(mapped);
+      }
+      const ret = mapFFIType(ffi.FFIType, dm.ret);
+      if (!ok || ret === undefined) continue;
+      defs[dm.name] = { ptr: Number(dm.entry), args, returns: ret };
+      valid.push(dm);
+    }
+    if (valid.length === 0) continue;
+    const { symbols } = ffi.linkSymbols(defs);
+    for (const dm of valid) {
+      const fn = symbols[dm.name]!;
+      const fallback = mod[dm.name] as Function;
+      const arity = dm.args.length;
+      const checks = dm.args.map(makeArgValidator);
+      let wrapper: Function;
+      if (arity === 0) {
+        wrapper = function (this: object) {
+          if (arguments.length !== 0) return fallback.apply(this, arguments);
+          return fn();
+        };
+      } else if (arity === 1) {
+        const c0 = checks[0]!;
+        wrapper = function (this: object, a0: unknown) {
+          if (arguments.length !== 1 || !c0(a0)) return fallback.apply(this, arguments);
+          return fn(a0);
+        };
+      } else if (arity === 2) {
+        const c0 = checks[0]!, c1 = checks[1]!;
+        wrapper = function (this: object, a0: unknown, a1: unknown) {
+          if (arguments.length !== 2 || !c0(a0) || !c1(a1)) return fallback.apply(this, arguments);
+          return fn(a0, a1);
+        };
+      } else {
+        wrapper = function (this: object) {
+          if (arguments.length !== arity) return fallback.apply(this, arguments);
+          const callArgs: unknown[] = new Array(arity);
+          for (let i = 0; i < arity; i++) {
+            const v = arguments[i];
+            if (!checks[i]!(v)) return fallback.apply(this, arguments);
+            callArgs[i] = v;
+          }
+          return fn.apply(null, callArgs);
+        };
+      }
+      Object.defineProperty(mod, dm.name, { value: wrapper, writable: true, enumerable: true, configurable: true });
+    }
+  }
 }
 
 export interface RexcRustLibrary {
@@ -73,7 +206,9 @@ export function loadRexcRustLibrary(library: string | URL, options: LoadRustOpti
     });
   }
   const host = __rexcHost as RustHost;
-  const modules = Object.freeze(exported as Record<string, Record<string, unknown>>);
+  const rawModules = exported as Record<string, Record<string, unknown>>;
+  installRustDirectMembers(rawModules, host);
+  const modules = Object.freeze(rawModules);
   const loaded: RexcRustLibrary = {
     path,
     modules,

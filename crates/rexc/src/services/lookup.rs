@@ -8,7 +8,20 @@ use crate::{Error, Result};
 /// ```ignore
 /// let room_ready = rexc::service::<dyn OpeningScene>().ready();
 /// ```
+#[cold]
+#[inline(never)]
+fn no_service(name: &'static str) -> Error {
+    Error::new(
+        "ERR_REXC_NO_SERVICE",
+        format!(
+            "Rexc service `{name}` has no provider: no linked crate provides it (`#[rexc::provide]`), \
+             rexc_autolink::start() has not run yet, or a test installed no fake (rexc::mock::service)",
+        ),
+    )
+}
+
 #[track_caller]
+#[inline]
 pub fn service<T: ?Sized + Required>() -> &'static T {
     match try_service::<T>() {
         Ok(provider) => provider,
@@ -18,21 +31,13 @@ pub fn service<T: ?Sized + Required>() -> &'static T {
 
 /// The process's provider of the service `T`, or `ERR_REXC_NO_SERVICE` naming the trait when none is installed. The only
 /// way to reach a service declared `#[rexc::service(optional)]`.
+#[inline]
 pub fn try_service<T: ?Sized + Service>() -> Result<&'static T> {
     let slot = T::slot();
     if let Some(fake) = slot.fakes.get() {
         return Ok(fake);
     }
-    slot.provider.get().copied().ok_or_else(|| {
-        Error::new(
-            "ERR_REXC_NO_SERVICE",
-            format!(
-                "Rexc service `{}` has no provider: no linked crate provides it (`#[rexc::provide]`), \
-                 rexc_autolink::start() has not run yet, or a test installed no fake (rexc::mock::service)",
-                T::NAME
-            ),
-        )
-    })
+    slot.provider.get().copied().ok_or_else(|| no_service(T::NAME))
 }
 
 /// Installs `provider` as the process's provider of `T`; the generated link crate calls it once per provider, before

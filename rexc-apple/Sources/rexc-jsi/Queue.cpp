@@ -23,9 +23,10 @@ void Queue::drain(Scope& owner) {
     std::lock_guard guard(mutex);
     batch.swap(pending);
   }
+  RexcJsCall call(owner.rt, owner.keys, owner, nullptr, 0);
   for (auto& event : batch) {
     if (owner.closed) break;
-    owner.deliver(event);
+    owner.deliver(event, call);
   }
 }
 void post(void* raw, uint32_t method, RexcJsJob job) noexcept try {

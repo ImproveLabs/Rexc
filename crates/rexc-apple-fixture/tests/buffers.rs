@@ -203,7 +203,7 @@ fn call_scoped(module: &RexcBuffers, len: usize) {
 fn code<T>(result: Result<T, rexc::Error>) -> String {
     match result {
         Ok(_) => "ok".into(),
-        Err(error) => error.code,
+        Err(error) => error.code.clone(),
     }
 }
 

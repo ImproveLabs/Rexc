@@ -128,12 +128,15 @@ public struct RexcNodeMember: Sendable {
   public typealias Body = @Sendable (borrowing RexcNodeArguments) throws -> OpaquePointer
   public typealias AsyncBody = @Sendable (borrowing RexcNodeArguments) throws -> RexcNodeOperation
   public typealias MainAsyncBody = @Sendable (borrowing RexcNodeArguments) throws -> RexcNodeMainOperation
+  public typealias DirectCallback = @convention(c) (OpaquePointer?, OpaquePointer?) -> OpaquePointer?
 
   enum Kind: Sendable {
     case function(Body)
     case getter(Body)
     case async(AsyncBody)
     case asyncOnMain(MainAsyncBody)
+    case directFunction(DirectCallback)
+    case directGetter(DirectCallback)
   }
 
   let name: StaticString
@@ -149,6 +152,14 @@ public struct RexcNodeMember: Sendable {
     RexcNodeMember(name: name, required: 0, parameters: 0, kind: .getter(body))
   }
 
+  public static func directFunction(_ name: StaticString, required: Int, parameters: Int, _ callback: @escaping DirectCallback) -> RexcNodeMember {
+    RexcNodeMember(name: name, required: required, parameters: parameters, kind: .directFunction(callback))
+  }
+
+  public static func directGetter(_ name: StaticString, _ callback: @escaping DirectCallback) -> RexcNodeMember {
+    RexcNodeMember(name: name, required: 0, parameters: 0, kind: .directGetter(callback))
+  }
+
   public static func async(_ name: StaticString, required: Int, parameters: Int, _ body: @escaping AsyncBody) -> RexcNodeMember {
     RexcNodeMember(name: name, required: required, parameters: parameters, kind: .async(body))
   }
@@ -156,6 +167,21 @@ public struct RexcNodeMember: Sendable {
   /// An async member isolated to the main actor: its task starts there (see `callAsync`).
   public static func asyncOnMain(_ name: StaticString, required: Int, parameters: Int, _ body: @escaping MainAsyncBody) -> RexcNodeMember {
     RexcNodeMember(name: name, required: required, parameters: parameters, kind: .asyncOnMain(body))
+  }
+}
+
+/// Metadata for a non-main-actor `REXC_ABI_DIRECT` scalar member eligible for `bun:ffi` direct C-ABI calls.
+public struct RexcNodeDirectMember: Sendable {
+  public let name: StaticString
+  public let isGetter: Bool
+  public let args: [StaticString]
+  public let ret: StaticString
+
+  public init(name: StaticString, isGetter: Bool = false, args: [StaticString], ret: StaticString) {
+    self.name = name
+    self.isGetter = isGetter
+    self.args = args
+    self.ret = ret
   }
 }
 
@@ -185,24 +211,47 @@ public struct RexcNodeEvent: Sendable {
 public final class RexcNodeDefinition: Sendable {
   let name: String
   let className: String
+  let vtable: RexcVTable
   let fingerprints: [[String]]
-  let dispatcher: RexcEventDispatcher
+  private let resolveDispatcher: @Sendable () -> RexcEventDispatcher
   let events: [RexcNodeEvent]
   let members: [MemberBox]
+  let directMembers: [RexcNodeDirectMember]
+
+  var dispatcher: RexcEventDispatcher { resolveDispatcher() }
 
   public init(
     name: String, className: String, vtable: RexcVTable, dispatcher: RexcEventDispatcher,
-    events: [RexcNodeEvent], members: [RexcNodeMember]
+    events: [RexcNodeEvent], members: [RexcNodeMember], directMembers: [RexcNodeDirectMember] = []
   ) {
     self.name = name
     self.className = className
+    self.vtable = vtable
     self.fingerprints = vtable.members.map { member in
       let hex = String(member.fingerprint, radix: 16)
       return [member.name, String(member.kind), String(repeating: "0", count: 16 - hex.count) + hex]
     }
-    self.dispatcher = dispatcher
+    self.resolveDispatcher = { dispatcher }
     self.events = events
     self.members = members.map { MemberBox($0, module: name) }
+    self.directMembers = directMembers
+  }
+
+  public init(
+    name: String, className: String, vtable: RexcVTable, dispatcher: @escaping @Sendable () -> RexcEventDispatcher,
+    events: [RexcNodeEvent], members: [RexcNodeMember], directMembers: [RexcNodeDirectMember] = []
+  ) {
+    self.name = name
+    self.className = className
+    self.vtable = vtable
+    self.fingerprints = vtable.members.map { member in
+      let hex = String(member.fingerprint, radix: 16)
+      return [member.name, String(member.kind), String(repeating: "0", count: 16 - hex.count) + hex]
+    }
+    self.resolveDispatcher = dispatcher
+    self.events = events
+    self.members = members.map { MemberBox($0, module: name) }
+    self.directMembers = directMembers
   }
 
   private static let made = Mutex<[ObjectIdentifier: RexcNodeDefinition]>([:])
@@ -222,6 +271,144 @@ public final class RexcNodeDefinition: Sendable {
     }
     return UnsafeRawPointer(Unmanaged.passUnretained(kept).toOpaque())
   }
+
+  /// Lazy variant: builds the definition without instantiating `type`. The singleton is only created
+  /// on the first member call, event subscription, or direct-instance lookup.
+  public static func lazy<M: RexcModule>(_ type: M.Type, _ make: () -> RexcNodeDefinition) -> UnsafeRawPointer {
+    if let existing = made.withLock({ $0[ObjectIdentifier(type)] }) {
+      return UnsafeRawPointer(Unmanaged.passUnretained(existing).toOpaque())
+    }
+    let definition = make()
+    let kept = made.withLock { made in
+      if let existing = made[ObjectIdentifier(type)] { return existing }
+      made[ObjectIdentifier(type)] = definition
+      return definition
+    }
+    return UnsafeRawPointer(Unmanaged.passUnretained(kept).toOpaque())
+  }
+}
+
+// MARK: - Helpers for generated `@convention(c)` Node-API thunks and cached record factories
+
+@inline(__always)
+public func _rexcNodeUndefined(_ env: OpaquePointer) -> OpaquePointer {
+  var value: OpaquePointer?
+  napi_get_undefined(env, &value)
+  return value!
+}
+
+@inline(__always)
+public func _rexcNodeThrowArity(_ env: OpaquePointer, _ name: StaticString, received: Int, required: Int, parameters: Int) {
+  let expected = required == parameters ? "\(required)" : "\(required)-\(parameters)"
+  let message = "Received \(received) arguments, but \(expected) was expected (\(name))"
+  napi_throw_type_error(env, "ERR_INVALID_ARGS_NUMBER", message)
+}
+
+@inline(__always)
+public func _rexcNodeThrowError(_ env: OpaquePointer, _ name: StaticString, isGetter: Bool, _ error: any Error) {
+  if let conversion = error as? RexcNodeError {
+    if conversion.kind == .pending { return }
+    napi_throw(env, makeError(env, conversion.kind, code: conversion.code, message: conversion.description))
+    return
+  }
+  let failure = Failure(error)
+  let prefix = isGetter ? "Getting the '\(name)' property has failed" : "Calling the '\(name)' function has failed"
+  napi_throw(env, makeError(env, nil, code: failure.code, message: "\(prefix)\n→ Caused by: \(failure.message)"))
+}
+
+@inline(__always)
+public func _rexcNodeEncodeResult<T: RexcNodeRepresentable>(_ env: OpaquePointer, _ value: T) throws -> OpaquePointer {
+  do {
+    return try value._rexcNodeEncode(env)
+  } catch {
+    if error.kind == .pending { throw error }
+    throw RexcNodeResultError(code: error.code, description: error.message)
+  }
+}
+
+@inline(__always)
+public func _rexcNodeDecodeInt32(_ value: OpaquePointer, _ env: OpaquePointer, _ argName: StaticString, _ memberName: StaticString) throws(RexcNodeError) -> Int32 {
+  var number = 0.0
+  guard napi_get_value_double(env, value, &number) == napi_ok else {
+    throw castError("a number").at("argument '\(argName)' of \(memberName)")
+  }
+  guard number.rounded() == number, number >= -2147483648, number <= 2147483647 else {
+    throw RexcNodeError(.range, code: "ERR_INTEGER_OUT_OF_RANGE", "must be an integer from -2147483648 to 2147483647, not \(describe(number))").at("argument '\(argName)' of \(memberName)")
+  }
+  return Int32(number)
+}
+
+@inline(__always)
+public func _rexcNodeDecodeArg<T: RexcNodeRepresentable>(
+  _ value: OpaquePointer?, _ env: OpaquePointer, _ argName: StaticString, _ memberName: StaticString, _ type: T.Type
+) throws(RexcNodeError) -> T {
+  let raw: OpaquePointer
+  if let given = value {
+    raw = given
+  } else {
+    raw = _rexcNodeUndefined(env)
+  }
+  do {
+    return try T._rexcNodeDecode(raw, env)
+  } catch {
+    throw error.at("argument '\(argName)' of \(memberName)")
+  }
+}
+
+private func escapeJSKey(_ key: String) -> String {
+  var out = "\""
+  out.reserveCapacity(key.utf8.count + 2)
+  for ch in key.unicodeScalars {
+    switch ch {
+    case "\\": out.append("\\\\")
+    case "\"": out.append("\\\"")
+    case "\n": out.append("\\n")
+    case "\r": out.append("\\r")
+    case "\t": out.append("\\t")
+    default: out.unicodeScalars.append(ch)
+    }
+  }
+  out.append("\"")
+  return out
+}
+
+/// Calls a per-`(env, recordName)` cached JS arrow function `(f0,f1,...)=>({k0:f0,k1:f1,...})` to construct a
+/// record object in one shot with a single hidden class and zero repeated UTF-8 property interning.
+public func _rexcNodeMakeRecord(
+  _ env: OpaquePointer,
+  _ key: StaticString,
+  _ fieldNames: [StaticString],
+  _ values: UnsafePointer<OpaquePointer?>,
+  _ count: Int
+) throws(RexcNodeError) -> OpaquePointer {
+  let host = host(env)
+  let cacheKey = UInt(bitPattern: key.utf8Start)
+  let factory: OpaquePointer
+  if let ref = host.recordFactories[cacheKey] {
+    factory = try dereference(env, ref)
+  } else {
+    var params = ""
+    var props = ""
+    for i in 0..<fieldNames.count {
+      if i > 0 { params.append(","); props.append(",") }
+      params.append("f\(i)")
+      props.append("\(escapeJSKey(fieldNames[i].description)):f\(i)")
+    }
+    var source = "(\(params))=>({\(props)})"
+    var scriptValue: OpaquePointer?
+    let scriptStatus = source.withUTF8 { bytes in
+      let ptr = UnsafeRawPointer(bytes.baseAddress)?.assumingMemoryBound(to: CChar.self)
+      return napi_create_string_utf8(env, ptr, bytes.count, &scriptValue)
+    }
+    try made(env, scriptStatus)
+    var fnValue: OpaquePointer?
+    try made(env, napi_run_script(env, scriptValue, &fnValue))
+    host.recordFactories[cacheKey] = try reference(env, fnValue!)
+    factory = fnValue!
+  }
+  var result: OpaquePointer?
+  try made(env, napi_call_function(env, undefinedValue(env), factory, count, values, &result))
+  return result!
 }
 
 final class MemberBox: Sendable {
@@ -325,7 +512,7 @@ struct Subscription {
   let definition: RexcNodeDefinition
   var token: UInt64
   let target: napi_ref
-  let name: String
+  let eventName: String
 }
 
 final class Host {
@@ -335,8 +522,10 @@ final class Host {
   var pending: [UInt64: Pending] = [:]
   var subscriptions: [UInt64: Subscription] = [:]
   var descriptors: [String: napi_ref] = [:]
-  var recordFactories: [ObjectIdentifier: napi_ref] = [:]
+  var recordFactories: [UInt: napi_ref] = [:]
   var dispatch: napi_ref?
+  var dispatchBatch: napi_ref?
+  var dispatchEvent: napi_ref?
   var onAbort: napi_ref?
   var closed = false
   var callsCompleted: UInt64 = 0
@@ -358,29 +547,6 @@ private func host(_ env: OpaquePointer) -> Host {
   var data: UnsafeMutableRawPointer?
   napi_get_instance_data(env, &data)
   return Unmanaged<Host>.fromOpaque(data!).takeUnretainedValue()
-}
-
-/// Returns (and caches per env) a JS literal factory `(function(a0,a1,...){return {"f0":a0,"f1":a1,...};})` for a
-/// `@RexcRecord` type so record encoding makes one `napi_call_function` instead of N `napi_set_named_property` calls.
-@usableFromInline
-func _rexcNodeRecordFactory(_ env: OpaquePointer, _ id: ObjectIdentifier, _ fields: StaticString) throws(RexcNodeError) -> OpaquePointer {
-  let h = host(env)
-  if let ref = h.recordFactories[id] {
-    return try dereference(env, ref)
-  }
-  let names = fields.description.split(separator: ",")
-  let params = names.indices.map { "a\($0)" }.joined(separator: ",")
-  let pairs = names.enumerated().map { idx, name in "\"\(name)\":a\(idx)" }.joined(separator: ",")
-  let source = "(function(\(params)){return {\(pairs)};})"
-  var script: OpaquePointer?
-  let status = source.withCString { cstr in
-    napi_create_string_utf8(env, cstr, source.utf8.count, &script)
-  }
-  try made(env, status)
-  var fn: OpaquePointer?
-  try made(env, napi_run_script(env, script, &fn))
-  h.recordFactories[id] = try reference(env, fn!)
-  return fn!
 }
 
 // MARK: - JavaScript helpers
@@ -498,61 +664,13 @@ private func arityError(_ member: RexcNodeMember, _ count: Int) -> RexcNodeError
   return error
 }
 
-/// Specialized getter callback: zero arguments, no stack buffer allocation, no `kind` switch.
-private let callGetter: napi_callback = { env, info in
-  guard let env else { return nil }
-  var count = 0
-  var data: UnsafeMutableRawPointer?
-  napi_get_cb_info(env, info, &count, nil, nil, &data)
-  let box = Unmanaged<MemberBox>.fromOpaque(data!).takeUnretainedValue()
-  guard case .getter(let body) = box.member.kind else { return nil }
-  do {
-    return try body(RexcNodeArguments(env: env, values: UnsafeBufferPointer(start: nil, count: 0), member: box.member.name))
-  } catch {
-    if let value = javaScriptError(env, box, error) { napi_throw(env, value) }
-    return nil
-  }
-}
-
-/// Specialized fast sync function callback for functions with <= 4 parameters: uses a 5-slot stack tuple
-/// instead of a 16-slot temporary allocation, and checks arity inline.
-private let callFunctionSmall: napi_callback = { env, info in
-  guard let env else { return nil }
-  var slots: (OpaquePointer?, OpaquePointer?, OpaquePointer?, OpaquePointer?, OpaquePointer?) = (nil, nil, nil, nil, nil)
-  var count = 5
-  var data: UnsafeMutableRawPointer?
-  let result: OpaquePointer? = withUnsafeMutablePointer(to: &slots) { ptr in
-    ptr.withMemoryRebound(to: OpaquePointer?.self, capacity: 5) { buf in
-      napi_get_cb_info(env, info, &count, buf, nil, &data)
-      let box = Unmanaged<MemberBox>.fromOpaque(data!).takeUnretainedValue()
-      let member = box.member
-      if _slowPath(count < member.required || count > member.parameters) {
-        if let error = arityError(member, count) {
-          napi_throw_type_error(env, error.code, error.message)
-        }
-        return nil
-      }
-      guard case .function(let body) = member.kind else { return nil }
-      do {
-        return try body(RexcNodeArguments(env: env, values: UnsafeBufferPointer(start: buf, count: count), member: member.name))
-      } catch {
-        if let value = javaScriptError(env, box, error) { napi_throw(env, value) }
-        return nil
-      }
-    }
-  }
-  return result
-}
-
 private let callMember: napi_callback = { env, info in
   guard let env else { return nil }
   return withArguments(env, info) { values, data -> OpaquePointer? in
     let box = Unmanaged<MemberBox>.fromOpaque(data!).takeUnretainedValue()
     switch box.member.kind {
     case .function(let body):
-      if _slowPath(values.count < box.member.required || values.count > box.member.parameters),
-        let error = arityError(box.member, values.count)
-      {
+      if let error = arityError(box.member, values.count) {
         napi_throw_type_error(env, error.code, error.message)
         return nil
       }
@@ -581,6 +699,10 @@ private let callMember: napi_callback = { env, info in
       } catch {
         return nil
       }
+    case .directFunction(let callback):
+      return callback(env, info)
+    case .directGetter(let callback):
+      return callback(env, info)
     }
   }
 }
@@ -647,60 +769,30 @@ private func callAsync(
   } catch {
     return try reject(javaScriptError(env, box, error))
   }
-  /// Used to capture an inline synchronous result when `Task.immediate` finishes on the JS thread before returning.
-  final class InlineCapture: @unchecked Sendable {
-    var ready = false
-    var result: Result<RexcNodeValue, FailureBox>?
-  }
-  struct ThreadRef: @unchecked Sendable {
-    let raw: pthread_t
-  }
   host.nextCall += 1
   let call = host.nextCall
   let mailbox = host.mailbox
   let task: Task<Void, Never>
+  var inlineResult: Result<RexcNodeValue, FailureBox>? = nil
   if #available(macOS 26, iOS 26, *) {
-    let capture = InlineCapture()
-    let caller = ThreadRef(raw: pthread_self())
+    let slot = InlineSlot()
     switch start {
     case .global(let operation):
       task = Task.immediate {
-        let settled = await settle(operation)
-        if pthread_equal(pthread_self(), caller.raw) != 0 && !capture.ready {
-          capture.result = settled
-          capture.ready = true
-        } else {
-          mailbox.post(.complete(call: call, settled))
+        let res = await settle(operation)
+        if !slot.finish(res) {
+          mailbox.post(.complete(call: call, res))
         }
       }
     case .main(let operation):
       task = Task.immediate { @MainActor in
-        let settled = await settleOnMain(operation)
-        if pthread_equal(pthread_self(), caller.raw) != 0 && !capture.ready {
-          capture.result = settled
-          capture.ready = true
-        } else {
-          mailbox.post(.complete(call: call, settled))
+        let res = await settleOnMain(operation)
+        if !slot.finish(res) {
+          mailbox.post(.complete(call: call, res))
         }
       }
     }
-    if capture.ready, let settled = capture.result {
-      host.callsCompleted += 1
-      switch settled {
-      case .success(let value):
-        do throws(RexcNodeError) {
-          try made(env, napi_resolve_deferred(env, deferred, try value.make(env)))
-        } catch {
-          let rejection = error.kind == .pending ? takeException(env) : makeError(env, nil, code: error.code, message: error.message)
-          try made(env, napi_reject_deferred(env, deferred, rejection))
-        }
-      case .failure(let errBox):
-        try made(env, napi_reject_deferred(env, deferred, makeError(env, nil, code: errBox.failure.code, message: errBox.failure.message)))
-      }
-      return promise!
-    }
-    // Task suspended; mark ready so any later completion on the JS thread goes through mailbox.
-    capture.ready = true
+    inlineResult = slot.takeOrEscape()
   } else {
     switch start {
     case .global(let operation):
@@ -712,6 +804,21 @@ private func callAsync(
         mailbox.post(.complete(call: call, await settleOnMain(operation)))
       }
     }
+  }
+  if let inlineResult {
+    host.callsCompleted += 1
+    switch inlineResult {
+    case .success(let value):
+      do throws(RexcNodeError) {
+        try made(env, napi_resolve_deferred(env, deferred, try value.make(env)))
+      } catch {
+        let rejection = error.kind == .pending ? takeException(env) : makeError(env, nil, code: error.code, message: error.message)
+        napi_reject_deferred(env, deferred, rejection)
+      }
+    case .failure(let failure):
+      napi_reject_deferred(env, deferred, makeError(env, nil, code: failure.failure.code, message: failure.failure.message))
+    }
+    return promise!
   }
   host.pending[call] = Pending(deferred: deferred, task: task, member: box, abortCleanup: nil)
   host.retain(env)
@@ -743,6 +850,29 @@ private let cancelCall: napi_callback = { env, info in
 
 // MARK: - Draining
 
+private final class InlineSlot: @unchecked Sendable {
+  private let state = Mutex<(result: Result<RexcNodeValue, FailureBox>?, escaped: Bool)>((nil, false))
+
+  func finish(_ result: Result<RexcNodeValue, FailureBox>) -> Bool {
+    state.withLock { s in
+      if s.escaped { return false }
+      s.result = result
+      return true
+    }
+  }
+
+  func takeOrEscape() -> Result<RexcNodeValue, FailureBox>? {
+    state.withLock { s in
+      if let res = s.result {
+        s.result = nil
+        return res
+      }
+      s.escaped = true
+      return nil
+    }
+  }
+}
+
 private let drain: napi_threadsafe_function_call_js = { env, _, context, _ in
   guard let env else { return }
   let host = Unmanaged<Host>.fromOpaque(context!).takeUnretainedValue()
@@ -752,37 +882,50 @@ private let drain: napi_threadsafe_function_call_js = { env, _, context, _ in
     state.queue = []
     return queue
   }
-  guard !messages.isEmpty else { return }
-  // One handle scope per drained batch (or chunked every 256 messages to bound local handle pressure) avoids
-  // opening/closing a scope on every single event or async completion.
-  let undef = undefinedValue(env)
+  let chunkSize = 128
   var index = 0
-  let total = messages.count
-  while index < total {
-    let end = min(index + 256, total)
+  while index < messages.count {
+    let end = min(index + chunkSize, messages.count)
     var scope: napi_handle_scope?
     napi_open_handle_scope(env, &scope)
-    let dispatchFn = host.dispatch.flatMap { try? dereference(env, $0) }
     while index < end {
-      switch messages[index] {
-      case let .complete(call, result): try? complete(env, host, call, result, undef: undef)
-      case let .event(subscription, payload): try? deliver(env, host, subscription, payload, dispatchFn: dispatchFn, undef: undef)
+      let message = messages[index]
+      switch message {
+      case let .complete(call, result):
+        try? complete(env, host, call, result)
+        index += 1
+      case let .event(subscription, payload):
+        if host.dispatchBatch != nil || host.dispatchEvent != nil {
+          // Batch consecutive event messages into one JS call when there are 2+,
+          // or dispatch directly by subscription id with zero WeakMap/Map/string overhead.
+          if index + 1 < end, case .event = messages[index + 1], host.dispatchBatch != nil {
+            var batchEnd = index + 1
+            while batchEnd < end, case .event = messages[batchEnd] { batchEnd += 1 }
+            try? deliverBatch(env, host, messages[index..<batchEnd])
+            index = batchEnd
+          } else {
+            try? deliverSingle(env, host, subscription, payload)
+            index += 1
+          }
+        } else {
+          try? deliver(env, host, subscription, payload)
+          index += 1
+        }
       }
       var pending = false
       napi_is_exception_pending(env, &pending)
       if pending { napi_fatal_exception(env, takeException(env)) }
-      index += 1
     }
     napi_close_handle_scope(env, scope)
   }
 }
 
-private func complete(_ env: OpaquePointer, _ host: Host, _ call: UInt64, _ result: Result<RexcNodeValue, FailureBox>, undef: OpaquePointer) throws(RexcNodeError) {
+private func complete(_ env: OpaquePointer, _ host: Host, _ call: UInt64, _ result: Result<RexcNodeValue, FailureBox>) throws(RexcNodeError) {
   guard let pending = host.pending.removeValue(forKey: call) else { return }
   if let cleanup = pending.abortCleanup {
     var ignored: OpaquePointer?
     if let function = try? dereference(env, cleanup) {
-      napi_call_function(env, undef, function, 0, nil, &ignored)
+      napi_call_function(env, undefinedValue(env), function, 0, nil, &ignored)
     }
     napi_delete_reference(env, cleanup)
   }
@@ -802,38 +945,89 @@ private func complete(_ env: OpaquePointer, _ host: Host, _ call: UInt64, _ resu
   }
 }
 
-private func deliver(
-  _ env: OpaquePointer, _ host: Host, _ id: UInt64, _ payload: Result<RexcNodeValue, RexcDecodeError>?,
-  dispatchFn: OpaquePointer?, undef: OpaquePointer
-) throws(RexcNodeError) {
-  guard let subscription = host.subscriptions[id], let dispatchFn else { return }
-  let target = try dereference(env, subscription.target)
-  let nameVal = try string(env, subscription.name)
-  var ignored: OpaquePointer?
+private func deliver(_ env: OpaquePointer, _ host: Host, _ id: UInt64, _ payload: Result<RexcNodeValue, RexcDecodeError>?) throws(RexcNodeError) {
+  guard let subscription = host.subscriptions[id] else { return }
+  var arguments: [OpaquePointer?] = [try dereference(env, subscription.target), try subscription.eventName._rexcNodeEncode(env)]
   switch payload {
-  case .none:
-    var args: (OpaquePointer?, OpaquePointer?) = (target, nameVal)
-    host.eventsDelivered += 1
-    let status = withUnsafePointer(to: &args) { ptr in
-      ptr.withMemoryRebound(to: OpaquePointer?.self, capacity: 2) {
-        napi_call_function(env, undef, dispatchFn, 2, $0, &ignored)
-      }
-    }
-    try made(env, status)
-  case .success(let value)?:
-    let encoded = try value.make(env)
-    var args: (OpaquePointer?, OpaquePointer?, OpaquePointer?) = (target, nameVal, encoded)
-    host.eventsDelivered += 1
-    let status = withUnsafePointer(to: &args) { ptr in
-      ptr.withMemoryRebound(to: OpaquePointer?.self, capacity: 3) {
-        napi_call_function(env, undef, dispatchFn, 3, $0, &ignored)
-      }
-    }
-    try made(env, status)
+  case .none: break
+  case .success(let value)?: arguments.append(try value.make(env))
   case .failure(let error)?:
-    napi_throw(env, makeError(env, nil, code: "ERR_REXC_DECODE", message: "rexc-node: event \(subscription.definition.name).\(subscription.name): \(error)"))
+    napi_throw(env, makeError(env, nil, code: "ERR_REXC_DECODE", message: "rexc-node: event \(subscription.definition.name).\(subscription.eventName): \(error)"))
     throw .pending
   }
+  host.eventsDelivered += 1
+  var ignored: OpaquePointer?
+  try made(env, napi_call_function(env, undefinedValue(env), try dereference(env, host.dispatch!), arguments.count, &arguments, &ignored))
+}
+
+private func deliverSingle(_ env: OpaquePointer, _ host: Host, _ id: UInt64, _ payload: Result<RexcNodeValue, RexcDecodeError>?) throws(RexcNodeError) {
+  guard let subscription = host.subscriptions[id] else { return }
+  guard let dispatchEventRef = host.dispatchEvent else {
+    return try deliver(env, host, id, payload)
+  }
+  var idVal: OpaquePointer?
+  try made(env, napi_create_double(env, Double(id), &idVal))
+  var arguments: (OpaquePointer?, OpaquePointer?) = (idVal, nil)
+  let count: Int
+  switch payload {
+  case .none:
+    count = 1
+  case .success(let value)?:
+    arguments.1 = try value.make(env)
+    count = 2
+  case .failure(let error)?:
+    napi_throw(env, makeError(env, nil, code: "ERR_REXC_DECODE", message: "rexc-node: event \(subscription.definition.name).\(subscription.eventName): \(error)"))
+    throw .pending
+  }
+  host.eventsDelivered += 1
+  var ignored: OpaquePointer?
+  let fn = try dereference(env, dispatchEventRef)
+  let status = withUnsafePointer(to: &arguments) { ptr in
+    ptr.withMemoryRebound(to: OpaquePointer?.self, capacity: 2) {
+      napi_call_function(env, undefinedValue(env), fn, count, $0, &ignored)
+    }
+  }
+  try made(env, status)
+}
+
+private func deliverBatch(_ env: OpaquePointer, _ host: Host, _ slice: ArraySlice<Message>) throws(RexcNodeError) {
+  var array: OpaquePointer?
+  try made(env, napi_create_array_with_length(env, slice.count * 3, &array))
+  var outIndex: UInt32 = 0
+  var delivered: UInt64 = 0
+  for message in slice {
+    guard case let .event(id, payload) = message else { continue }
+    guard let subscription = host.subscriptions[id] else { continue }
+    var idVal: OpaquePointer?
+    try made(env, napi_create_double(env, Double(id), &idVal))
+    try made(env, napi_set_element(env, array, outIndex, idVal))
+    outIndex += 1
+    switch payload {
+    case .none:
+      var flag: OpaquePointer?
+      try made(env, napi_get_boolean(env, false, &flag))
+      try made(env, napi_set_element(env, array, outIndex, flag))
+      outIndex += 1
+      try made(env, napi_set_element(env, array, outIndex, undefinedValue(env)))
+      outIndex += 1
+    case .success(let value)?:
+      var flag: OpaquePointer?
+      try made(env, napi_get_boolean(env, true, &flag))
+      try made(env, napi_set_element(env, array, outIndex, flag))
+      outIndex += 1
+      try made(env, napi_set_element(env, array, outIndex, try value.make(env)))
+      outIndex += 1
+    case .failure(let error)?:
+      napi_throw(env, makeError(env, nil, code: "ERR_REXC_DECODE", message: "rexc-node: event \(subscription.definition.name).\(subscription.eventName): \(error)"))
+      throw .pending
+    }
+    delivered += 1
+  }
+  if delivered == 0 { return }
+  host.eventsDelivered += delivered
+  var ignored: OpaquePointer?
+  var arg: OpaquePointer? = array
+  try made(env, napi_call_function(env, undefinedValue(env), try dereference(env, host.dispatchBatch!), 1, &arg, &ignored))
 }
 
 /// Runs before the thread-safe function is finalized (cleanup hooks run in reverse order, and this one is
@@ -847,8 +1041,6 @@ private let cleanup: @convention(c) (UnsafeMutableRawPointer?) -> Void = { argum
     subscription.definition.dispatcher.unsubscribe(token: subscription.token)
   }
   host.subscriptions = [:]
-  host.recordFactories = [:]
-  host.descriptors = [:]
   for (_, pending) in host.pending { pending.task.cancel() }
   host.pending = [:]
 }
@@ -870,10 +1062,9 @@ private let subscribe: napi_callback = { env, info in
       let id = nextSubscription.add(1, ordering: .relaxed).oldValue
       sinks.withLock { $0[id] = Sink(mailbox: host.mailbox, event: event) }
       host.subscriptions[id] = Subscription(
-        definition: definition,
-        token: 0,
+        definition: definition, token: 0,
         target: try reference(env, values[1]!),
-        name: name
+        eventName: name
       )
       host.retain(env)
       let token = definition.dispatcher.subscribe(event: name, context: UnsafeMutableRawPointer(bitPattern: UInt(id)), callback: onEvent, drop: nil)
@@ -905,7 +1096,7 @@ private let unsubscribe: napi_callback = { env, info in
 
 // MARK: - Exports
 
-/// `init(dispatch, onAbort)`: the TypeScript runtime's event dispatcher and abort helper.
+/// `init(dispatch, onAbort, dispatchEvent?, dispatchBatch?)`: the TypeScript runtime's event dispatcher and abort helper.
 private let initialize: napi_callback = { env, info in
   guard let env else { return nil }
   withArguments(env, info) { values, _ in
@@ -916,8 +1107,20 @@ private let initialize: napi_callback = { env, info in
     let host = host(env)
     if let dispatch = host.dispatch { napi_delete_reference(env, dispatch) }
     if let onAbort = host.onAbort { napi_delete_reference(env, onAbort) }
+    if let dispatchEvent = host.dispatchEvent { napi_delete_reference(env, dispatchEvent) }
+    if let dispatchBatch = host.dispatchBatch { napi_delete_reference(env, dispatchBatch) }
     host.dispatch = try? reference(env, values[0]!)
     host.onAbort = try? reference(env, values[1]!)
+    if values.count >= 3, let val = values[2], typeOf(env, val) == napi_function {
+      host.dispatchEvent = try? reference(env, val)
+    } else {
+      host.dispatchEvent = nil
+    }
+    if values.count >= 4, let val = values[3], typeOf(env, val) == napi_function {
+      host.dispatchBatch = try? reference(env, val)
+    } else {
+      host.dispatchBatch = nil
+    }
   }
   return nil
 }
@@ -951,6 +1154,10 @@ private let moduleExport: napi_callback = { env, info in
       try set(env, descriptor, "object", try moduleObject(env, definition))
       try set(env, descriptor, "events", try definition.events.map(\.name)._rexcNodeEncode(env))
       try set(env, descriptor, "subscribe", try function(env, "subscribe", subscribe, Unmanaged.passUnretained(definition).toOpaque()))
+      if !definition.directMembers.isEmpty {
+        try set(env, descriptor, "directMembers", try makeDirectMembers(env, definition))
+        try set(env, descriptor, "getInstance", try function(env, "getInstance", getInstance, Unmanaged.passUnretained(definition).toOpaque()))
+      }
       host.descriptors[className] = try reference(env, descriptor)
       return descriptor
     } catch {
@@ -962,27 +1169,78 @@ private let moduleExport: napi_callback = { env, info in
   }
 }
 
+private let getInstance: napi_callback = { env, info in
+  guard let env else { return nil }
+  return withArguments(env, info) { _, data -> OpaquePointer? in
+    let definition = Unmanaged<RexcNodeDefinition>.fromOpaque(data!).takeUnretainedValue()
+    guard let instanceFn = definition.vtable.table.pointee.instance,
+      let ptr = instanceFn()
+    else { return undefinedValue(env) }
+    var value: OpaquePointer?
+    _ = napi_create_bigint_uint64(env, UInt64(UInt(bitPattern: ptr)), &value)
+    return value
+  }
+}
+
+private func makeDirectMembers(_ env: OpaquePointer, _ definition: RexcNodeDefinition) throws(RexcNodeError) -> OpaquePointer {
+  var list: OpaquePointer?
+  try made(env, napi_create_array_with_length(env, definition.directMembers.count, &list))
+  var outIdx: UInt32 = 0
+  for dm in definition.directMembers {
+    let targetKind: Int32 = dm.isGetter ? Int32(REXC_MEMBER_GETTER) : Int32(REXC_MEMBER_FUNCTION)
+    let dmName = dm.name.description
+    guard let vmember = definition.vtable.members.first(where: { $0.name == dmName && $0.kind == targetKind && $0.abi == Int32(REXC_ABI_DIRECT) }),
+      let entryPtr = vmember.entry
+    else { continue }
+    let obj = try newObject(env)
+    try set(env, obj, "name", try string(env, dmName))
+    var entryVal: OpaquePointer?
+    try made(env, napi_create_bigint_uint64(env, UInt64(UInt(bitPattern: entryPtr)), &entryVal))
+    try set(env, obj, "entry", entryVal!)
+    var isGetterVal: OpaquePointer?
+    try made(env, napi_get_boolean(env, dm.isGetter, &isGetterVal))
+    try set(env, obj, "isGetter", isGetterVal!)
+    var argsArray: OpaquePointer?
+    try made(env, napi_create_array_with_length(env, dm.args.count, &argsArray))
+    for (i, a) in dm.args.enumerated() {
+      try made(env, napi_set_element(env, argsArray, UInt32(i), try string(env, a.description)))
+    }
+    try set(env, obj, "args", argsArray!)
+    try set(env, obj, "ret", try string(env, dm.ret.description))
+    try made(env, napi_set_element(env, list, outIdx, obj))
+    outIdx += 1
+  }
+  return list!
+}
+
 private func moduleObject(_ env: OpaquePointer, _ definition: RexcNodeDefinition) throws(RexcNodeError) -> OpaquePointer {
   let object = try newObject(env)
   // The names live as long as the definition, which lives as long as the process.
-  let descriptors = definition.members.map { box in
-    let method: napi_callback?
-    let getter: napi_callback?
+  let configurableEnum = napi_property_attributes(rawValue: napi_enumerable.rawValue | napi_configurable.rawValue)
+  let descriptors = definition.members.map { box -> napi_property_descriptor in
+    let namePtr = UnsafeRawPointer(box.member.name.utf8Start).assumingMemoryBound(to: CChar.self)
     switch box.member.kind {
+    case .directFunction(let callback):
+      return napi_property_descriptor(
+        utf8name: namePtr, name: nil,
+        method: callback, getter: nil, setter: nil,
+        value: nil, attributes: configurableEnum, data: nil)
+    case .directGetter(let callback):
+      return napi_property_descriptor(
+        utf8name: namePtr, name: nil,
+        method: nil, getter: callback, setter: nil,
+        value: nil, attributes: configurableEnum, data: nil)
     case .getter:
-      method = nil
-      getter = callGetter
-    case .function where box.member.parameters <= 4:
-      method = callFunctionSmall
-      getter = nil
+      return napi_property_descriptor(
+        utf8name: namePtr, name: nil,
+        method: nil, getter: callMember, setter: nil,
+        value: nil, attributes: napi_enumerable, data: Unmanaged.passUnretained(box).toOpaque())
     default:
-      method = callMember
-      getter = nil
+      return napi_property_descriptor(
+        utf8name: namePtr, name: nil,
+        method: callMember, getter: nil, setter: nil,
+        value: nil, attributes: napi_enumerable, data: Unmanaged.passUnretained(box).toOpaque())
     }
-    return napi_property_descriptor(
-      utf8name: UnsafeRawPointer(box.member.name.utf8Start).assumingMemoryBound(to: CChar.self), name: nil,
-      method: method, getter: getter, setter: nil,
-      value: nil, attributes: napi_enumerable, data: Unmanaged.passUnretained(box).toOpaque())
   }
   try made(env, napi_define_properties(env, object, descriptors.count, descriptors))
   return object

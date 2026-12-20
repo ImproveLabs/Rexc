@@ -19,10 +19,56 @@ pub trait Wire {
     const BYTE: bool = false;
 }
 
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+#[inline]
+const fn fnv_step(mut hash: u64, bytes: &[u8]) -> u64 {
+    let mut index = 0;
+    while index < bytes.len() {
+        hash ^= bytes[index] as u64;
+        hash = hash.wrapping_mul(FNV_PRIME);
+        index += 1;
+    }
+    hash
+}
+
+enum Sink {
+    String(String),
+    Hash(u64),
+}
+
+impl Default for Sink {
+    fn default() -> Self {
+        Sink::String(String::new())
+    }
+}
+
+impl Sink {
+    #[inline]
+    fn push_str(&mut self, s: &str) {
+        match self {
+            Sink::String(out) => out.push_str(s),
+            Sink::Hash(hash) => *hash = fnv_step(*hash, s.as_bytes()),
+        }
+    }
+
+    #[inline]
+    fn push_byte(&mut self, b: u8) {
+        match self {
+            Sink::String(out) => out.push(b as char),
+            Sink::Hash(hash) => {
+                *hash ^= b as u64;
+                *hash = hash.wrapping_mul(FNV_PRIME);
+            }
+        }
+    }
+}
+
 /// Canonical text being written, with the declared types it is inside (a type inside itself is written by name).
 #[derive(Default)]
 pub struct Text {
-    out: String,
+    out: Sink,
     open: Vec<&'static str>,
 }
 
@@ -34,9 +80,23 @@ impl Text {
     pub fn of<T: Wire + ?Sized>() -> String {
         let mut text = Text::default();
         T::write(&mut text);
-        text.out
+        match text.out {
+            Sink::String(out) => out,
+            Sink::Hash(_) => unreachable!(),
+        }
     }
 
+    /// The FNV-1a fingerprint of `T`'s canonical text, without allocating a `String`.
+    pub fn fingerprint_of<T: Wire + ?Sized>() -> u64 {
+        let mut text = Text { out: Sink::Hash(FNV_OFFSET), open: Vec::new() };
+        T::write(&mut text);
+        match text.out {
+            Sink::Hash(hash) => hash,
+            Sink::String(_) => unreachable!(),
+        }
+    }
+
+    #[inline]
     pub fn push(&mut self, s: &str) {
         self.out.push_str(s);
     }
@@ -55,51 +115,56 @@ impl Text {
     /// A record: `Name{field:T,...}`.
     pub fn record(&mut self, name: &'static str, fields: &[(&str, Part)]) {
         self.declared(name, |text| {
-            text.out.push('{');
+            text.out.push_byte(b'{');
             for (index, (field, part)) in fields.iter().enumerate() {
                 if index > 0 {
-                    text.out.push(',');
+                    text.out.push_byte(b',');
                 }
                 text.out.push_str(field);
-                text.out.push(':');
+                text.out.push_byte(b':');
                 part(text);
             }
-            text.out.push('}');
+            text.out.push_byte(b'}');
         });
     }
 
     /// An enum: `Name{raw|raw}`.
     pub fn enumeration(&mut self, name: &'static str, raws: &[&str]) {
         self.declared(name, |text| {
-            text.out.push('{');
-            text.out.push_str(&raws.join("|"));
-            text.out.push('}');
+            text.out.push_byte(b'{');
+            for (index, raw) in raws.iter().enumerate() {
+                if index > 0 {
+                    text.out.push_byte(b'|');
+                }
+                text.out.push_str(raw);
+            }
+            text.out.push_byte(b'}');
         });
     }
 
     /// A union: `Name(Case:T|Case:tag)`, `None` for a case that carries nothing.
     pub fn union(&mut self, name: &'static str, cases: &[(&str, Option<Part>)]) {
         self.declared(name, |text| {
-            text.out.push('(');
+            text.out.push_byte(b'(');
             for (index, (case, part)) in cases.iter().enumerate() {
                 if index > 0 {
-                    text.out.push('|');
+                    text.out.push_byte(b'|');
                 }
                 text.out.push_str(case);
-                text.out.push(':');
+                text.out.push_byte(b':');
                 match part {
                     Some(part) => part(text),
                     None => text.out.push_str("tag"),
                 }
             }
-            text.out.push(')');
+            text.out.push_byte(b')');
         });
     }
 
     fn list(&mut self, parts: &[Part]) {
         for (index, part) in parts.iter().enumerate() {
             if index > 0 {
-                self.out.push(',');
+                self.out.push_byte(b',');
             }
             part(self);
         }
@@ -113,20 +178,28 @@ pub fn function(is_async: bool, parameters: &[Part], result: Part) -> String {
     text.list(parameters);
     text.out.push_str(")->");
     result(&mut text);
-    text.out
+    match text.out {
+        Sink::String(out) => out,
+        Sink::Hash(_) => unreachable!(),
+    }
+}
+
+/// A function's or accessor's FNV-1a fingerprint, without allocating a `String`.
+pub fn function_fingerprint(is_async: bool, parameters: &[Part], result: Part) -> u64 {
+    let mut text = Text { out: Sink::Hash(FNV_OFFSET), open: Vec::new() };
+    text.out.push_str(if is_async { "async (" } else { "(" });
+    text.list(parameters);
+    text.out.push_str(")->");
+    result(&mut text);
+    match text.out {
+        Sink::Hash(hash) => hash,
+        Sink::String(_) => unreachable!(),
+    }
 }
 
 /// The 64-bit FNV-1a of a text: a member's fingerprint.
 pub const fn fingerprint(text: &str) -> u64 {
-    let bytes = text.as_bytes();
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut index = 0;
-    while index < bytes.len() {
-        hash ^= bytes[index] as u64;
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        index += 1;
-    }
-    hash
+    fnv_step(FNV_OFFSET, text.as_bytes())
 }
 
 /// What a member is, on every backend.

@@ -163,7 +163,18 @@ export function linkCrate(resolution: Resolution, options: LinkOptions = {}): Li
     ...(Object.keys(target).length > 0 ? { target } : {}),
     // A workspace member takes [patch.crates-io] from the workspace root; Cargo ignores a member's own.
     ...(Object.keys(patch).length > 0 && !member ? { patch: { "crates-io": patch } } : {}),
-    ...(appOwned || member ? {} : { workspace: {} }),
+    ...(appOwned || member
+      ? {}
+      : {
+          workspace: {},
+          profile: {
+            release: {
+              "opt-level": 3,
+              lto: web ? "fat" : "thin",
+              "codegen-units": 1,
+            },
+          },
+        }),
   };
 
   const files: Record<string, string> = {

@@ -175,6 +175,7 @@ impl Bytes<'_> {
 
 /// Copies between the region (`region`) and Rust memory (`local`), touching the region only through
 /// relaxed atomics: bytes up to 8-byte alignment, then words, then bytes.
+#[inline]
 unsafe fn copy_atomic(region: *mut u8, local: *mut u8, count: usize, from_region: bool) {
     let mut i = 0;
     while i < count && (region as usize + i) % 8 != 0 {

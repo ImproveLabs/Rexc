@@ -15,5 +15,5 @@ mod walk;
 pub use files::files;
 pub use generate::{generate, generate_declared, plan, plan_declared, Plan};
 pub(crate) use javascript_unions::javascript_ambiguity_of;
-pub use read::{manifest_of, read, read_declared, share_metadata, Project};
+pub use read::{manifest_of, read, read_declared, share_metadata, workspace_rexc_manifests, Project};
 pub(crate) use rust_exports::RustExports;

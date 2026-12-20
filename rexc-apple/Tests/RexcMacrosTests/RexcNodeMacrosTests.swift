@@ -48,49 +48,49 @@ struct RexcNodeMacrosTests {
       #if REXC_NODE
       @c(rexc_node_GeometryModule_definition)
       nonisolated public func _rexcNode_GeometrySpec() -> UnsafeRawPointer {
-        RexcNodeDefinition.of(GeometryModule.self) { module in
+        RexcNodeDefinition.lazy(GeometryModule.self) {
           RexcNodeDefinition(
             name: GeometryModule._rexcName,
             className: "GeometryModule",
             vtable: GeometryModule._rexcVTable,
-            dispatcher: module._rexcEvents,
+            dispatcher: {
+              _rexcSelf(_rexcInstancePointer(GeometryModule.self), as: GeometryModule.self)._rexcEvents
+            },
             events: [.payload("tick", (Point).self), .bare("ping")],
             members: [
-              .function("noop", required: 0, parameters: 0) { a in
-                try _rexcSpec_GeometrySpec.m0(module)
-                return a.undefined
-              },
-              .function("fail", required: 1, parameters: 1) { a in
-                let a0 = try a.decode(0, "code", (String).self)
-                try _rexcSpec_GeometrySpec.m1(module, a0)
-                return a.undefined
-              },
-              .function("area", required: 1, parameters: 2) { a in
-                let a0 = try a.decode(0, "shape", (Shape).self)
-                let a1 = try a.decode(1, "scale", (Double?).self)
-                return try a.encode(try _rexcSpec_GeometrySpec.m2(module, a0, a1))
-              },
-              .function("move", required: 2, parameters: 3) { a in
-                let a0 = try a.decode(0, "point", (Point).self)
-                let a1 = try a.decode(1, "offset", (Point).self)
-                let a2 = try a.decode(2, "times", (Int?).self)
-                return try a.encode(try _rexcSpec_GeometrySpec.m3(module, a0, a1, a2))
-              },
-              .async("later", required: 1, parameters: 1) { a in
-                let a0 = try a.decode(0, "ms", (Int).self)
-                return {
-                  try await _rexcSpec_GeometrySpec.m4(module, a0)
-                  return .undefined
+              .directFunction("noop", required: 0, parameters: 0) { env, info in
+                guard let env else {
+                  return nil
+                }
+                var _argc = 0
+                napi_get_cb_info(env, info, &_argc, nil, nil, nil)
+                if _argc < 0 || _argc > 0 {
+                  _rexcNodeThrowArity(env, "noop", received: _argc, required: 0, parameters: 0)
+                  return nil
+                }
+                do {
+                  let module = _rexcSelf(_rexcInstancePointer(GeometryModule.self), as: GeometryModule.self)
+                  try _rexcSpec_GeometrySpec.m0(module)
+                  return _rexcNodeUndefined(env)
+                } catch {
+                  _rexcNodeThrowError(env, "noop", isGetter: false, error)
+                  return nil
                 }
               },
       """#
     #expect(new.source.contains(expected), "\(new.source)")
-    #expect(new.source.contains(#".getter("version") { a in"#), "\(new.source)")
+    #expect(new.source.contains(#".directFunction("fail", required: 1, parameters: 1) { env, info in"#), "\(new.source)")
+    #expect(new.source.contains(#".directFunction("area", required: 1, parameters: 2) { env, info in"#), "\(new.source)")
+    #expect(new.source.contains(#".directFunction("move", required: 2, parameters: 3) { env, info in"#), "\(new.source)")
+    #expect(new.source.contains(#".async("later", required: 1, parameters: 1) { a in"#), "\(new.source)")
+    #expect(new.source.contains(#".directGetter("version") { env, _ in"#), "\(new.source)")
     #expect(new.source.contains(#"_rexcOnMain("GeometryModule.peek")"#), "\(new.source)")
+    #expect(new.source.contains(#"RexcNodeDirectMember(name: "noop", args: [], ret: "void")"#), "\(new.source)")
+    #expect(new.source.contains(#"RexcNodeDirectMember(name: "scale", isGetter: true, args: [], ret: "f64")"#), "\(new.source)")
     // Rust-only members have no Node half; a property has its getter only.
     let node = new.source.components(separatedBy: "#if REXC_NODE").dropFirst().joined()
     #expect(!node.contains(#""secret""#), "\(new.source)")
-    #expect(node.contains(#".getter("scale")"#), "\(new.source)")
+    #expect(node.contains(#".directGetter("scale")"#), "\(new.source)")
     #expect(!node.contains("set:scale"), "\(new.source)")
   }
 
@@ -117,10 +117,17 @@ struct RexcNodeMacrosTests {
           try Self(_rexcNode: RexcNodeObject(value, env, record: "Point"))
         }
         nonisolated public func _rexcNodeEncode(_ env: OpaquePointer) throws(RexcNodeError) -> OpaquePointer {
-          try RexcNodeObject.makeRecord(env, Self.self, fields: "x,extension", count: 2) { args throws(RexcNodeError) in
-            args[0] = try self.x._rexcNodeEncode(env)
-            args[1] = try self.`extension`._rexcNodeEncode(env)
+          var _fields: (OpaquePointer?, OpaquePointer?) = (try self.x._rexcNodeEncode(env) as OpaquePointer?, try self.`extension`._rexcNodeEncode(env) as OpaquePointer?)
+          let _result: Result<OpaquePointer, RexcNodeError> = withUnsafePointer(to: &_fields) { _ptr in
+            _ptr.withMemoryRebound(to: OpaquePointer?.self, capacity: 2) { _buf in
+              do throws(RexcNodeError) {
+                return .success(try _rexcNodeMakeRecord(env, "Point", ["x", "extension"], _buf, 2))
+              } catch {
+                return .failure(error)
+              }
+            }
           }
+          return try _result.get()
         }
         #endif
       }

@@ -1,7 +1,8 @@
 #pragma once
 #include <jsi/jsi.h>
 
-#include <vector>
+#include <deque>
+#include <optional>
 
 #include "rexc_js.h"
 
@@ -16,7 +17,7 @@ class Keys {
 
  private:
   const facebook::jsi::PropNameID& resolve(facebook::jsi::Runtime&, size_t);
-  // A nested JS call may resize the vector while a property operation is in progress.
-  std::vector<std::unique_ptr<facebook::jsi::PropNameID>> keys_;
+  // std::deque keeps element references stable across growth without per-key heap allocations.
+  std::deque<std::optional<facebook::jsi::PropNameID>> keys_;
 };
 }  // namespace rexc::js

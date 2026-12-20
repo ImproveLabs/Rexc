@@ -13,6 +13,7 @@ struct Header {
     count: AtomicU32,
     closed: AtomicBool,
     layout: AtomicPtr<c_char>,
+    known_desc: AtomicPtr<c_void>,
     len: usize,
 }
 
@@ -39,6 +40,7 @@ pub unsafe fn rexc_buffer_new(len: usize) -> *mut c_void {
         count: AtomicU32::new(1),
         closed: AtomicBool::new(false),
         layout: AtomicPtr::new(std::ptr::null_mut()),
+        known_desc: AtomicPtr::new(std::ptr::null_mut()),
         len,
     };
     (memory as *mut Header).write(header);
@@ -117,6 +119,19 @@ pub unsafe fn rexc_buffer_record_layout(
     }
     *recorded = current;
     1
+}
+
+#[cfg_attr(not(all(target_vendor = "apple", not(feature = "jvm"))), allow(dead_code))]
+pub unsafe fn rexc_buffer_layout_known(block: *const c_void, key: *const c_void) -> bool {
+    if rexc_buffer_is_closed(block) {
+        return false;
+    }
+    header(block).known_desc.load(Ordering::Acquire) == key as *mut c_void
+}
+
+#[cfg_attr(not(all(target_vendor = "apple", not(feature = "jvm"))), allow(dead_code))]
+pub unsafe fn rexc_buffer_layout_remember(block: *mut c_void, key: *const c_void) {
+    header(block).known_desc.store(key as *mut c_void, Ordering::Release);
 }
 
 pub unsafe fn rexc_buffer_live_blocks() -> i64 {

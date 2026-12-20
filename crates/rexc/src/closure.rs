@@ -40,13 +40,19 @@ pub trait Callable<A, R>: Send + Sync + 'static {
 
 /// A Rust async function that can stand for an async closure taking `A` (a tuple) and returning `R`.
 pub trait AsyncCallable<A, R>: Send + Sync + 'static {
-    fn start_with(&self, args: A) -> BoxFuture<R>;
+    type Future: Future<Output = Result<R>> + Send + 'static;
+    fn call_async(&self, args: A) -> Self::Future;
+
+    fn start_with(&self, args: A) -> BoxFuture<R> {
+        Box::pin(self.call_async(args))
+    }
 }
 
 macro_rules! arity {
     ($($name:ident),*) => {
         impl<$($name: Decode + Send + 'static),*> Args for ($($name,)*) {
             #[allow(unused_variables)]
+            #[inline]
             fn decode_args(input: &mut Reader<'_>) -> Result<Self> {
                 Ok(($($name::decode(input)?,)*))
             }
@@ -62,6 +68,7 @@ macro_rules! arity {
             F: Fn($($name),*) -> R + Send + Sync + 'static,
         {
             #[allow(non_snake_case)]
+            #[inline]
             fn call_with(&self, ($($name,)*): ($($name,)*)) -> R {
                 self($($name),*)
             }
@@ -71,9 +78,12 @@ macro_rules! arity {
             F: Fn($($name),*) -> Fut + Send + Sync + 'static,
             Fut: Future<Output = Result<R>> + Send + 'static,
         {
+            type Future = Fut;
+
             #[allow(non_snake_case)]
-            fn start_with(&self, ($($name,)*): ($($name,)*)) -> BoxFuture<R> {
-                Box::pin(self($($name),*))
+            #[inline]
+            fn call_async(&self, ($($name,)*): ($($name,)*)) -> Fut {
+                self($($name),*)
             }
         }
     };

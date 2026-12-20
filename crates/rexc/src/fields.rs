@@ -12,11 +12,15 @@ impl<T> Fields for T {
 }
 
 pub trait Field<T> {
+    const WIRE_SIZE: Option<usize>;
+    const IS_CONTIGUOUS_LE_POD: bool;
     fn encode(value: &T, out: &mut Writer);
     fn decode(input: &mut Reader<'_>) -> Result<T>;
     fn write(text: &mut Text);
 }
 impl<T: Encode + Decode + Wire> Field<T> for () {
+    const WIRE_SIZE: Option<usize> = <T as Encode>::WIRE_SIZE;
+    const IS_CONTIGUOUS_LE_POD: bool = <T as Encode>::IS_CONTIGUOUS_LE_POD && <T as Decode>::IS_CONTIGUOUS_LE_POD;
     fn encode(value: &T, out: &mut Writer) {
         value.encode(out)
     }

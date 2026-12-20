@@ -12,10 +12,10 @@ js = ["rexc-macros/js", "dep:async-executor", "dep:futures-lite", "dep:futures-u
 # The Bun and Node host for Rust modules: rexc_js.h over Node-API, for a link crate built as a Node add-on.
 node = ["js", "dep:napi-sys"]
 # The Android (JNI) backend on an Apple host: for tests that run the Kotlin modules on a desktop JVM.
-jvm = []
+jvm = ["rexc-macros/jvm"]
 # Mocks of the Swift modules (Apple backend): the generated API calls a Rust `<Module>Mock` instead of the module and
 # references no Swift symbol, so a crate that calls Swift modules builds and runs `cargo test` with no Swift built.
-mock = []
+mock = ["rexc-macros/mock"]
 
 [dependencies]
 async-executor = { version = "1.14", optional = true }

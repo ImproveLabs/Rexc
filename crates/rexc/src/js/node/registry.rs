@@ -43,3 +43,32 @@ pub(super) fn seal() -> Vec<&'static Module> {
     modules.sort_by_key(|module| module.name());
     modules
 }
+
+#[derive(Clone, Copy)]
+pub(super) struct DirectMember {
+    pub module: &'static str,
+    pub name: &'static str,
+    pub ptr: usize,
+    pub args: &'static [&'static str],
+    pub ret: &'static str,
+}
+
+static DIRECT_MEMBERS: Mutex<Vec<DirectMember>> = Mutex::new(Vec::new());
+
+pub(in crate::js) fn register_direct(
+    module: &'static str,
+    name: &'static str,
+    ptr: *const (),
+    args: &'static [&'static str],
+    ret: &'static str,
+) {
+    let mut list = DIRECT_MEMBERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if list.iter().any(|m| m.module == module && m.name == name) {
+        return;
+    }
+    list.push(DirectMember { module, name, ptr: ptr as usize, args, ret });
+}
+
+pub(super) fn direct_members() -> Vec<DirectMember> {
+    DIRECT_MEMBERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+}

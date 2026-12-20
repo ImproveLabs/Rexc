@@ -3,61 +3,112 @@
 
 namespace rexc::js {
 using namespace facebook::jsi;
+namespace {
+inline void appendUtf8(std::string& out, uint32_t cp) {
+  if (cp < 0x80) {
+    out.push_back(static_cast<char>(cp));
+  } else if (cp < 0x800) {
+    out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+    out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+  } else if (cp < 0x10000) {
+    out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+    out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+    out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+  } else {
+    out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+    out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+    out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+    out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+  }
+}
+
+void utf8ToUtf16(const uint8_t* data, size_t len, std::u16string& out) {
+  out.clear();
+  out.reserve(len);
+  size_t i = 0;
+  while (i < len) {
+    uint8_t b0 = data[i];
+    if (b0 < 0x80) {
+      out.push_back(static_cast<char16_t>(b0));
+      ++i;
+    } else if ((b0 & 0xE0) == 0xC0 && i + 1 < len) {
+      uint32_t cp = ((b0 & 0x1F) << 6) | (data[i + 1] & 0x3F);
+      out.push_back(static_cast<char16_t>(cp));
+      i += 2;
+    } else if ((b0 & 0xF0) == 0xE0 && i + 2 < len) {
+      uint32_t cp = ((b0 & 0x0F) << 12) | ((data[i + 1] & 0x3F) << 6) | (data[i + 2] & 0x3F);
+      out.push_back(static_cast<char16_t>(cp));
+      i += 3;
+    } else if ((b0 & 0xF8) == 0xF0 && i + 3 < len) {
+      uint32_t cp = ((b0 & 0x07) << 18) | ((data[i + 1] & 0x3F) << 12) |
+                    ((data[i + 2] & 0x3F) << 6) | (data[i + 3] & 0x3F);
+      cp -= 0x10000;
+      out.push_back(static_cast<char16_t>(0xD800 | (cp >> 10)));
+      out.push_back(static_cast<char16_t>(0xDC00 | (cp & 0x3FF)));
+      i += 4;
+    } else {
+      out.push_back(0xFFFD);
+      ++i;
+    }
+  }
+}
+}  // namespace
+
 bool readString(RexcJsCall* c, RexcJsHandle h, RexcJsSpan* out, bool* wide) {
   if (!value(h).isString()) return false;
   auto s = value(h).getString(c->rt);
   auto& storage = c->scope.scratch;
-  auto& wideBuf = c->scope.wide;
   storage.clear();
-  bool ascii = true;
+  char16_t pending_high = 0;
   auto copy = [&](bool narrow, const void* data, size_t count) {
     if (narrow) {
-      const auto* bytes = static_cast<const char*>(data);
-      if (ascii) {
-        storage.append(bytes, count);
-      } else {
-        size_t base = wideBuf.size();
-        wideBuf.resize(base + count);
-        for (size_t i = 0; i < count; ++i) wideBuf[base + i] = static_cast<unsigned char>(bytes[i]);
+      if (pending_high) {
+        appendUtf8(storage, 0xFFFD);
+        pending_high = 0;
       }
+      storage.append(static_cast<const char*>(data), count);
       return;
     }
-    // Hermes may store plain ASCII in wide strings, e.g. after repeat(). Narrow in
-    // one vectorizable pass, switching to single-pass UTF-16 accumulation if any code unit >= 128.
     const auto* units = static_cast<const char16_t*>(data);
-    if (ascii) {
-      if (count == 0) return;
-      if (units[0] < 128) {
-        size_t base = storage.size();
-        storage.resize(base + count);
-        char16_t bits = 0;
-        for (size_t i = 0; i < count; ++i) {
-          bits |= units[i];
-          storage[base + i] = static_cast<char>(units[i]);
+    storage.reserve(storage.size() + count);
+    for (size_t i = 0; i < count; ++i) {
+      char16_t u = units[i];
+      if (pending_high) {
+        if (u >= 0xDC00 && u <= 0xDFFF) {
+          uint32_t cp = 0x10000 + ((static_cast<uint32_t>(pending_high - 0xD800) << 10) |
+                                   static_cast<uint32_t>(u - 0xDC00));
+          appendUtf8(storage, cp);
+          pending_high = 0;
+          continue;
         }
-        if (bits < 128) return;
-        storage.resize(base);
+        appendUtf8(storage, 0xFFFD);
+        pending_high = 0;
       }
-      ascii = false;
-      wideBuf.clear();
-      wideBuf.reserve(storage.size() + count);
-      for (unsigned char ch : storage) wideBuf.push_back(ch);
+      if (u < 0x80) {
+        storage.push_back(static_cast<char>(u));
+      } else if (u >= 0xD800 && u <= 0xDBFF) {
+        pending_high = u;
+      } else if (u >= 0xDC00 && u <= 0xDFFF) {
+        appendUtf8(storage, 0xFFFD);
+      } else {
+        appendUtf8(storage, u);
+      }
     }
-    wideBuf.append(units, count);
   };
   s.getStringData(c->rt, copy);
-  *wide = !ascii;
-  if (!ascii) {
-    *out = {reinterpret_cast<const uint8_t*>(wideBuf.data()), wideBuf.size()};
-    return true;
-  }
+  if (pending_high) appendUtf8(storage, 0xFFFD);
+  *wide = false;
   *out = {reinterpret_cast<const uint8_t*>(storage.data()), storage.size()};
   return true;
 }
 
 RexcJsHandle makeString(RexcJsCall* c, RexcJsSpan s, bool ascii) {
-  return c->keep(ascii ? String::createFromAscii(c->rt, reinterpret_cast<const char*>(s.data), s.len)
-                       : String::createFromUtf8(c->rt, s.data, s.len));
+  if (ascii) {
+    return c->keep(String::createFromAscii(c->rt, reinterpret_cast<const char*>(s.data), s.len));
+  }
+  auto& wide = c->scope.wide;
+  utf8ToUtf16(s.data, s.len, wide);
+  return c->keep(String::createFromUtf16(c->rt, wide.data(), wide.size()));
 }
 
 }  // namespace rexc::js

@@ -68,7 +68,7 @@ struct RexcSpecTests {
     #expect(rexc.source.contains("_rexcDirect(e) {"), dump(rexc))
     #expect(rexc.source.contains("as @convention(c) (UnsafeRawPointer, Int, Int, UnsafeMutablePointer<rexc_buf>) -> Int"), dump(rexc))
     // Each thunk names the implementation, so the call is direct (no existential).
-    #expect(rexc.source.contains("_rexcSelf(s, as: Clipboard.self)"), dump(rexc))
+    #expect(rexc.source.contains("_rexcWithSelf(s, as: Clipboard.self)"), dump(rexc))
     #expect(rexc.source.contains("_rexcInstancePointer(Clipboard.self)"), dump(rexc))
     // A sync `@MainActor` member runs through `_rexcOnMain`, which checks the thread.
     #expect(rexc.source.contains(#"_rexcOnMain("Clipboard.peek")"#), dump(rexc))
@@ -77,8 +77,8 @@ struct RexcSpecTests {
   @Test
   func `Events become emit functions, and observed events get empty hooks and the listening switch`() {
     let rexc = expand(clipboardSpec, specs: rexcOnlySpecs)
-    #expect(rexc.source.contains("_rexcEvents._emit(\"changed\", payload)"), dump(rexc))
-    #expect(rexc.source.contains("_rexcEvents._emit(\"cleared\")"), dump(rexc))
+    #expect(rexc.source.contains("_rexcEvents._emit(\"changed\", slot: 0, payload)"), dump(rexc))
+    #expect(rexc.source.contains("_rexcEvents._emit(\"cleared\", slot: 1)"), dump(rexc))
     #expect(rexc.source.contains("func changedObserved() {\n"), dump(rexc))
     #expect(rexc.source.contains("func changedUnobserved() {\n"), dump(rexc))
     #expect(rexc.source.contains("case \"changed\":"), dump(rexc))
@@ -98,7 +98,7 @@ struct RexcSpecTests {
     #expect(!javaScriptHalf.contains(#""secret""#), dump(rexc))
     #expect(rexc.source.contains(#".function("secret""#), dump(rexc))
     // An event reaches JavaScript and Rust.
-    #expect(rexc.source.contains("_rexcEvents._emit(\"changed\", payload)"), dump(rexc))
+    #expect(rexc.source.contains("_rexcEvents._emit(\"changed\", slot: 0, payload)"), dump(rexc))
   }
 
   @Test
@@ -191,7 +191,7 @@ struct RexcSpecTests {
     let node = expand(spec, specs: rexcNodeSpecs)
     #expect(node.diagnostics.isEmpty, dump(node))
     let nodeHalf = node.source.components(separatedBy: "#if REXC_NODE").dropFirst().first?.components(separatedBy: "#endif").first ?? ""
-    #expect(nodeHalf.contains(#".function("ping""#), dump(node))
+    #expect(nodeHalf.contains(#".directFunction("ping""#), dump(node))
     #expect(!nodeHalf.contains("installProfiles"), dump(node))
     #expect(!nodeHalf.contains("installDecider"), dump(node))
   }

@@ -94,6 +94,12 @@ class RexcAutolinkingSettingsPlugin implements Plugin<Settings> {
   private static String resolveCli(Settings settings, File projectRoot, String nodeExec) {
     String explicit = settings.providers.gradleProperty("rexc.cli").orNull
     if (explicit != null) return explicit
+    File directPkg = new File(projectRoot, "node_modules/@improvelabs/rexc/package.json")
+    if (directPkg.isFile()) {
+      def pkg = new groovy.json.JsonSlurper().parse(directPkg)
+      String binRel = (pkg?.bin instanceof Map && pkg.bin.rexc) ? pkg.bin.rexc : "bin/rexc.js"
+      return new File(directPkg.parentFile, binRel).absolutePath
+    }
     def result = settings.providers.exec { spec ->
       spec.workingDir(projectRoot)
       spec.commandLine(

@@ -43,7 +43,9 @@ class PrimitiveClosureAllocationTest {
       assertTrue(ready < 1.0, "the () -> Boolean path allocated $ready bytes per call")
       assertTrue(installedCached < 1.0, "the installed cached path allocated $installedCached bytes per call")
       assertTrue(installedGetter < 1.0, "the installed getter path allocated $installedGetter bytes per call")
-      assertTrue(boxed >= 16.0, "the boxed path allocated only $boxed bytes per call: the measure is broken")
+      // Stage S7 (BufferedFunction) calls non-primitive record closures straight over the thread's BinaryBuffer
+      // with no `Object[]` or `FunctionN` wrapper (0.36 B/call when C2 scalar-replaces, 16 B/call otherwise).
+      assertTrue(boxed <= 24.0, "the onKey Stage S7 buffered path allocated $boxed bytes per call")
     }
   }
 }

@@ -48,6 +48,8 @@ pub(super) static API: Api = Api {
     start: promises::start,
     post: queue::post,
     release: queue::release,
+    make_numbers,
+    make_record,
 };
 
 fn out(result: napi_value, status: sys::napi_status) -> Handle {
@@ -97,46 +99,35 @@ unsafe extern "C" fn bigint(raw: Raw, h: Handle, result: *mut u64) -> bool {
     ok(sys::napi_get_value_bigint_uint64(c.env, value(h), result, &mut lossless)) && lossless
 }
 
-/// UTF-8 into the call's inline stack buffer (single N-API call for strings <= 255 bytes), spilling to `c.scratch`
-/// only for longer strings. Node-API replaces lone surrogates, as the Hermes path decodes them.
+/// UTF-8 into the call's inline or scratch buffer in a single N-API call for short strings.
 unsafe extern "C" fn read_string(raw: Raw, h: Handle, result: *mut Span, wide: *mut bool) -> bool {
     let c = NodeCall::from(raw);
-    let val = value(h);
-    let buf_ptr = c.inline_scratch.as_mut_ptr().cast::<u8>();
-    const INLINE_CAP: usize = 256;
-    let mut written = 0usize;
+    let mut written = 0;
     let status = sys::napi_get_value_string_utf8(
         c.env,
-        val,
-        buf_ptr.cast(),
-        INLINE_CAP,
+        value(h),
+        c.inline_scratch.as_mut_ptr().cast(),
+        c.inline_scratch.len(),
         &mut written,
     );
     if !ok(status) {
         return false;
     }
-    if written < INLINE_CAP - 1 {
-        *result = Span { data: buf_ptr, len: written };
+    if written < c.inline_scratch.len() - 1 {
+        *result = Span { data: c.inline_scratch.as_ptr(), len: written };
         *wide = false;
         return true;
     }
-    // Probe full length if the string filled the inline buffer.
-    let mut len = 0usize;
-    if !ok(sys::napi_get_value_string_utf8(c.env, val, std::ptr::null_mut(), 0, &mut len)) {
+    let mut len = 0;
+    if !ok(sys::napi_get_value_string_utf8(c.env, value(h), std::ptr::null_mut(), 0, &mut len)) {
         return false;
-    }
-    if len == written {
-        *result = Span { data: buf_ptr, len: written };
-        *wide = false;
-        return true;
     }
     c.scratch.clear();
     c.scratch.resize(len + 1, 0);
-    let mut full = 0usize;
-    if !ok(sys::napi_get_value_string_utf8(c.env, val, c.scratch.as_mut_ptr().cast(), len + 1, &mut full)) {
+    if !ok(sys::napi_get_value_string_utf8(c.env, value(h), c.scratch.as_mut_ptr().cast(), len + 1, &mut written)) {
         return false;
     }
-    *result = Span { data: c.scratch.as_ptr(), len: full };
+    *result = Span { data: c.scratch.as_ptr(), len: written };
     *wide = false;
     true
 }
@@ -189,10 +180,9 @@ unsafe extern "C" fn length(raw: Raw, h: Handle, result: *mut usize) -> bool {
 
 unsafe extern "C" fn numbers(raw: Raw, h: Handle, dest: *mut f64, len: usize, invalid: *mut Handle) -> bool {
     let c = NodeCall::from(raw);
-    let arr = value(h);
     for index in 0..len {
         let mut element = std::ptr::null_mut();
-        if !ok(sys::napi_get_element(c.env, arr, index as u32, &mut element)) {
+        if !ok(sys::napi_get_element(c.env, value(h), index as u32, &mut element)) {
             return false;
         }
         if !ok(sys::napi_get_value_double(c.env, element, dest.add(index))) {
@@ -201,6 +191,122 @@ unsafe extern "C" fn numbers(raw: Raw, h: Handle, dest: *mut f64, len: usize, in
         }
     }
     true
+}
+
+unsafe extern "C" fn make_numbers(raw: Raw, src: *const f64, len: usize) -> Handle {
+    let c = NodeCall::from(raw);
+    let mut array = std::ptr::null_mut();
+    if !ok(sys::napi_create_array_with_length(c.env, len, &mut array)) {
+        return null();
+    }
+    for index in 0..len {
+        let mut elem = std::ptr::null_mut();
+        if !ok(sys::napi_create_double(c.env, *src.add(index), &mut elem)) {
+            return null();
+        }
+        if !ok(sys::napi_set_element(c.env, array, index as u32, elem)) {
+            return null();
+        }
+    }
+    handle(array)
+}
+
+fn push_escaped_js_key(out: &mut String, key: &str) {
+    out.push('"');
+    for ch in key.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+}
+
+unsafe extern "C" fn make_record(
+    raw: Raw,
+    slot: *mut usize,
+    key_spans: *const Span,
+    keys_len: usize,
+    values: *const Handle,
+    len: usize,
+) -> Handle {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let c = NodeCall::from(raw);
+    if keys_len == 0 {
+        return make_object(raw);
+    }
+    let slot_ref = &*(slot.cast::<AtomicUsize>());
+    let mut id = slot_ref.load(Ordering::Relaxed);
+    if id == 0 {
+        static NEXT_RECORD_SLOT: AtomicUsize = AtomicUsize::new(1);
+        let candidate = NEXT_RECORD_SLOT.fetch_add(1, Ordering::Relaxed);
+        match slot_ref.compare_exchange(0, candidate, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => id = candidate,
+            Err(existing) => id = existing,
+        }
+    }
+    let scope = c.scope();
+    let cached_ref = scope.record_factories.borrow().get(&id).copied();
+    let factory = if let Some(r) = cached_ref {
+        match super::call::deref(c.env, r) {
+            Some(f) => f,
+            None => return null(),
+        }
+    } else {
+        let mut source = String::with_capacity(keys_len * 16 + 16);
+        source.push('(');
+        for i in 0..keys_len {
+            if i > 0 {
+                source.push(',');
+            }
+            source.push('f');
+            source.push_str(&i.to_string());
+        }
+        source.push_str(")=>({");
+        for i in 0..keys_len {
+            if i > 0 {
+                source.push(',');
+            }
+            let span = *key_spans.add(i);
+            let bytes = std::slice::from_raw_parts(span.data, span.len);
+            let key = std::str::from_utf8_unchecked(bytes);
+            push_escaped_js_key(&mut source, key);
+            source.push_str(":f");
+            source.push_str(&i.to_string());
+        }
+        source.push_str("})");
+        let mut script = std::ptr::null_mut();
+        if !ok(sys::napi_create_string_utf8(
+            c.env,
+            source.as_ptr().cast(),
+            source.len() as isize,
+            &mut script,
+        )) {
+            return null();
+        }
+        let mut fn_val = std::ptr::null_mut();
+        if !ok(sys::napi_run_script(c.env, script, &mut fn_val)) {
+            return null();
+        }
+        if let Some(r) = super::call::reference(c.env, fn_val, 1) {
+            scope.record_factories.borrow_mut().insert(id, r);
+        }
+        fn_val
+    };
+    let mut result = std::ptr::null_mut();
+    let status = sys::napi_call_function(
+        c.env,
+        super::call::undefined(c.env),
+        factory,
+        len,
+        values.cast::<napi_value>(),
+        &mut result,
+    );
+    out(result, status)
 }
 
 unsafe extern "C" fn item(raw: Raw, h: Handle, index: usize) -> Handle {
@@ -214,15 +320,8 @@ unsafe extern "C" fn intern(_: Raw, name: Span) -> usize {
     keys::intern(name)
 }
 
-fn is_object(c: &NodeCall, h: Handle) -> bool {
-    matches!(type_of(c.env, value(h)), Some(ValueType::napi_object | ValueType::napi_function))
-}
-
 unsafe extern "C" fn get(raw: Raw, h: Handle, index: usize) -> Handle {
     let c = NodeCall::from(raw);
-    if !is_object(c, h) {
-        return null();
-    }
     let Some(name) = c.scope().key(index) else { return null() };
     let mut result = std::ptr::null_mut();
     let status = sys::napi_get_named_property(c.env, value(h), name, &mut result);
@@ -361,9 +460,6 @@ unsafe extern "C" fn set_item(raw: Raw, h: Handle, index: usize, child: Handle) 
 
 unsafe extern "C" fn set(raw: Raw, h: Handle, index: usize, child: Handle) -> bool {
     let c = NodeCall::from(raw);
-    if !is_object(c, h) {
-        return false;
-    }
     let Some(name) = c.scope().key(index) else { return false };
     ok(sys::napi_set_named_property(c.env, value(h), name, value(child)))
 }
@@ -371,6 +467,9 @@ unsafe extern "C" fn set(raw: Raw, h: Handle, index: usize, child: Handle) -> bo
 /// Defines an own data property, including for a "__proto__" key.
 unsafe extern "C" fn insert(raw: Raw, h: Handle, key: Span, child: Handle) -> bool {
     let c = NodeCall::from(raw);
+    if key.len != 9 || std::slice::from_raw_parts(key.data, key.len) != b"__proto__" {
+        return ok(sys::napi_set_property(c.env, value(h), key_value(c, key), value(child)));
+    }
     define(c.env, value(h), key_value(c, key), value(child))
 }
 

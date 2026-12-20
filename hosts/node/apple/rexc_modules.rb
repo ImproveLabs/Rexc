@@ -188,6 +188,7 @@ def rexc_module_dependencies(s)
   combined_swift = existing_swift ? "#{existing_swift} #{flags.reject { |f| f == '$(inherited)' }.join(' ')}" : flags.join(' ')
   xcconfig['DEFINES_MODULE'] ||= 'YES'
   xcconfig['SWIFT_COMPILATION_MODE'] ||= 'wholemodule'
+  xcconfig['SWIFT_ENFORCE_EXCLUSIVITY[config=Release]'] ||= 'unchecked'
   xcconfig['OTHER_SWIFT_FLAGS'] = combined_swift
   s.pod_target_xcconfig = xcconfig
 end

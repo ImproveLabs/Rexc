@@ -22,7 +22,7 @@ nonisolated public struct PoseView: RexcLayoutView, @unchecked Sendable {
   }
 
   /// A view at `base` inside `buffer`, unchecked (nested views).
-  public init(unchecked buffer: RexcBuffer, at base: UnsafeMutableRawPointer) {
+  @inlinable @inline(__always) public init(unchecked buffer: RexcBuffer, at base: UnsafeMutableRawPointer) {
     self.buffer = buffer
     self.base = base
   }
@@ -33,38 +33,38 @@ nonisolated public struct PoseView: RexcLayoutView, @unchecked Sendable {
   }
 
   public var tx: Float {
-    get { Float(bitPattern: rexc_load_u32(base + 0)) }
-    nonmutating set { rexc_store_u32(base + 0, newValue.bitPattern) }
+    @inlinable @inline(__always) get { Float(bitPattern: rexc_load_u32(base + 0)) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u32(base + 0, newValue.bitPattern) }
   }
 
   public var ty: Float {
-    get { Float(bitPattern: rexc_load_u32(base + 4)) }
-    nonmutating set { rexc_store_u32(base + 4, newValue.bitPattern) }
+    @inlinable @inline(__always) get { Float(bitPattern: rexc_load_u32(base + 4)) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u32(base + 4, newValue.bitPattern) }
   }
 
   public var tz: Float {
-    get { Float(bitPattern: rexc_load_u32(base + 8)) }
-    nonmutating set { rexc_store_u32(base + 8, newValue.bitPattern) }
+    @inlinable @inline(__always) get { Float(bitPattern: rexc_load_u32(base + 8)) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u32(base + 8, newValue.bitPattern) }
   }
 
   public var qx: Float {
-    get { Float(bitPattern: rexc_load_u32(base + 12)) }
-    nonmutating set { rexc_store_u32(base + 12, newValue.bitPattern) }
+    @inlinable @inline(__always) get { Float(bitPattern: rexc_load_u32(base + 12)) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u32(base + 12, newValue.bitPattern) }
   }
 
   public var qy: Float {
-    get { Float(bitPattern: rexc_load_u32(base + 16)) }
-    nonmutating set { rexc_store_u32(base + 16, newValue.bitPattern) }
+    @inlinable @inline(__always) get { Float(bitPattern: rexc_load_u32(base + 16)) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u32(base + 16, newValue.bitPattern) }
   }
 
   public var qz: Float {
-    get { Float(bitPattern: rexc_load_u32(base + 20)) }
-    nonmutating set { rexc_store_u32(base + 20, newValue.bitPattern) }
+    @inlinable @inline(__always) get { Float(bitPattern: rexc_load_u32(base + 20)) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u32(base + 20, newValue.bitPattern) }
   }
 
   public var qw: Float {
-    get { Float(bitPattern: rexc_load_u32(base + 24)) }
-    nonmutating set { rexc_store_u32(base + 24, newValue.bitPattern) }
+    @inlinable @inline(__always) get { Float(bitPattern: rexc_load_u32(base + 24)) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u32(base + 24, newValue.bitPattern) }
   }
 
   /// A frame-local copy of this record (`RexcSnapshot`): `load()`, then read and write at memory speed, then
@@ -159,7 +159,7 @@ nonisolated public struct Point3View: RexcLayoutView, @unchecked Sendable {
   }
 
   /// A view at `base` inside `buffer`, unchecked (nested views).
-  public init(unchecked buffer: RexcBuffer, at base: UnsafeMutableRawPointer) {
+  @inlinable @inline(__always) public init(unchecked buffer: RexcBuffer, at base: UnsafeMutableRawPointer) {
     self.buffer = buffer
     self.base = base
   }
@@ -170,18 +170,18 @@ nonisolated public struct Point3View: RexcLayoutView, @unchecked Sendable {
   }
 
   public var x: Float {
-    get { Float(bitPattern: rexc_load_u32(base + 0)) }
-    nonmutating set { rexc_store_u32(base + 0, newValue.bitPattern) }
+    @inlinable @inline(__always) get { Float(bitPattern: rexc_load_u32(base + 0)) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u32(base + 0, newValue.bitPattern) }
   }
 
   public var y: Float {
-    get { Float(bitPattern: rexc_load_u32(base + 4)) }
-    nonmutating set { rexc_store_u32(base + 4, newValue.bitPattern) }
+    @inlinable @inline(__always) get { Float(bitPattern: rexc_load_u32(base + 4)) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u32(base + 4, newValue.bitPattern) }
   }
 
   public var z: Float {
-    get { Float(bitPattern: rexc_load_u32(base + 8)) }
-    nonmutating set { rexc_store_u32(base + 8, newValue.bitPattern) }
+    @inlinable @inline(__always) get { Float(bitPattern: rexc_load_u32(base + 8)) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u32(base + 8, newValue.bitPattern) }
   }
 
   /// A frame-local copy of this record (`RexcSnapshot`): `load()`, then read and write at memory speed, then
@@ -256,7 +256,7 @@ nonisolated public struct WristView: RexcLayoutView, @unchecked Sendable {
   }
 
   /// A view at `base` inside `buffer`, unchecked (nested views).
-  public init(unchecked buffer: RexcBuffer, at base: UnsafeMutableRawPointer) {
+  @inlinable @inline(__always) public init(unchecked buffer: RexcBuffer, at base: UnsafeMutableRawPointer) {
     self.buffer = buffer
     self.base = base
   }
@@ -267,54 +267,54 @@ nonisolated public struct WristView: RexcLayoutView, @unchecked Sendable {
   }
 
   public var op: Int32 {
-    get { Int32(bitPattern: rexc_load_u32(base + 0)) }
-    nonmutating set { rexc_store_u32(base + 0, UInt32(bitPattern: newValue)) }
+    @inlinable @inline(__always) get { Int32(bitPattern: rexc_load_u32(base + 0)) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u32(base + 0, UInt32(bitPattern: newValue)) }
   }
 
   public var time: UInt64 {
-    get { rexc_load_u64(base + 8) }
-    nonmutating set { rexc_store_u64(base + 8, newValue) }
+    @inlinable @inline(__always) get { rexc_load_u64(base + 8) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u64(base + 8, newValue) }
   }
 
-  public var window: PoseView { PoseView(unchecked: buffer, at: base + 16) }
+  @inlinable @inline(__always) public var window: PoseView { PoseView(unchecked: buffer, at: base + 16) }
 
-  public var point: Point3View { Point3View(unchecked: buffer, at: base + 44) }
+  @inlinable @inline(__always) public var point: Point3View { Point3View(unchecked: buffer, at: base + 44) }
 
-  public var aim: PoseView { PoseView(unchecked: buffer, at: base + 56) }
+  @inlinable @inline(__always) public var aim: PoseView { PoseView(unchecked: buffer, at: base + 56) }
 
-  public var hand: PoseView { PoseView(unchecked: buffer, at: base + 84) }
+  @inlinable @inline(__always) public var hand: PoseView { PoseView(unchecked: buffer, at: base + 84) }
 
-  public var head: Point3View { Point3View(unchecked: buffer, at: base + 112) }
+  @inlinable @inline(__always) public var head: Point3View { Point3View(unchecked: buffer, at: base + 112) }
 
   public var limit: Float {
-    get { Float(bitPattern: rexc_load_u32(base + 124)) }
-    nonmutating set { rexc_store_u32(base + 124, newValue.bitPattern) }
+    @inlinable @inline(__always) get { Float(bitPattern: rexc_load_u32(base + 124)) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u32(base + 124, newValue.bitPattern) }
   }
 
   public var step: Int32 {
-    get { Int32(bitPattern: rexc_load_u32(base + 128)) }
+    @inlinable @inline(__always) get { Int32(bitPattern: rexc_load_u32(base + 128)) }
   }
 
-  public var result: PoseView { PoseView(unchecked: buffer, at: base + 144) }
+  @inlinable @inline(__always) public var result: PoseView { PoseView(unchecked: buffer, at: base + 144) }
 
   public var radius: Float {
-    get { Float(bitPattern: rexc_load_u32(base + 200)) }
+    @inlinable @inline(__always) get { Float(bitPattern: rexc_load_u32(base + 200)) }
   }
 
-  public func prior(at index: Int) -> UInt8 {
+  @inlinable @inline(__always) public func prior(at index: Int) -> UInt8 {
     precondition(index >= 0 && index < 168, "prior index out of range")
     return rexc_load_u8(base + 208 + index * 1)
   }
-  public func setPrior(_ value: UInt8, at index: Int) {
+  @inlinable @inline(__always) public func setPrior(_ value: UInt8, at index: Int) {
     precondition(index >= 0 && index < 168, "prior index out of range")
     rexc_store_u8(base + 208 + index * 1, value)
   }
 
-  public func next(at index: Int) -> UInt8 {
+  @inlinable @inline(__always) public func next(at index: Int) -> UInt8 {
     precondition(index >= 0 && index < 168, "next index out of range")
     return rexc_load_u8(base + 376 + index * 1)
   }
-  public func setNext(_ value: UInt8, at index: Int) {
+  @inlinable @inline(__always) public func setNext(_ value: UInt8, at index: Int) {
     precondition(index >= 0 && index < 168, "next index out of range")
     rexc_store_u8(base + 376 + index * 1, value)
   }
@@ -429,7 +429,7 @@ nonisolated public struct GestureView: RexcLayoutView, @unchecked Sendable {
   }
 
   /// A view at `base` inside `buffer`, unchecked (nested views).
-  public init(unchecked buffer: RexcBuffer, at base: UnsafeMutableRawPointer) {
+  @inlinable @inline(__always) public init(unchecked buffer: RexcBuffer, at base: UnsafeMutableRawPointer) {
     self.buffer = buffer
     self.base = base
   }
@@ -440,22 +440,22 @@ nonisolated public struct GestureView: RexcLayoutView, @unchecked Sendable {
   }
 
   public var op: Int32 {
-    get { Int32(bitPattern: rexc_load_u32(base + 0)) }
-    nonmutating set { rexc_store_u32(base + 0, UInt32(bitPattern: newValue)) }
+    @inlinable @inline(__always) get { Int32(bitPattern: rexc_load_u32(base + 0)) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u32(base + 0, UInt32(bitPattern: newValue)) }
   }
 
   public var input: Int32 {
-    get { Int32(bitPattern: rexc_load_u32(base + 4)) }
-    nonmutating set { rexc_store_u32(base + 4, UInt32(bitPattern: newValue)) }
+    @inlinable @inline(__always) get { Int32(bitPattern: rexc_load_u32(base + 4)) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u32(base + 4, UInt32(bitPattern: newValue)) }
   }
 
   public var time: UInt64 {
-    get { rexc_load_u64(base + 8) }
-    nonmutating set { rexc_store_u64(base + 8, newValue) }
+    @inlinable @inline(__always) get { rexc_load_u64(base + 8) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u64(base + 8, newValue) }
   }
 
   public var result: Int32 {
-    get { Int32(bitPattern: rexc_load_u32(base + 16)) }
+    @inlinable @inline(__always) get { Int32(bitPattern: rexc_load_u32(base + 16)) }
   }
 
   /// A frame-local copy of this record (`RexcSnapshot`): `load()`, then read and write at memory speed, then
@@ -534,7 +534,7 @@ nonisolated public struct CommandView: RexcLayoutView, @unchecked Sendable {
   }
 
   /// A view at `base` inside `buffer`, unchecked (nested views).
-  public init(unchecked buffer: RexcBuffer, at base: UnsafeMutableRawPointer) {
+  @inlinable @inline(__always) public init(unchecked buffer: RexcBuffer, at base: UnsafeMutableRawPointer) {
     self.buffer = buffer
     self.base = base
   }
@@ -545,31 +545,31 @@ nonisolated public struct CommandView: RexcLayoutView, @unchecked Sendable {
   }
 
   public var kind: Int32 {
-    get { Int32(bitPattern: rexc_load_u32(base + 0)) }
+    @inlinable @inline(__always) get { Int32(bitPattern: rexc_load_u32(base + 0)) }
   }
 
   public var window: Int32 {
-    get { Int32(bitPattern: rexc_load_u32(base + 4)) }
+    @inlinable @inline(__always) get { Int32(bitPattern: rexc_load_u32(base + 4)) }
   }
 
   public var x: Float {
-    get { Float(bitPattern: rexc_load_u32(base + 8)) }
+    @inlinable @inline(__always) get { Float(bitPattern: rexc_load_u32(base + 8)) }
   }
 
   public var y: Float {
-    get { Float(bitPattern: rexc_load_u32(base + 12)) }
+    @inlinable @inline(__always) get { Float(bitPattern: rexc_load_u32(base + 12)) }
   }
 
   public var z: Float {
-    get { Float(bitPattern: rexc_load_u32(base + 16)) }
+    @inlinable @inline(__always) get { Float(bitPattern: rexc_load_u32(base + 16)) }
   }
 
   public var scale: Float {
-    get { Float(bitPattern: rexc_load_u32(base + 20)) }
+    @inlinable @inline(__always) get { Float(bitPattern: rexc_load_u32(base + 20)) }
   }
 
   public var frame: UInt32 {
-    get { rexc_load_u32(base + 24) }
+    @inlinable @inline(__always) get { rexc_load_u32(base + 24) }
   }
 
   /// A frame-local copy of this record (`RexcSnapshot`): `load()`, then read and write at memory speed, then
@@ -658,7 +658,7 @@ nonisolated public struct FrameView: RexcLayoutView, @unchecked Sendable {
   }
 
   /// A view at `base` inside `buffer`, unchecked (nested views).
-  public init(unchecked buffer: RexcBuffer, at base: UnsafeMutableRawPointer) {
+  @inlinable @inline(__always) public init(unchecked buffer: RexcBuffer, at base: UnsafeMutableRawPointer) {
     self.buffer = buffer
     self.base = base
   }
@@ -669,28 +669,28 @@ nonisolated public struct FrameView: RexcLayoutView, @unchecked Sendable {
   }
 
   public var seq: UInt32 {
-    get { rexc_load_u32(base + 0) }
-    nonmutating set { rexc_store_u32(base + 0, newValue) }
+    @inlinable @inline(__always) get { rexc_load_u32(base + 0) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u32(base + 0, newValue) }
   }
   /// An Acquire load: later reads see what was written before the matching Release.
-  public func seqAcquire() -> UInt32 { rexc_load_acquire_u32(base + 0) }
+  @inlinable @inline(__always) public func seqAcquire() -> UInt32 { rexc_load_acquire_u32(base + 0) }
   /// A Release store: publishes the writes made before it.
-  public func setSeqRelease(_ value: UInt32) { rexc_store_release_u32(base + 0, value) }
+  @inlinable @inline(__always) public func setSeqRelease(_ value: UInt32) { rexc_store_release_u32(base + 0, value) }
 
   public var ack: UInt32 {
-    get { rexc_load_u32(base + 4) }
-    nonmutating set { rexc_store_u32(base + 4, newValue) }
+    @inlinable @inline(__always) get { rexc_load_u32(base + 4) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u32(base + 4, newValue) }
   }
   /// An Acquire load: later reads see what was written before the matching Release.
-  public func ackAcquire() -> UInt32 { rexc_load_acquire_u32(base + 4) }
+  @inlinable @inline(__always) public func ackAcquire() -> UInt32 { rexc_load_acquire_u32(base + 4) }
   /// A Release store: publishes the writes made before it.
-  public func setAckRelease(_ value: UInt32) { rexc_store_release_u32(base + 4, value) }
+  @inlinable @inline(__always) public func setAckRelease(_ value: UInt32) { rexc_store_release_u32(base + 4, value) }
 
-  public var wrist: WristView { WristView(unchecked: buffer, at: base + 8) }
+  @inlinable @inline(__always) public var wrist: WristView { WristView(unchecked: buffer, at: base + 8) }
 
-  public var gesture: GestureView { GestureView(unchecked: buffer, at: base + 552) }
+  @inlinable @inline(__always) public var gesture: GestureView { GestureView(unchecked: buffer, at: base + 552) }
 
-  public func commands(at index: Int) -> CommandView {
+  @inlinable @inline(__always) public func commands(at index: Int) -> CommandView {
     precondition(index >= 0 && index < 2, "commands index out of range")
     return CommandView(unchecked: buffer, at: base + 576 + index * 32)
   }
@@ -769,7 +769,7 @@ nonisolated public struct WristV0View: RexcLayoutView, @unchecked Sendable {
   }
 
   /// A view at `base` inside `buffer`, unchecked (nested views).
-  public init(unchecked buffer: RexcBuffer, at base: UnsafeMutableRawPointer) {
+  @inlinable @inline(__always) public init(unchecked buffer: RexcBuffer, at base: UnsafeMutableRawPointer) {
     self.buffer = buffer
     self.base = base
   }
@@ -780,16 +780,16 @@ nonisolated public struct WristV0View: RexcLayoutView, @unchecked Sendable {
   }
 
   public var op: Int32 {
-    get { Int32(bitPattern: rexc_load_u32(base + 0)) }
-    nonmutating set { rexc_store_u32(base + 0, UInt32(bitPattern: newValue)) }
+    @inlinable @inline(__always) get { Int32(bitPattern: rexc_load_u32(base + 0)) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u32(base + 0, UInt32(bitPattern: newValue)) }
   }
 
   public var time: Int64 {
-    get { Int64(bitPattern: rexc_load_u64(base + 8)) }
-    nonmutating set { rexc_store_u64(base + 8, UInt64(bitPattern: newValue)) }
+    @inlinable @inline(__always) get { Int64(bitPattern: rexc_load_u64(base + 8)) }
+    @inlinable @inline(__always) nonmutating set { rexc_store_u64(base + 8, UInt64(bitPattern: newValue)) }
   }
 
-  public var window: PoseView { PoseView(unchecked: buffer, at: base + 16) }
+  @inlinable @inline(__always) public var window: PoseView { PoseView(unchecked: buffer, at: base + 16) }
 
   /// A frame-local copy of this record (`RexcSnapshot`): `load()`, then read and write at memory speed, then
   /// `commit()`. Make one and reuse it every frame; with checks on, `commit()` enforces the phase rule.

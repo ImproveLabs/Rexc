@@ -47,23 +47,34 @@ impl Kind {
         }
     }
 
+    /// Writes the spelling in a layout's canonical text without allocating.
+    pub fn write_spelling(&self, out: &mut impl std::fmt::Write) -> std::fmt::Result {
+        match self {
+            Kind::U8 => out.write_str("u8"),
+            Kind::I8 => out.write_str("i8"),
+            Kind::U16 => out.write_str("u16"),
+            Kind::I16 => out.write_str("i16"),
+            Kind::U32 => out.write_str("u32"),
+            Kind::I32 => out.write_str("i32"),
+            Kind::U64 => out.write_str("u64"),
+            Kind::I64 => out.write_str("i64"),
+            Kind::F32 => out.write_str("f32"),
+            Kind::F64 => out.write_str("f64"),
+            Kind::Bool => out.write_str("bool"),
+            Kind::Layout(desc) => out.write_str(desc.name),
+            Kind::Array(element, count) => {
+                out.write_str("[")?;
+                element.write_spelling(out)?;
+                write!(out, ";{count}]")
+            }
+        }
+    }
+
     /// The spelling in a layout's canonical text: `u32`, `Pose`, `[u8;168]`.
     pub fn spelling(&self) -> String {
-        match self {
-            Kind::U8 => "u8".into(),
-            Kind::I8 => "i8".into(),
-            Kind::U16 => "u16".into(),
-            Kind::I16 => "i16".into(),
-            Kind::U32 => "u32".into(),
-            Kind::I32 => "i32".into(),
-            Kind::U64 => "u64".into(),
-            Kind::I64 => "i64".into(),
-            Kind::F32 => "f32".into(),
-            Kind::F64 => "f64".into(),
-            Kind::Bool => "bool".into(),
-            Kind::Layout(desc) => desc.name.into(),
-            Kind::Array(element, count) => format!("[{};{}]", element.spelling(), count),
-        }
+        let mut out = String::new();
+        let _ = self.write_spelling(&mut out);
+        out
     }
 
     /// Whether the kind is one atomic word: what `sync` (Acquire/Release) accepts.
@@ -122,7 +133,9 @@ impl LayoutDesc {
                 if i > 0 {
                     out.push(',');
                 }
-                let _ = write!(out, "{}:{}@{}", field.name, field.kind.spelling(), field.offset);
+                let _ = write!(out, "{}:", field.name);
+                let _ = field.kind.write_spelling(&mut out);
+                let _ = write!(out, "@{}", field.offset);
             }
             out.push('}');
         }
@@ -330,7 +343,22 @@ impl<'a, T: Field, const N: usize> Array<'a, T, N> {
     #[inline(always)]
     pub fn at(&self, index: usize) -> Option<T::Ref<'a>> {
         // SAFETY: in bounds; elements are back to back, each aligned like the first.
-        (index < N).then(|| unsafe { T::make(self.ptr.add(index * T::KIND.size())) })
+        (index < N).then(|| unsafe { self.at_unchecked(index) })
+    }
+
+    /// Element `index` without bounds checking.
+    ///
+    /// # Safety
+    /// `index < N`.
+    #[inline(always)]
+    pub unsafe fn at_unchecked(&self, index: usize) -> T::Ref<'a> {
+        T::make(self.ptr.add(index * T::KIND.size()))
+    }
+
+    /// An iterator over all `N` elements of the array.
+    #[inline(always)]
+    pub fn iter(&self) -> impl Iterator<Item = T::Ref<'a>> + '_ {
+        (0..N).map(|index| unsafe { self.at_unchecked(index) })
     }
 }
 

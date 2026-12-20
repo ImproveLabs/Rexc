@@ -7,11 +7,14 @@ import io.github.expo.kolibri.binary.BinaryBuffer
 import io.github.expo.modules.v2.JavaScriptThrowable
 import io.github.expo.modules.v2.args.Trampoline
 import io.github.expo.modules.v2.binary.newSharedView
+import io.github.expo.modules.v2.converters.BufferedFunction
 import io.github.expo.modules.v2.converters.ForeignFunction
 import io.github.expo.modules.v2.converters.SharedRefConverter
 import io.github.expo.modules.v2.converters.SlotFunction
+import io.github.expo.modules.v2.converters.TypeConverter
 import io.github.expo.modules.v2.converters.FunctionSignature
 import io.github.expo.modules.v2.async.Promise
+import java.lang.ref.Reference
 import java.nio.BufferOverflowException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -43,10 +46,48 @@ class RexcCallException @CalledFromNative(by = "rexc/RexcCore.cpp") constructor(
  */
 class RustFunction @CalledFromNative(by = "rexc/RexcCore.cpp") private constructor(
   pointer: Long,
-) : NativeObject(NativePointer(pointer)), ForeignFunction, SlotFunction {
+) : NativeObject(NativePointer(pointer)), ForeignFunction, SlotFunction, BufferedFunction {
+  /** Cached non-volatile pointer to avoid a volatile load per closure call. */
+  @JvmField internal val ptr: Long = pointer
+
   /** A primitive `fun interface`'s call: the arguments in slots, straight to Rust; nothing boxed, nothing allocated. */
   override fun callSlots(a0: Long, a1: Long, a2: Long, a3: Long, a4: Long, a5: Long, a6: Long, a7: Long): Long =
-    RexcNatives.nativeCallSlots(this, nativePointer, a0, a1, a2, a3, a4, a5, a6, a7)
+    RexcNatives.nativeCallSlots(this, ptr, a0, a1, a2, a3, a4, a5, a6, a7)
+
+  override fun beginBuffered(): BinaryBuffer = view().let { view ->
+    view.buffer.limit = view.capacity
+    view.buffer.position = 0
+    view.buffer
+  }
+
+  override fun invokeBuffered(buffer: BinaryBuffer): Int {
+    val written = RexcNatives.nativeCallClosureFast(ptr, buffer.position)
+    Reference.reachabilityFence(this)
+    if (written < 0) RexcNatives.nativeThrowClosureError()
+    return written
+  }
+
+  override fun resultBuffer(written: Int): BinaryBuffer = view().buffer.also {
+    it.position = 0
+    it.limit = written
+  }
+
+  override fun invokeBufferedLarge(params: Array<TypeConverter<Any>>, args: Array<Any?>): Int {
+    var size = 2 * view().capacity
+    while (true) {
+      val candidate = BinaryBuffer.allocate(size)
+      try {
+        args.forEachIndexed { index, value -> params[index].writeToBuffer(candidate, value) }
+        return RexcNatives.nativeCallClosureBuffer(this, ptr, candidate, candidate.position)
+      } catch (_: BufferOverflowException) {
+        size *= 2
+      }
+    }
+  }
+
+  override fun markRefs(): Int = RexcRefs.mark()
+
+  override fun releaseRefs(mark: Int) = RexcRefs.releaseTo(mark)
 
   override fun toLambda(signature: FunctionSignature): Function<Any?> {
     check(!(signature.isSuspend && signature.returnsPromise)) {
@@ -121,8 +162,12 @@ class RustFunction @CalledFromNative(by = "rexc/RexcCore.cpp") private construct
 
     fun arg(buffer: BinaryBuffer, index: Int, value: Any?) = params[index].writeToBuffer(buffer, value)
 
-    fun finish(buffer: BinaryBuffer): Any? =
-      readResult(RexcNatives.nativeCallClosure(function, function.nativePointer, buffer.position))
+    fun finish(buffer: BinaryBuffer): Any? {
+      val written = RexcNatives.nativeCallClosureFast(function.ptr, buffer.position)
+      Reference.reachabilityFence(function)
+      if (written < 0) RexcNatives.nativeThrowClosureError()
+      return readResult(written)
+    }
 
     /**
      * Arguments that do not fit the thread's buffer (256 KiB): encoded again into a direct buffer
@@ -130,7 +175,7 @@ class RustFunction @CalledFromNative(by = "rexc/RexcCore.cpp") private construct
      */
     fun callLarge(args: Array<Any?>): Any? {
       val buffer = encodeLarge(args)
-      return readResult(RexcNatives.nativeCallClosureBuffer(function, function.nativePointer, buffer, buffer.position))
+      return readResult(RexcNatives.nativeCallClosureBuffer(function, function.ptr, buffer, buffer.position))
     }
 
     private fun encodeLarge(args: Array<Any?>): BinaryBuffer {
@@ -176,9 +221,9 @@ class RustFunction @CalledFromNative(by = "rexc/RexcCore.cpp") private construct
         args.forEachIndexed { index, value -> params[index].writeToBuffer(buffer, value) }
       } catch (_: BufferOverflowException) {
         val large = encodeLarge(args)
-        return RexcNatives.nativeStartClosure(function, function.nativePointer, large, large.position, id)
+        return RexcNatives.nativeStartClosure(function, function.ptr, large, large.position, id)
       }
-      return RexcNatives.nativeStartClosure(function, function.nativePointer, null, buffer.position, id)
+      return RexcNatives.nativeStartClosure(function, function.ptr, null, buffer.position, id)
     }
 
     /** `suspend (A) -> R`: suspends until the Rust future settles; cancelling the coroutine drops the future. */
@@ -512,7 +557,8 @@ object RexcClosureCalls {
   internal fun cancel(id: Long) {
     val waiter = waiting.remove(id) ?: return
     val function = waiter.caller.function
-    RexcNatives.nativeCancelClosure(function, function.nativePointer, id)
+    RexcNatives.nativeCancelClosureFast(function.ptr, id)
+    Reference.reachabilityFence(function)
   }
 
   /** A buffer for a settled result of [length] bytes, which the core fills before [settle]. */

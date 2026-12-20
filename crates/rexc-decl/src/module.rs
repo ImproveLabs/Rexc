@@ -97,7 +97,7 @@ impl Audience {
 }
 
 /// One method of the trait: a function, a property or an event.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Member {
     /// The Rust name, `snake_case`.
     pub name: String,
@@ -172,7 +172,7 @@ impl Member {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Parameter {
     /// The Rust name, `snake_case`.
     pub name: String,
@@ -184,6 +184,37 @@ pub struct Parameter {
     /// The classes a `SharedRef` parameter carries (`#[rexc(kotlin = "...", swift = "...")]`).
     pub classes: Classes,
     pub span: Span,
+}
+
+impl std::fmt::Debug for Member {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Member")
+            .field("name", &self.name)
+            .field("js_name", &self.js_name)
+            .field("kind", &self.kind)
+            .field("doc", &self.doc)
+            .field("is_async", &self.is_async)
+            .field("parameters", &self.parameters)
+            .field("returns", &self.returns)
+            .field("audience", &self.audience)
+            .field("only", &self.only)
+            .field("main_actor", &self.main_actor)
+            .field("classes", &self.classes)
+            .field("span", &self.span)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for Parameter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Parameter")
+            .field("name", &self.name)
+            .field("js_name", &self.js_name)
+            .field("ty", &self.ty)
+            .field("classes", &self.classes)
+            .field("span", &self.span)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The class each platform sees behind a `rexc::SharedRef` (REXC.md 5.6).

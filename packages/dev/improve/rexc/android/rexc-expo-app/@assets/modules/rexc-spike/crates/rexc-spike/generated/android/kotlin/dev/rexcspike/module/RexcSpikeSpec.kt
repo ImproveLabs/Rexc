@@ -16,14 +16,14 @@ abstract class RexcSpikeSpec : Module() {
   @Rexc @RexcPin(fingerprint = "25fd7a39db4873e3", shape = "(II)I")
   abstract fun add(a: Int, b: Int): Int
 
-  @Rexc @RexcPin(fingerprint = "2123e67055ed68cf", shape = "(b)S")
+  @Rexc @RexcPin(fingerprint = "2123e67055ed68cf", shape = "(S)S")
   abstract fun greet(name: String): String
 
   @Rexc @RexcPin(fingerprint = "a6b67014694cb71d", shape = "(b)b")
   abstract fun centroid(points: List<Point>): Point
 
   /** State set from one side and read from the other: identity of the instance. */
-  @Rexc @get:RexcPin(fingerprint = "204ba11d407bb18c", shape = "()S") @set:RexcPin(fingerprint = "72cd3d4469fe65b1", shape = "(b)V")
+  @Rexc @get:RexcPin(fingerprint = "204ba11d407bb18c", shape = "()S") @set:RexcPin(fingerprint = "72cd3d4469fe65b1", shape = "(S)V")
   abstract var note: String
 
   @Rexc @get:RexcPin(fingerprint = "15e78c52179a5869", shape = "()I")
@@ -36,7 +36,7 @@ abstract class RexcSpikeSpec : Module() {
   @Rexc @RexcPin(fingerprint = "204ba11d407bb18c", shape = "()S")
   abstract fun environment(): String
 
-  @Rexc @RexcPin(fingerprint = "4814d6f901a99dff", shape = "(Ib)V")
+  @Rexc @RexcPin(fingerprint = "4814d6f901a99dff", shape = "(IS)V")
   abstract fun emitPing(count: Int, source: String)
 
   @Rexc @RexcPin(fingerprint = "c8cab405413aad82", shape = "(I)V")

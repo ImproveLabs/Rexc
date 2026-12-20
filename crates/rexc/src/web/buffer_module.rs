@@ -87,6 +87,63 @@ pub(crate) fn find_buffer_module(name: &str) -> Option<&'static BufferModule> {
     store.iter().copied().find(|m| m.name == name)
 }
 
+#[cfg(feature = "js")]
+pub(crate) fn resolve_buffer_id(module: &str, member: &str) -> u32 {
+    let Ok(store) = BUFFER_MODULES.lock() else { return u32::MAX };
+    let Some((mod_idx, m)) = store.iter().enumerate().find(|(_, m)| m.name == module) else {
+        return u32::MAX;
+    };
+    let Some(mem_idx) = m.members.iter().position(|mem| mem.name == member) else {
+        return u32::MAX;
+    };
+    if mod_idx >= (1 << 16) || mem_idx >= (1 << 16) {
+        return u32::MAX;
+    }
+    ((mod_idx as u32) << 16) | (mem_idx as u32)
+}
+
+#[cfg(all(feature = "js", target_arch = "wasm32"))]
+pub(crate) fn invoke_buffer_id(id: u32, args: wasm_bindgen::JsValue) -> Result<wasm_bindgen::JsValue> {
+    let mod_idx = (id >> 16) as usize;
+    let mem_idx = (id & 0xFFFF) as usize;
+    let entry = {
+        let store = BUFFER_MODULES.lock().map_err(|_| Error::new("ERR_REXC_INTERNAL", "registry poisoned"))?;
+        let module = store
+            .get(mod_idx)
+            .ok_or_else(|| Error::new("ERR_REXC_NO_MODULE", format!("invalid web module id {mod_idx}")))?;
+        module
+            .members
+            .get(mem_idx)
+            .copied()
+            .ok_or_else(|| Error::new("ERR_REXC_NO_MEMBER", format!("invalid web member id {mem_idx}")))?
+    };
+    catch_unwind(AssertUnwindSafe(|| (entry.invoke_js)(args))).unwrap_or_else(panic_error)
+}
+
+#[cfg(all(feature = "js", target_arch = "wasm32"))]
+pub(crate) async fn invoke_buffer_id_async(id: u32, args: wasm_bindgen::JsValue) -> Result<wasm_bindgen::JsValue> {
+    use futures_util::FutureExt;
+    let mod_idx = (id >> 16) as usize;
+    let mem_idx = (id & 0xFFFF) as usize;
+    let entry = {
+        let store = BUFFER_MODULES.lock().map_err(|_| Error::new("ERR_REXC_INTERNAL", "registry poisoned"))?;
+        let module = store
+            .get(mod_idx)
+            .ok_or_else(|| Error::new("ERR_REXC_NO_MODULE", format!("invalid web module id {mod_idx}")))?;
+        module
+            .members
+            .get(mem_idx)
+            .copied()
+            .ok_or_else(|| Error::new("ERR_REXC_NO_MEMBER", format!("invalid web member id {mem_idx}")))?
+    };
+    match entry.invoke_js_async {
+        Some(invoke) => {
+            AssertUnwindSafe(async { invoke(args).await }).catch_unwind().await.unwrap_or_else(panic_error)
+        }
+        None => catch_unwind(AssertUnwindSafe(|| (entry.invoke_js)(args))).unwrap_or_else(panic_error),
+    }
+}
+
 #[cfg(all(feature = "js", target_arch = "wasm32"))]
 pub(crate) fn invoke_buffer_module_js(
     module: &str,

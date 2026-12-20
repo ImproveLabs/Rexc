@@ -1,7 +1,7 @@
 export { buildCodegen, codegenTargetDir, findCodegen, platformPackageName, runCodegen } from "./codegen.ts";
 export { type CodegenCrate, codegenCrates, workspaceRexcCrates } from "./codegen-crates.ts";
 export { type AppConfig, appConfigSchema, ConfigError, MODULE_CONFIG_FILE, MODULE_CONFIG_KEY, type ModuleConfig, moduleConfigSchema, readAppConfig, readModuleConfig } from "./config.ts";
-export { crateManifestPath, crateSourceDir, isRexcCrate, readCrate, REXC_CRATES, REXC_PACKAGE, type ResolvedCrate, type RexcCrate, type RexcDependency } from "./crate.ts";
+export { clearCrateCache, crateManifestPath, crateSourceDir, isRexcCrate, readCrate, REXC_CRATES, REXC_PACKAGE, type ResolvedCrate, type RexcCrate, type RexcDependency } from "./crate.ts";
 export { explainAutolinking } from "./explain.ts";
 export { type LinkCrate, type LinkOptions, linkCrate, NODE_LIBRARY, NODE_LINK_DIR, writeLinkCrate } from "./link.ts";
 export { APP_LINK_RLIB, linkOwnership, shippedLibrary, type LinkOwnership, type ShippedLibrary } from "./link-mode.ts";

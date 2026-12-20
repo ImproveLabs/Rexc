@@ -177,18 +177,21 @@ export function verifyCodegen(resolution: Resolution, binary = findCodegen(resol
   }));
   const seen = new Set(named.map((crate) => realpath(crate.dir)));
   const discovered = codegenCrates(resolution).filter((crate) => crate.discovered && !seen.has(crate.dir));
-  for (const crate of [...named, ...discovered]) {
-    const args = ["check", "--manifest-path", crate.manifest, ...(crate.discovered ? ["--declared-only"] : [])];
-    const result = spawnSync(binary, args, {
-      cwd: crate.dir,
-      encoding: "utf8",
-    });
-    if (result.error) {
-      problems.push({ where: at(crate.dir), message: result.error.message });
-    } else if (result.status !== 0) {
-      const detail = `${result.stderr ?? ""}${result.stdout ?? ""}`.trim();
-      problems.push({ where: at(crate.dir), message: detail || `rexc-codegen check exited ${result.status}` });
-    }
+  const crates = [...named, ...discovered];
+  if (crates.length === 0) return problems;
+  const args = [
+    "check",
+    ...crates.flatMap((crate) => [crate.discovered ? "--declared-manifest" : "--manifest-path", crate.manifest]),
+  ];
+  const result = spawnSync(binary, args, {
+    cwd: resolution.projectRoot,
+    encoding: "utf8",
+  });
+  if (result.error) {
+    problems.push({ where: ".", message: result.error.message });
+  } else if (result.status !== 0) {
+    const detail = `${result.stderr ?? ""}${result.stdout ?? ""}`.trim();
+    problems.push({ where: ".", message: detail || `rexc-codegen check exited ${result.status}` });
   }
   return problems;
 }

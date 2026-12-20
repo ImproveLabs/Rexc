@@ -27,9 +27,19 @@ namespace expo::kolibri {
     }
 
     void makeDetachKey() { pthread_key_create(&gDetachKey, detachThread); }
+
+    void registerThreadExit() {
+      pthread_once(&gDetachKeyOnce, makeDetachKey);
+      if (pthread_getspecific(gDetachKey) == nullptr) {
+        pthread_setspecific(gDetachKey, reinterpret_cast<void*>(1));
+      }
+    }
   }
 
-  void initVM(JavaVM* vm) { gVm = vm; }
+  void initVM(JavaVM* vm) {
+    gVm = vm;
+    pthread_once(&gDetachKeyOnce, makeDetachKey);
+  }
 
   JNIEnv* getEnv() {
     JNIEnv* env = nullptr;
@@ -38,16 +48,12 @@ namespace expo::kolibri {
 #ifdef __ANDROID__
     if (gVm->AttachCurrentThreadAsDaemon(&env, nullptr) != JNI_OK) return nullptr;
 #else
-    if (gVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) [[unlikely]] {
-      if (gVm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&env), nullptr) != JNI_OK) return nullptr;
-    }
+    if (gVm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&env), nullptr) != JNI_OK) return nullptr;
 #endif
-    // Register the pthread exit destructor once per thread (never caches JNIEnv; CoexistenceTest).
-    thread_local bool detachRegistered = false;
-    if (!detachRegistered) [[unlikely]] {
-      pthread_once(&gDetachKeyOnce, makeDetachKey);
-      pthread_setspecific(gDetachKey, reinterpret_cast<void*>(1));
-      detachRegistered = true;
+    thread_local bool tRegistered = false;
+    if (!tRegistered) [[unlikely]] {
+      registerThreadExit();
+      tRegistered = true;
     }
     return env;
   }

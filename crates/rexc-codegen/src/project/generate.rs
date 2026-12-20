@@ -159,8 +159,9 @@ fn plan_project(project: &Project, manifest_path: &Path, check: bool) -> Result<
     for (target, (_, text, old)) in &targets {
         if old.as_deref() != Some(text.as_str()) {
             changed.push(relative(&target));
-            stale_files.push((relative(&target), changed_declarations(project, old.as_deref().unwrap_or(""), text)));
-            if !check {
+            if check {
+                stale_files.push((relative(&target), changed_declarations(project, old.as_deref().unwrap_or(""), text)));
+            } else {
                 writes.push((target.clone(), text.to_string()));
             }
         }
@@ -212,7 +213,9 @@ fn plan_project(project: &Project, manifest_path: &Path, check: bool) -> Result<
                 continue;
             }
             changed.push(relative(&stale));
-            stale_files.push((relative(&stale), changed_declarations(project, &old, "")));
+            if check {
+                stale_files.push((relative(&stale), changed_declarations(project, &old, "")));
+            }
             if !check {
                 let deep = matches!(scan, Scan::Deep);
                 removals.push(Removal {

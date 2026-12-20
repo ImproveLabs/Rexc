@@ -9,13 +9,13 @@ import io.github.expo.modules.v2.Module
 
 @RexcSpec(name = "Clipboard")
 abstract class ClipboardSpec : Module() {
-  @Rexc @RexcPin(fingerprint = "72cd3d4469fe65b1", shape = "(b)V")
+  @Rexc @RexcPin(fingerprint = "72cd3d4469fe65b1", shape = "(S)V")
   abstract fun write(value: String)
 
   @Rexc @RexcPin(fingerprint = "204ba11d407bb18c", shape = "()S")
   abstract fun read(): String
 
-  @RS @RexcPin(fingerprint = "2123e67055ed68cf", shape = "(b)S")
+  @RS @RexcPin(fingerprint = "2123e67055ed68cf", shape = "(S)S")
   abstract fun entry(name: String): String
 
   @RS @RexcPin(fingerprint = "417bfa9a81eb6ae4", shape = "a()b")

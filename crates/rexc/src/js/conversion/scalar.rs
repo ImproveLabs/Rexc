@@ -74,16 +74,37 @@ impl ToJs for f64 {
     fn to_js(self, c: Call<'_>) -> Result<Value<'_>> {
         c.value(unsafe { (c.api.make_number)(c.raw, self) })
     }
+    fn list_to_js(values: Vec<Self>, c: Call<'_>) -> Result<Value<'_>> {
+        if (c.api.size as usize) >= std::mem::size_of::<crate::js::abi::Api>() {
+            return c.value(unsafe { (c.api.make_numbers)(c.raw, values.as_ptr(), values.len()) });
+        }
+        let list = c.value(unsafe { (c.api.make_list)(c.raw, values.len()) })?;
+        for (index, value) in values.into_iter().enumerate() {
+            let item = value.to_js(c)?;
+            if !unsafe { (c.api.set_item)(c.raw, list.handle, index, item.handle) } {
+                return Err(crate::js::call::host_error());
+            }
+        }
+        Ok(list)
+    }
 }
 
 impl FromJs for f32 {
     fn from_js(v: Value<'_>) -> Result<Self> {
         Ok(f64::from_js(v)? as Self)
     }
+    fn from_list(v: Value<'_>) -> Result<Vec<Self>> {
+        let nums = f64::from_list(v)?;
+        Ok(nums.into_iter().map(|n| n as f32).collect())
+    }
 }
 impl ToJs for f32 {
     fn to_js(self, c: Call<'_>) -> Result<Value<'_>> {
         (self as f64).to_js(c)
+    }
+    fn list_to_js(values: Vec<Self>, c: Call<'_>) -> Result<Value<'_>> {
+        let nums: Vec<f64> = values.into_iter().map(|n| n as f64).collect();
+        f64::list_to_js(nums, c)
     }
 }
 
@@ -106,9 +127,30 @@ macro_rules! integer_read {
 }
 macro_rules! integers {
     ($($ty:ty),*)=>{$(
-        impl FromJs for $ty { integer_read!($ty); }
+        impl FromJs for $ty {
+            integer_read!($ty);
+            fn from_list(v: Value<'_>) -> Result<Vec<Self>> {
+                let nums = f64::from_list(v)?;
+                let mut out = Vec::with_capacity(nums.len());
+                for (i, n) in nums.into_iter().enumerate() {
+                    if n >= Self::MIN as f64 && n < (Self::MAX as f64 + 1.) && n.trunc() == n {
+                        out.push(n as Self);
+                    } else {
+                        return Err(Error::new(
+                            "ERR_REXC_ARGUMENT",
+                            format!("item {i}: expected {}, got {n}", stringify!($ty)),
+                        ));
+                    }
+                }
+                Ok(out)
+            }
+        }
         impl ToJs for $ty {
             fn to_js(self,c:Call<'_>)->Result<Value<'_>>{(self as f64).to_js(c)}
+            fn list_to_js(values: Vec<Self>, c: Call<'_>) -> Result<Value<'_>> {
+                let nums: Vec<f64> = values.into_iter().map(|n| n as f64).collect();
+                f64::list_to_js(nums, c)
+            }
         }
     )*}
 }

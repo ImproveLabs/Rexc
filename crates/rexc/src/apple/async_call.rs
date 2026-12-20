@@ -22,6 +22,24 @@ impl<R> Shared<R> {
     pub(super) fn new(decode: fn(&[u8]) -> Result<R>) -> Arc<Self> {
         Arc::new(Shared { state: Mutex::new(State { result: None, waker: None }), decode })
     }
+
+    pub(super) fn new_direct() -> Arc<Self> {
+        fn unused<R>(_bytes: &[u8]) -> Result<R> {
+            unreachable!("direct main-actor call completes directly")
+        }
+        Arc::new(Shared { state: Mutex::new(State { result: None, waker: None }), decode: unused::<R> })
+    }
+
+    pub(super) fn complete_direct(&self, result: Result<R>) {
+        let waker = {
+            let mut state = self.state.lock().unwrap();
+            state.result = Some(result);
+            state.waker.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
 }
 
 struct State<R> {
@@ -45,54 +63,79 @@ pub(super) extern "C" fn complete<R>(context: *mut c_void, status: i32, ptr: *co
     }
 }
 
+enum AsyncInner<R> {
+    Ready(Option<Result<R>>),
+    Local(crate::BoxFuture<R>),
+    Remote {
+        shared: Arc<Shared<R>>,
+        /// The Swift task, or null when the arguments didn't decode, on_main, or already released.
+        handle: *mut c_void,
+        /// Ends the Swift task (`call_async`'s): kept with the call, so only a build that calls Swift references Swift's
+        /// symbols.
+        end_task: Option<fn(*mut c_void, bool)>,
+    },
+}
+
 /// The future of an async Swift member. Dropping it before it completes cancels the Swift task.
 pub struct AsyncCall<R> {
-    pub(super) shared: Arc<Shared<R>>,
-    /// The Swift task, or null when the arguments didn't decode and nothing started.
-    pub(super) handle: *mut c_void,
-    /// A call that Rust answers (a mock's): its future, polled in place of the Swift task's result.
-    pub(super) local: Option<crate::BoxFuture<R>>,
-    /// Ends the Swift task (`call_async`'s): kept with the call, so only a build that calls Swift references Swift's
-    /// symbols.
-    pub(super) end_task: Option<fn(*mut c_void, bool)>,
-    pub(super) _result: PhantomData<fn() -> R>,
+    inner: AsyncInner<R>,
+    _result: PhantomData<fn() -> R>,
+}
+
+impl<R> AsyncCall<R> {
+    pub(super) fn remote(
+        shared: Arc<Shared<R>>,
+        handle: *mut c_void,
+        end_task: Option<fn(*mut c_void, bool)>,
+    ) -> Self {
+        AsyncCall { inner: AsyncInner::Remote { shared, handle, end_task }, _result: PhantomData }
+    }
 }
 
 impl<R: Send + 'static> AsyncCall<R> {
     /// A call that Rust answers with `future`, such as a mock module's.
     pub fn from_future(future: impl Future<Output = Result<R>> + Send + 'static) -> AsyncCall<R> {
-        let shared = Shared::new(|_| Err(Error::new("ERR_REXC_UNREACHABLE", "a call Rust answers has no Swift result")));
-        AsyncCall {
-            shared,
-            handle: std::ptr::null_mut(),
-            local: Some(Box::pin(future)),
-            end_task: None,
-            _result: PhantomData,
-        }
+        AsyncCall { inner: AsyncInner::Local(Box::pin(future)), _result: PhantomData }
     }
 
     /// A call that has already finished with `result`.
+    #[inline]
     pub fn ready(result: Result<R>) -> AsyncCall<R> {
-        Self::from_future(std::future::ready(result))
+        AsyncCall { inner: AsyncInner::Ready(Some(result)), _result: PhantomData }
     }
 }
 
 unsafe impl<R: Send> Send for AsyncCall<R> {}
+impl<R> Unpin for AsyncCall<R> {}
 
 impl<R: Decode> Future for AsyncCall<R> {
     type Output = Result<R>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
-        if let Some(local) = this.local.as_mut() {
-            return local.as_mut().poll(cx);
-        }
-        let mut state = this.shared.state.lock().unwrap();
-        match state.result.take() {
-            Some(result) => Poll::Ready(result),
-            None => {
-                state.waker = Some(cx.waker().clone());
-                Poll::Pending
+        match &mut this.inner {
+            AsyncInner::Ready(result) => Poll::Ready(result.take().unwrap_or_else(|| {
+                Err(Error::new("ERR_REXC_POLLED_AFTER_COMPLETION", "an AsyncCall was polled after it completed"))
+            })),
+            AsyncInner::Local(local) => local.as_mut().poll(cx),
+            AsyncInner::Remote { shared, handle, end_task } => {
+                let result = {
+                    let mut state = shared.state.lock().unwrap();
+                    match state.result.take() {
+                        Some(result) => result,
+                        None => {
+                            state.waker = Some(cx.waker().clone());
+                            return Poll::Pending;
+                        }
+                    }
+                };
+                if !handle.is_null() {
+                    if let Some(end) = end_task.take() {
+                        end(*handle, true);
+                    }
+                    *handle = std::ptr::null_mut();
+                }
+                Poll::Ready(result)
             }
         }
     }
@@ -101,18 +144,24 @@ impl<R: Decode> Future for AsyncCall<R> {
 impl<R> AsyncCall<R> {
     /// True once Swift has completed the call.
     pub fn is_complete(&self) -> bool {
-        self.shared.state.lock().unwrap().result.is_some()
+        match &self.inner {
+            AsyncInner::Ready(r) => r.is_some(),
+            AsyncInner::Local(_) => false,
+            AsyncInner::Remote { shared, .. } => shared.state.lock().unwrap().result.is_some(),
+        }
     }
 }
 
 impl<R> Drop for AsyncCall<R> {
     fn drop(&mut self) {
-        let Some(end_task) = self.end_task else { return };
-        if self.handle.is_null() {
-            return;
+        if let AsyncInner::Remote { shared, handle, end_task } = &mut self.inner {
+            let Some(end_task) = *end_task else { return };
+            if handle.is_null() {
+                return;
+            }
+            let finished = shared.state.lock().unwrap().result.is_some();
+            end_task(*handle, finished);
         }
-        let finished = self.shared.state.lock().unwrap().result.is_some();
-        end_task(self.handle, finished);
     }
 }
 

@@ -65,6 +65,24 @@ Value Scope::begin(const RexcJsMember* member, RexcJsCall& call) {
   auto& deferred = promises.try_emplace(id).first->second;
   const bool options = call.count > member->arity && !call.args[member->arity].isUndefined();
   auto result = !options && queue->schedule ? member->invoke(&api, &call) : nullptr;
+  // Fast path: if the future resolved synchronously on the JS thread without
+  // calling start(), settle immediately via cached Promise.resolve / Promise.reject.
+  if (!options && queue->schedule && !call.started) {
+    promises.erase(id);
+    if (call.exception) {
+      try {
+        std::rethrow_exception(call.exception);
+      } catch (const JSError& e) {
+        return getPromiseReject().callWithThis(rt, *promiseConstructor, e.value());
+      }
+    }
+    if (!result) {
+      return getPromiseReject().callWithThis(
+          rt, *promiseConstructor,
+          rt.global().getPropertyAsFunction(rt, "Error").callAsConstructor(rt, "invalid Rexc future"));
+    }
+    return getPromiseResolve().callWithThis(rt, *promiseConstructor, value(result));
+  }
   Value promise;
   try {
     promise = promiseConstructor->callAsConstructor(rt, std::move(executor));
@@ -109,6 +127,7 @@ Value Scope::begin(const RexcJsMember* member, RexcJsCall& call) {
   return promise;
 }
 void* start(RexcJsCall* c, RexcJsOwned cancel) {
+  c->started = true;
   auto owned = take(cancel);
   auto& s = c->scope;
   auto it = s.promises.find(c->target);

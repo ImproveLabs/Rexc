@@ -25,6 +25,8 @@ extern "C" {
         len: usize,
         recorded: *mut *const c_char,
     ) -> i32;
+    fn rexc_buffer_layout_known(buffer: *const c_void, key: *const c_void) -> bool;
+    fn rexc_buffer_layout_remember(buffer: *mut c_void, key: *const c_void);
     fn rexc_buffer_live_blocks() -> i64;
 }
 
@@ -82,6 +84,22 @@ impl RexcBuffer {
     pub fn live_blocks() -> i64 {
         unsafe { rexc_buffer_live_blocks() }
     }
+
+    /// Retains the block (+1) and returns its address for `REXC_ABI_DIRECT`.
+    #[doc(hidden)]
+    #[inline]
+    pub fn retain_raw(&self) -> u64 {
+        unsafe { rexc_buffer_retain(self.block.as_ptr()) };
+        self.block.as_ptr() as usize as u64
+    }
+
+    /// Adopts a retained block address returned by `REXC_ABI_DIRECT`.
+    #[doc(hidden)]
+    #[inline]
+    pub fn adopt_raw(raw: u64) -> Result<RexcBuffer> {
+        let block = NonNull::new(raw as usize as *mut c_void).ok_or_else(|| Error::decode("a null RexcBuffer"))?;
+        Ok(unsafe { RexcBuffer::adopt(block) })
+    }
 }
 
 impl Clone for RexcBuffer {
@@ -120,10 +138,12 @@ impl Decode for RexcBuffer {
 }
 
 unsafe impl Region for RexcBuffer {
+    #[inline]
     fn as_ptr(&self) -> *mut u8 {
         self.data
     }
 
+    #[inline]
     fn len(&self) -> usize {
         self.len
     }
@@ -142,6 +162,19 @@ unsafe impl Region for RexcBuffer {
             1 => Recorded::Other(unsafe { CStr::from_ptr(recorded) }.to_string_lossy().into_owned()),
             _ => Recorded::Closed,
         }
+    }
+
+    #[inline]
+    fn record_layout_of(&self, desc: &'static rexc_buffer::LayoutDesc) -> Recorded {
+        let key = desc as *const rexc_buffer::LayoutDesc as *const c_void;
+        if unsafe { rexc_buffer_layout_known(self.block.as_ptr(), key) } {
+            return Recorded::Same;
+        }
+        let recorded = self.record_layout(&desc.canonical());
+        if recorded == Recorded::Same {
+            unsafe { rexc_buffer_layout_remember(self.block.as_ptr(), key) };
+        }
+        recorded
     }
 
     fn other_side(&self) -> &'static str {

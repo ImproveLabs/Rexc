@@ -12,6 +12,8 @@ proc-macro = true
 
 [features]
 js = []
+jvm = []
+mock = []
 
 [dependencies]
 rexc-decl = { version = "0.11.0", path = "../rexc-decl" }

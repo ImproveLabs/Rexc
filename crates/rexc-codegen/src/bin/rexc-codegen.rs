@@ -1,5 +1,4 @@
-//! rexc-codegen generate [--manifest-path <Cargo.toml>]... [--package <name>] [--declared-only]
-//! rexc-codegen check [--manifest-path <Cargo.toml>]... [--package <name>] [--declared-only]
+//! rexc-codegen generate|check [--manifest-path <Cargo.toml>]... [--declared-manifest <Cargo.toml>]... [--workspace-rexc <Cargo.toml>]... [--package <name>] [--declared-only] [--jobs <N>]
 //! rexc-codegen explain <REXCnnnn>
 //!
 //! `generate` writes the crate's `generated/` folder from its declarations (REXC.md section 7); `check` writes nothing
@@ -16,25 +15,42 @@ use std::path::PathBuf;
 
 macro_rules! generate_usage {
     () => {
-        "rexc-codegen generate|check [--manifest-path <Cargo.toml>]... [--package <name>] [--declared-only]"
+        "rexc-codegen generate|check [--manifest-path <Cargo.toml>]... [--declared-manifest <Cargo.toml>]... [--workspace-rexc <Cargo.toml>]... [--package <name>] [--declared-only] [--jobs <N>]"
     };
+}
+
+#[derive(Clone)]
+struct ManifestTask {
+    path: PathBuf,
+    declared_only: bool,
 }
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     if let Some(command @ ("generate" | "check")) = arguments.first().map(String::as_str) {
         let usage = concat!("usage: ", generate_usage!());
-        let (mut manifests, mut package, mut declared_only) = (Vec::<PathBuf>::new(), None, false);
+        let mut manifests = Vec::<PathBuf>::new();
+        let mut declared_manifests = Vec::<PathBuf>::new();
+        let mut workspace_rexc = Vec::<PathBuf>::new();
+        let mut package = None;
+        let mut declared_only = false;
+        let mut jobs: Option<usize> = std::env::var("REXC_CODEGEN_JOBS").ok().and_then(|v| v.parse().ok());
         let mut rest = arguments.iter().skip(1);
         while let Some(argument) = rest.next() {
             match argument.as_str() {
                 "--manifest-path" => manifests.push(rest.next().unwrap_or_else(|| fail(2, usage)).into()),
+                "--declared-manifest" => declared_manifests.push(rest.next().unwrap_or_else(|| fail(2, usage)).into()),
+                "--workspace-rexc" => workspace_rexc.push(rest.next().unwrap_or_else(|| fail(2, usage)).into()),
                 "--package" | "-p" => package = Some(rest.next().unwrap_or_else(|| fail(2, usage))),
                 "--declared-only" => declared_only = true,
+                "--jobs" | "-j" => {
+                    let val = rest.next().unwrap_or_else(|| fail(2, usage));
+                    jobs = Some(val.parse().unwrap_or_else(|_| fail(2, usage)));
+                }
                 _ => fail(2, usage),
             }
         }
-        if manifests.is_empty() {
+        if manifests.is_empty() && declared_manifests.is_empty() && workspace_rexc.is_empty() {
             manifests.push("Cargo.toml".into());
         }
         rexc_codegen::project::share_metadata();
@@ -42,28 +58,44 @@ fn main() {
             let [manifest] = manifests.as_mut_slice() else { fail(2, "--package picks a member of one workspace") };
             *manifest = rexc_codegen::project::manifest_of(manifest, package).unwrap_or_else(|error| fail(1, &error));
         }
-        let (check, several) = (command == "check", manifests.len() > 1);
-        // Each thread reads a crate that many others depend on once; the main thread's stack size, for deep sources.
-        let pool =
-            rayon::ThreadPoolBuilder::new().stack_size(8 << 20).build().unwrap_or_else(|e| fail(1, &e.to_string()));
-        let plans: Vec<_> = pool.install(|| {
-            manifests
-                .par_iter()
-                .map(|manifest| {
-                    rexc_codegen::project::share_metadata();
-                    match declared_only {
-                        true => rexc_codegen::project::plan_declared(manifest, check),
-                        false => rexc_codegen::project::plan(manifest, check).map(Some),
-                    }
-                })
-                .collect()
-        });
+        let mut tasks: Vec<ManifestTask> = manifests
+            .into_iter()
+            .map(|path| ManifestTask { path, declared_only })
+            .collect();
+        for path in declared_manifests {
+            tasks.push(ManifestTask { path, declared_only: true });
+        }
+        for ws in workspace_rexc {
+            let found = rexc_codegen::project::workspace_rexc_manifests(&ws).unwrap_or_else(|error| fail(1, &error));
+            for path in found {
+                tasks.push(ManifestTask { path, declared_only: true });
+            }
+        }
+        let (check, several) = (command == "check", tasks.len() > 1);
+        let jobs = jobs.unwrap_or(1).max(1);
+        let run_task = |task: &ManifestTask| {
+            rexc_codegen::project::share_metadata();
+            match task.declared_only {
+                true => rexc_codegen::project::plan_declared(&task.path, check),
+                false => rexc_codegen::project::plan(&task.path, check).map(Some),
+            }
+        };
+        let plans: Vec<_> = if jobs > 1 && tasks.len() > 1 {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(jobs)
+                .stack_size(8 << 20)
+                .build()
+                .unwrap_or_else(|e| fail(1, &e.to_string()));
+            pool.install(|| tasks.par_iter().map(run_task).collect())
+        } else {
+            tasks.iter().map(run_task).collect()
+        };
         let (mut failed, mut written) = (false, BTreeMap::new());
-        for (manifest, plan) in manifests.iter().zip(plans) {
+        for (task, plan) in tasks.iter().zip(plans) {
             let generated = plan.and_then(|plan| plan.map_or(Ok(Vec::new()), |plan| plan.apply(&mut written)));
             match generated {
                 Ok(changed) if several => {
-                    let crate_dir = manifest.parent().unwrap_or(manifest);
+                    let crate_dir = task.path.parent().unwrap_or(&task.path);
                     for path in changed {
                         println!("wrote {}", crate_dir.join(path).display());
                     }
