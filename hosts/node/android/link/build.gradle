@@ -15,7 +15,7 @@ def sdkVersion = rootProject.extensions.extraProperties.has('compileSdkVersion')
 
 def minSdkVal = rootProject.extensions.extraProperties.has('minSdkVersion')
   ? rootProject.extensions.extraProperties.get('minSdkVersion') as int
-  : 24
+  : 29
 
 android {
   namespace 'dev.improve.rexc.link'

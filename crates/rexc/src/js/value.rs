@@ -89,4 +89,56 @@ impl<'a> Value<'a> {
             Err(host_error())
         }
     }
+
+    #[doc(hidden)]
+    #[inline]
+    pub fn make_record(
+        call: Call<'a>,
+        slot: &AtomicUsize,
+        keys: &[&'static str],
+        values: &[Handle],
+    ) -> Result<Value<'a>> {
+        let spans_storage;
+        let mut inline_spans = [Span { data: std::ptr::null(), len: 0 }; 16];
+        let spans: &[Span] = if keys.len() <= 16 {
+            for (i, k) in keys.iter().enumerate() {
+                inline_spans[i] = Span::new(k);
+            }
+            &inline_spans[..keys.len()]
+        } else {
+            spans_storage = keys.iter().map(|k| Span::new(k)).collect::<Vec<_>>();
+            &spans_storage
+        };
+        let handle = unsafe {
+            (call.api.make_record)(
+                call.raw,
+                slot as *const AtomicUsize as *mut usize,
+                spans.as_ptr(),
+                spans.len(),
+                values.as_ptr(),
+                values.len(),
+            )
+        };
+        call.value(handle)
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    pub fn _raw_handle(self) -> Handle {
+        self.handle
+    }
+
+    #[doc(hidden)]
+    pub fn _register_direct(
+        module: &'static str,
+        name: &'static str,
+        ptr: *const (),
+        args: &'static [&'static str],
+        ret: &'static str,
+    ) {
+        #[cfg(all(feature = "node", not(target_arch = "wasm32")))]
+        super::node::register_direct(module, name, ptr, args, ret);
+        #[cfg(not(all(feature = "node", not(target_arch = "wasm32"))))]
+        let _ = (module, name, ptr, args, ret);
+    }
 }

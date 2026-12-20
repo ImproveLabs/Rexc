@@ -102,6 +102,10 @@
       "language": "kotlin"
     },
     {
+      "path": "api/src/test/kotlin/io/github/expo/modules/v2/modules/GeneratedModuleTest.kt",
+      "language": "kotlin"
+    },
+    {
       "path": "build.gradle.kts",
       "language": "kotlin"
     },
@@ -214,7 +218,35 @@
       "language": "kotlin"
     },
     {
+      "path": "compiler-plugin/testData/box/moduleAsync.kt",
+      "language": "kotlin"
+    },
+    {
+      "path": "compiler-plugin/testData/box/moduleCrossModule.kt",
+      "language": "kotlin"
+    },
+    {
+      "path": "compiler-plugin/testData/box/moduleEdgeCases.kt",
+      "language": "kotlin"
+    },
+    {
       "path": "compiler-plugin/testData/box/moduleFunctions.kt",
+      "language": "kotlin"
+    },
+    {
+      "path": "compiler-plugin/testData/box/modulePromise.kt",
+      "language": "kotlin"
+    },
+    {
+      "path": "compiler-plugin/testData/box/moduleTrampolines.kt",
+      "language": "kotlin"
+    },
+    {
+      "path": "compiler-plugin/testData/box/sharedObject.kt",
+      "language": "kotlin"
+    },
+    {
+      "path": "compiler-plugin/testData/box/viewProps.kt",
       "language": "kotlin"
     },
     {

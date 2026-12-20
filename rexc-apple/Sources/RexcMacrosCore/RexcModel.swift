@@ -552,15 +552,24 @@ func decodeExpression(_ type: String) -> String {
   return "(try _rexcDecode(&reader) as \(shared.optional ? "_RexcOptionalRef" : "_RexcRef")<\(shared.element)>).value"
 }
 
+/// Whether a Swift type crosses as a single C register in `REXC_ABI_DIRECT`: scalars, `Date` (`Double`),
+/// `RexcBuffer` (`UInt64`), and `SharedRef<T>` / `SharedRef<T>?` (`UnsafeMutableRawPointer?`).
+func isDirectType(_ type: String) -> Bool {
+  directScalarTypes.contains(type)
+    || type == "Date" || type == "Foundation.Date"
+    || type == "RexcBuffer" || type == "RexcCore.RexcBuffer"
+    || sharedRefType(of: type) != nil
+}
+
 /// The calling convention of a member (REXC.md, section 10.2, and Appendix B): `async` for an async member, `direct` when
-/// every parameter and the result are scalars, else `buffer`. A sync `@MainActor` member takes the buffer convention,
-/// since Rust calls it as async too.
+/// every parameter and the result are direct-eligible (including sync `@MainActor`), else `buffer`.
 func abi(parameters: [String], returnType: String?, isAsync: Bool, isolation: String?) -> RexcABI {
   if isAsync {
     return .async
   }
-  if isolation == nil && parameters.allSatisfy(directScalarTypes.contains)
-    && (returnType == nil || directScalarTypes.contains(returnType!))
+  if (isolation == nil || isolation == "MainActor")
+    && parameters.allSatisfy(isDirectType)
+    && (returnType == nil || isDirectType(returnType!))
   {
     return .direct
   }

@@ -78,6 +78,28 @@ impl<'f> Call<'f> {
         self.slot(rexc_jvalue { l: closure.raw_closure() })
     }
 
+    /// A `String` argument (shape code `S`): converted straight into a `jstring` slot in `librexc-core`
+    /// without touching the binary buffer or allocating in Rust. `value` must outlive the call.
+    #[inline]
+    pub fn string(mut self, value: &str) -> Self {
+        self.bytes[self.count] = MaybeUninit::new(rexc_bytes { data: value.as_ptr(), len: value.len() as i64 });
+        self.byte_slots |= 1 << self.count;
+        self.slot(rexc_jvalue { j: 0 })
+    }
+
+    /// A `String?` argument (shape code `S`): `Some(s)` passes a `jstring`, `None` passes null.
+    #[inline]
+    pub fn opt_string(mut self, value: Option<&str>) -> Self {
+        match value {
+            Some(s) => {
+                self.bytes[self.count] = MaybeUninit::new(rexc_bytes { data: s.as_ptr(), len: s.len() as i64 });
+                self.byte_slots |= 1 << self.count;
+                self.slot(rexc_jvalue { j: 0 })
+            }
+            None => self.slot(rexc_jvalue { l: std::ptr::null_mut() }),
+        }
+    }
+
     /// A `ByteArray` argument (shape code `B`): copied once, into a Kotlin byte[], when the call is made.
     /// It does not use the binary buffer, so it has no 256 KiB limit. `value` must outlive the call.
     #[inline]
@@ -164,20 +186,21 @@ impl<'f> Call<'f> {
         let api = self.function.api;
         let mut result = rexc_result { value: rexc_jvalue { j: 0 }, data: std::ptr::null(), len: 0, is_null: 0 };
         let mut error = std::ptr::null_mut();
-        // The thread's JNIEnv, asked of the VM on every call and never remembered: another library in the process
-        // (JNA, jni-rs) may detach this thread between two calls, which leaves a remembered env dead (CoexistenceTest).
-        let env = unsafe { (api.current_env)() };
         let status = unsafe {
-            (api.call_on)(env, self.function.raw, self.slots.as_ptr() as *const rexc_jvalue, &mut result, &mut error)
+            (api.call)(self.function.raw, self.slots.as_ptr() as *const rexc_jvalue, &mut result, &mut error)
         };
         if status != 0 {
             return Err(unsafe { Error::take(api, error) });
         }
-        let generation = CALLS.with(|calls| {
-            let next = calls.get().wrapping_add(1);
-            calls.set(next);
-            next
-        });
+        let generation = if self.function.borrows_scratch {
+            CALLS.with(|calls| {
+                let next = calls.get().wrapping_add(1);
+                calls.set(next);
+                next
+            })
+        } else {
+            0
+        };
         let owns_buffer = self.function.buffer_result && result.is_null == 0;
         let owns_ref = self.function.ref_result && result.is_null == 0;
         Ok(Outcome { result, generation, api, owns_buffer, owns_ref })
@@ -186,7 +209,7 @@ impl<'f> Call<'f> {
     /// Starts an async (`suspend`) member now. Dropping the returned future cancels the Kotlin coroutine; a call that
     /// failed to start fails when awaited.
     pub fn start<T: Decode + Send + 'static>(self) -> AsyncCall<T> {
-        AsyncCall { state: Some(self.start_pending()), local: None }
+        AsyncCall { state: Some(self.start_pending()), local: None, ready: None }
     }
 
     fn start_pending<T: Decode + Send + 'static>(mut self) -> Result<Pending<T>> {

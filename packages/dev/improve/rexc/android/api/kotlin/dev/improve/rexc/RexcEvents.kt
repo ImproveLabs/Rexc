@@ -62,6 +62,12 @@ internal class RexcEvents(private val host: RexcHost) : AsyncContext(InlineSched
     }
   }
 
+  private class SharedView(val buffer: BinaryBuffer) {
+    val capacity: Int = buffer.limit
+  }
+
+  private val sharedViews = ThreadLocal.withInitial { SharedView(BinaryBuffer.newSharedView()) }
+
   override fun deliverEvent(
     event: Event<*>,
     name: String,
@@ -73,7 +79,10 @@ internal class RexcEvents(private val host: RexcHost) : AsyncContext(InlineSched
     // A platform object in the payload is lent to Rust's handlers until the emit returns (RexcRefs).
     val mark = RexcRefs.mark()
     try {
-      val length = Trampoline.writeResultTo(BinaryBuffer.newSharedView(), payload, descriptor)
+      val view = sharedViews.get()
+      view.buffer.limit = view.capacity
+      view.buffer.position = 0
+      val length = Trampoline.writeResultTo(view.buffer, payload, descriptor)
       if (length < 0) {
         platformLogger.error("emitting '$name' to Rust: the payload does not fit the binary buffer", null)
         return
@@ -82,7 +91,9 @@ internal class RexcEvents(private val host: RexcHost) : AsyncContext(InlineSched
     } catch (throwable: Throwable) {
       platformLogger.error("emitting '$name' to Rust failed", throwable)
     } finally {
-      RexcRefs.releaseTo(mark)
+      if (RexcRefs.mark() != mark) {
+        RexcRefs.releaseTo(mark)
+      }
     }
   }
 

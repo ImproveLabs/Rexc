@@ -9,6 +9,6 @@ import io.github.expo.modules.v2.Module
 /** Greets people, from Kotlin on Android and Swift on Apple platforms. */
 @RexcSpec(name = "Greeter")
 abstract class GreeterSpec : Module() {
-  @Rexc @RexcPin(fingerprint = "2123e67055ed68cf", shape = "(b)S")
+  @Rexc @RexcPin(fingerprint = "2123e67055ed68cf", shape = "(S)S")
   abstract fun greet(name: String): String
 }

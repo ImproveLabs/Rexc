@@ -11,7 +11,7 @@ use crate::{codes, conditional_attribute, doc_text, Arg, Diagnostic, Result, Typ
 use super::signature::{parameter_type, return_type};
 
 /// A module implemented by an inherent Rust impl block.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RustModuleDecl {
     /// The implementing type's last path component.
     pub name: String,
@@ -22,7 +22,7 @@ pub struct RustModuleDecl {
     pub span: Span,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RustFunction {
     pub name: String,
     pub js_name: String,
@@ -47,7 +47,7 @@ impl RustFunction {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RustParameter {
     pub name: String,
     pub js_name: String,
@@ -56,6 +56,45 @@ pub struct RustParameter {
     pub rust_ty: Type,
     pub doc: Option<String>,
     pub span: Span,
+}
+
+impl std::fmt::Debug for RustModuleDecl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RustModuleDecl")
+            .field("name", &self.name)
+            .field("js_name", &self.js_name)
+            .field("doc", &self.doc)
+            .field("functions", &self.functions)
+            .field("span", &self.span)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for RustFunction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RustFunction")
+            .field("name", &self.name)
+            .field("js_name", &self.js_name)
+            .field("parameters", &self.parameters)
+            .field("is_async", &self.is_async)
+            .field("is_getter", &self.is_getter)
+            .field("returns", &self.returns)
+            .field("doc", &self.doc)
+            .field("span", &self.span)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for RustParameter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RustParameter")
+            .field("name", &self.name)
+            .field("js_name", &self.js_name)
+            .field("ty", &self.ty)
+            .field("doc", &self.doc)
+            .field("span", &self.span)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Reads the same impl and attribute arguments whether called from a macro or from source scanning.

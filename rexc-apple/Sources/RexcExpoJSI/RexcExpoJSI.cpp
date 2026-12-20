@@ -8,18 +8,33 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <functional>
 #include <jsi/jsi.h>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
+
+namespace {
+
+struct StringHash {
+  using is_transparent = void;
+  size_t operator()(std::string_view sv) const noexcept {
+    return std::hash<std::string_view>{}(sv);
+  }
+};
+
+using MaterializedMap = std::unordered_map<std::string, facebook::jsi::Object, StringHash, std::equal_to<>>;
+
+}  // namespace
 
 struct RexcExpoJsBridge {
   std::mutex mutex;
   std::atomic<bool> closed{false};
   facebook::jsi::Runtime* runtime = nullptr;
   rexc::js::Modules modules;
-  std::unordered_map<std::string, facebook::jsi::Object> materialized;
+  MaterializedMap materialized;
 };
 
 namespace {
@@ -148,16 +163,18 @@ bool rexc_expo_js_get(
   try {
     auto& rt = *static_cast<facebook::jsi::Runtime*>(runtimePointer);
     auto* out = static_cast<facebook::jsi::Object*>(outObjectPointer);
-    std::string key(name);
-    if (bridge->closed) {
+    std::string_view key(name);
+    std::lock_guard lock(bridge->mutex);
+    if (bridge->closed.load(std::memory_order_acquire)) {
       return false;
     }
     if (const auto cached = bridge->materialized.find(key); cached != bridge->materialized.end()) {
       *out = facebook::jsi::Value(rt, cached->second).asObject(rt);
       return true;
     }
-    if (auto obj = bridge->modules.get(rt, key)) {
-      auto [it, _] = bridge->materialized.emplace(std::move(key), std::move(*obj));
+    std::string ownedKey(key);
+    if (auto obj = bridge->modules.get(rt, ownedKey)) {
+      auto [it, _] = bridge->materialized.emplace(std::move(ownedKey), std::move(*obj));
       *out = facebook::jsi::Value(rt, it->second).asObject(rt);
       return true;
     }
@@ -216,7 +233,7 @@ void rexc_expo_js_close(RexcExpoJsBridge* bridge) {
     return;
   }
   facebook::jsi::Runtime* rt = nullptr;
-  std::unordered_map<std::string, facebook::jsi::Object> materialized;
+  MaterializedMap materialized;
   {
     std::lock_guard lock(bridge->mutex);
     if (bridge->closed.exchange(true)) {

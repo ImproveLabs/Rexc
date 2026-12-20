@@ -48,7 +48,7 @@ See REXC.md, section 16, "Bun and Node".
 
 A Swift target that defines the `REXC_NODE` compilation condition, depends on `RexcNodeAPI` and imports it in its
 module files gets a Node half from `@RexcSpec` (see [docs/WRITING-A-MODULE.md](../../docs/WRITING-A-MODULE.md),
-section 13):
+section 14):
 
 - one Node-API function per `@Rexc` member, converting each argument by the parameter's static Swift type, as Expo's
   `_decorateModule` does over JSI;
@@ -121,8 +121,8 @@ As in Expo Modules 2.0:
 | `@RexcRecord` | plain object, every field | object; a missing optional field is nil, a missing required one is `ERR_MISSING_FIELD` |
 | `RexcEnum` | its raw value | its raw value, checked against the cases |
 
-Members that take closures or `RexcBuffer`s are not supported on this path yet; calling one throws
-`ERR_REXC_NOT_ON_NODE`.
+Members that take or return closures, `RexcBuffer`s, `SharedRef`s or `@RexcUnion`s are not supported on this path
+yet; calling one throws `ERR_REXC_NOT_ON_NODE`.
 
 ### Errors
 

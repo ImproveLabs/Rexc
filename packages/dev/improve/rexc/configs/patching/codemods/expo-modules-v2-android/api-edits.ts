@@ -15,7 +15,8 @@ export const API_EDITS: AnchoredEdits = {
             "// Rexc: its own sources for this module are in the Rexc checkout around this copy (`packages/dev/improve/rexc/android/api`).\n" +
             'val rexcJsiDir = layout.settingsDirectory.dir("rexc-apple/Sources/rexc-jsi")\n' +
             'val rexcCppDir = layout.settingsDirectory.dir("packages/dev/improve/rexc/android/api/cpp")\n' +
-            'val rexcKotlinDir = layout.settingsDirectory.dir("packages/dev/improve/rexc/android/api/kotlin")\n',
+            'val rexcKotlinDir = layout.settingsDirectory.dir("packages/dev/improve/rexc/android/api/kotlin")\n' +
+            'val rexcDesktopDir = layout.settingsDirectory.dir("packages/dev/improve/rexc/android/api/desktop")\n',
         },
         {
           from: 'val kolibriCppDir = layout.buildDirectory.dir("kolibri-cpp")\n' + "\n",
@@ -49,7 +50,7 @@ export const API_EDITS: AnchoredEdits = {
       replacements: [
         {
           from: '    java.setSrcDirs(listOf("src/main/kotlin", "src/desktop/kotlin"))\n',
-          to: '    java.setSrcDirs(listOf("src/main/kotlin", "src/desktop/kotlin", rexcKotlinDir))\n',
+          to: '    java.setSrcDirs(listOf("src/main/kotlin", "src/desktop/kotlin", rexcKotlinDir, rexcDesktopDir))\n',
         },
       ],
     },
@@ -653,6 +654,10 @@ export const API_EDITS: AnchoredEdits = {
             "  private val primitive = descriptor.primitive\n" +
             "\n" +
             "  private val wrap = descriptor.wrap\n" +
+            "\n" +
+            "  private val buffered = descriptor.buffered\n" +
+            "\n" +
+            "  private val lendsRefs = params.any { it is SharedRefConverter }\n" +
             "\n",
         },
         {
@@ -662,6 +667,10 @@ export const API_EDITS: AnchoredEdits = {
             "    if (primitive != null) {\n" +
             "      // A primitive `fun interface`: a Rust closure calls with nothing boxed; a JavaScript function boxes, as always.\n" +
             "      return@handleNullable primitive.factory(handle as? SlotFunction ?: BoxedSlotFunction(lambdaOf(handle), primitive))\n" +
+            "    }\n" +
+            "    if (buffered != null && !lendsRefs && handle is BufferedFunction) {\n" +
+            "      // Stage S7: a sync `fun interface` backed by a Rust closure: unboxed, @CriticalNative, zero FunctionN wrapper.\n" +
+            "      return@handleNullable buffered.invoke(handle, params, returns, lendsRefs)\n" +
             "    }\n" +
             "    val lambda = lambdaOf(handle)\n" +
             "    wrap?.invoke(lambda) ?: lambda\n" +
@@ -785,8 +794,18 @@ export const API_EDITS: AnchoredEdits = {
       startsWith: "fun emit(payload: T) {",
       replacements: [
         {
-          from: "        EventSupport.deliver(context, this, name, descriptor, useBuffer, payload)\n",
-          to: "        context.deliverEvent(this, name, descriptor, useBuffer, payload)\n",
+          from:
+            "      context.scheduler.postOrExecuteIfOnJsThread {\n" +
+            "        EventSupport.deliver(context, this, name, descriptor, useBuffer, payload)\n" +
+            "      }\n",
+          to:
+            "      if (context.scheduler.isOnJSThread) {\n" +
+            "        context.deliverEvent(this, name, descriptor, useBuffer, payload)\n" +
+            "      } else {\n" +
+            "        context.scheduler.post {\n" +
+            "          context.deliverEvent(this, name, descriptor, useBuffer, payload)\n" +
+            "        }\n" +
+            "      }\n",
         },
       ],
     },
@@ -901,6 +920,7 @@ export const API_EDITS: AnchoredEdits = {
         {
           from: "import io.github.expo.modules.v2.converters.DoubleConverter\n",
           to:
+            "import io.github.expo.modules.v2.converters.BufferedFunction\n" +
             "import io.github.expo.modules.v2.converters.DoubleConverter\n" +
             "import io.github.expo.modules.v2.converters.PrimitiveLambda\n",
         },
@@ -923,7 +943,44 @@ export const API_EDITS: AnchoredEdits = {
             "     * For any other `fun interface` parameter (a generated Spec's closure type): makes the interface's object over the\n" +
             "     * lambda its method's types describe. Null for a lambda type.\n" +
             "     */\n" +
-            "    val wrap: ((Any) -> Any)? = null,\n",
+            "    val wrap: ((Any) -> Any)? = null,\n" +
+            "    /**\n" +
+            "     * Stage S7: for a non-primitive sync `fun interface` parameter, makes the interface's object calling\n" +
+            "     * [BufferedFunction] directly over the thread's binary buffer with no `Any?` boxing and no `FunctionN` wrapper.\n" +
+            "     */\n" +
+            "    val buffered: ((BufferedFunction, Array<TypeConverter<Any>>, TypeConverter<Any>, Boolean) -> Any)? = null,\n",
+        },
+      ],
+    },
+  ],
+  "api/src/test/kotlin/io/github/expo/modules/v2/modules/GeneratedModuleTest.kt": [
+    {
+      kind: "function_declaration",
+      includes: "fun `a String rides the buffer in both nullabilities`()",
+      replacements: [
+        {
+          from:
+            "        intArrayOf(CppType.STRING.code or buffered),\n" +
+            "        intArrayOf(CppType.STRING.code or nullable or buffered),\n",
+          to:
+            "        intArrayOf(CppType.STRING.code),\n" +
+            "        intArrayOf(CppType.STRING.code or nullable),\n",
+        },
+      ],
+    },
+    {
+      kind: "function_declaration",
+      includes: "fun `a property exports its accessors, and a var exports both`()",
+      replacements: [
+        {
+          from:
+            "    assertEquals(CppType.STRING.code or buffered, requireNotNull(label.setterType).codes.single())\n" +
+            '    assertEquals("getLabel__trampoline\\$ExpoModulesV2", label.getterName)\n' +
+            '    assertEquals("setLabel__trampoline\\$ExpoModulesV2", label.setterName)\n',
+          to:
+            "    assertEquals(CppType.STRING.code, requireNotNull(label.setterType).codes.single())\n" +
+            '    assertEquals("getLabel", label.getterName)\n' +
+            '    assertEquals("setLabel", label.setterName)\n',
         },
       ],
     },

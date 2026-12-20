@@ -24,6 +24,10 @@ export const REACT_EDITS: AnchoredEdits = {
       startsWith: "android {",
       replacements: [
         {
+          from: "    minSdk = 24\n",
+          to: "    minSdk = 29\n",
+        },
+        {
           from: '    consumerProguardFiles("consumer-rules.pro")\n',
           to: '    consumerProguardFiles("consumer-rules.pro", layout.settingsDirectory.file("packages/dev/improve/rexc/android/react/consumer-rules.pro"))  // Rexc\n',
         },
@@ -166,16 +170,23 @@ export const REACT_EDITS: AnchoredEdits = {
             "# Exported like the rest of kolibri (the archive is built with default visibility): the JSI bridge calls it here.\n" +
             'set_source_files_properties("${REXC_CPP_DIR}/kolibri-patches/kolibri/env.cpp" PROPERTIES COMPILE_OPTIONS "-fvisibility=default")\n' +
             "target_include_directories(rexc-core PRIVATE ${REXC_CPP_DIR})\n" +
-            "target_compile_options(rexc-core PRIVATE ${EXPO_MODULES_V2_WARNINGS})\n" +
+            "target_compile_options(rexc-core PRIVATE\n" +
+            "        ${EXPO_MODULES_V2_WARNINGS}\n" +
+            "        $<$<NOT:$<CONFIG:Debug>>:-O3 -flto=thin>\n" +
+            "        -fno-exceptions -fno-rtti\n" +
+            "        $<$<BOOL:${ANDROID}>:-fno-emulated-tls>\n" +
+            ")\n" +
             "target_link_libraries(rexc-core PRIVATE log)\n" +
             "target_include_directories(rexc-core PRIVATE $<TARGET_PROPERTY:kolibri-android::kolibri,INTERFACE_INCLUDE_DIRECTORIES>)\n" +
             "target_compile_definitions(rexc-core PRIVATE $<TARGET_PROPERTY:kolibri-android::kolibri,INTERFACE_COMPILE_DEFINITIONS>)\n" +
             "target_link_options(rexc-core PRIVATE\n" +
             '        "LINKER:--whole-archive" "${REXC_KOLIBRI_ARCHIVE}" "LINKER:--no-whole-archive"\n' +
             "        -Wl,--pack-dyn-relocs=android\n" +
-            "        # Release compiles with -flto above; the link must run the LTO linker too. Without it,\n" +
-            "        # x86_64 RelWithDebInfo leaves thread_local in RexcCore.cpp as undefined __tls_get_addr.\n" +
-            "        $<$<NOT:$<CONFIG:Debug>>:-flto>\n" +
+            "        -Wl,-Bsymbolic-functions\n" +
+            "        -Wl,--icf=all\n" +
+            "        -Wl,--gc-sections\n" +
+            "        # Release compiles with -flto=thin above; the link must run the LTO linker too.\n" +
+            "        $<$<NOT:$<CONFIG:Debug>>:-flto=thin>\n" +
             ")\n" +
             "\n",
         },

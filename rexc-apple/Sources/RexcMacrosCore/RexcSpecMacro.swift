@@ -100,12 +100,13 @@ private func specExtension(_ spec: RexcSpec, type: some TypeSyntaxProtocol, java
   for item in spec.declaration.memberBlock.members {
     guard let function = item.decl.as(FunctionDeclSyntax.self) else { continue }
     let name = function.name.text
-    if let event = model.events.first(where: { $0.name == name }) {
+    if let eventIndex = model.events.firstIndex(where: { $0.name == name }) {
+      let event = model.events[eventIndex]
       let parameter = function.signature.parameterClause.parameters.first
       let argument = parameter.map { ($0.secondName ?? $0.firstName).text }
       let javaScript = !event.rs && !model.rsModule
-      let body = argument.map { "_rexcEvents.\(javaScript ? "_emit" : "_emitToRust")(\(stringLiteral(name)), \($0))" }
-        ?? "_rexcEvents.\(javaScript ? "_emit" : "_emitToRust")(\(stringLiteral(name)))"
+      let body = argument.map { "_rexcEvents.\(javaScript ? "_emit" : "_emitToRust")(\(stringLiteral(name)), slot: \(eventIndex), \($0))" }
+        ?? "_rexcEvents.\(javaScript ? "_emit" : "_emitToRust")(\(stringLiteral(name)), slot: \(eventIndex))"
       members.append("nonisolated public func \(name)\(function.signature.parameterClause.trimmedDescription) {\n\(body)\n}")
     } else if let entry = model.installed.first(where: { $0.installer == name }) {
       if entry.isSingle {
@@ -315,7 +316,6 @@ func decodeStatements(for parameter: RexcParameterModel, index: Int) -> (declara
 /// The `@convention(c)` thunk of a member, as a raw pointer for the vtable.
 func thunk(for member: RexcMemberModel, spec: RexcSpec) -> String {
   let className = spec.model.className
-  let selfExpression = "_rexcSelf(s, as: \(className).self)"
   func makeCall(on receiver: String) -> String {
     let arguments = ([receiver] + member.parameters.indices.map { "a\($0)" }).joined(separator: ", ")
     return "\(spec.namespace).m\(member.index)(\(arguments))"
@@ -324,19 +324,69 @@ func thunk(for member: RexcMemberModel, spec: RexcSpec) -> String {
   // A sync `@MainActor` member runs in place on the main thread and fails elsewhere (`_rexcOnMain`). Its captures
   // cross into the main-actor closure in a `_RexcUnchecked` box: `_rexcOnMain` runs the closure at once, on this thread.
   let captured = (["module"] + member.parameters.indices.map { "a\($0)" }).joined(separator: ", ")
-  let call = mainSync
-    ? "_rexcOnMain(\(stringLiteral(className + "." + member.name))) { let (\(captured)) = _rexcCaptured.value; return try \(makeCall(on: "module")) }"
-    : makeCall(on: selfExpression)
 
   switch member.abi {
   case .direct:
-    let parameterTypes = member.parameters.map(\.type)
-    let cParameters = (["UnsafeRawPointer"] + parameterTypes + ["UnsafeMutablePointer<rexc_buf>"]).joined(separator: ", ")
-    let closureParameters = (["s"] + member.parameters.indices.map { "a\($0)" } + ["e"]).joined(separator: ", ")
-    let returnType = member.returnType ?? "Void"
+    func directCType(_ type: String) -> String {
+      if directScalarTypes.contains(type) { return type }
+      if type == "Date" || type == "Foundation.Date" { return "Double" }
+      if type == "RexcBuffer" || type == "RexcCore.RexcBuffer" { return "UInt64" }
+      if sharedRefType(of: type) != nil { return "UnsafeMutableRawPointer?" }
+      return type
+    }
+    var cParamTypes: [String] = ["UnsafeRawPointer"]
+    var closureParams: [String] = ["s"]
+    var conversions: [String] = []
+    for (index, parameter) in member.parameters.enumerated() {
+      let t = parameter.type
+      cParamTypes.append(directCType(t))
+      if directScalarTypes.contains(t) {
+        closureParams.append("a\(index)")
+      } else if t == "Date" || t == "Foundation.Date" {
+        closureParams.append("r\(index)")
+        conversions.append("let a\(index) = Date(timeIntervalSince1970: r\(index))")
+      } else if t == "RexcBuffer" || t == "RexcCore.RexcBuffer" {
+        closureParams.append("r\(index)")
+        conversions.append("let a\(index) = try _rexcDirectBufferFromRaw(r\(index))")
+      } else if let shared = sharedRefType(of: t) {
+        closureParams.append("r\(index)")
+        let fn = shared.optional ? "_rexcDirectOptSharedRef" : "_rexcDirectSharedRef"
+        conversions.append("let a\(index) = try \(fn)(r\(index), as: \(shared.element).self)")
+      } else {
+        closureParams.append("a\(index)")
+      }
+    }
+    cParamTypes.append("UnsafeMutablePointer<rexc_buf>")
+    closureParams.append("e")
+    let cParameters = cParamTypes.joined(separator: ", ")
+    let closureParameters = closureParams.joined(separator: ", ")
+    let cReturnType = member.returnType.map(directCType) ?? "Void"
+    func wrapReturn(_ call: String) -> String {
+      guard let ret = member.returnType else { return "try \(call)" }
+      if directScalarTypes.contains(ret) { return "return try \(call)" }
+      if ret == "Date" || ret == "Foundation.Date" { return "return (try \(call)).timeIntervalSince1970" }
+      if ret == "RexcBuffer" || ret == "RexcCore.RexcBuffer" { return "return _rexcDirectBufferToRaw(try \(call))" }
+      if let shared = sharedRefType(of: ret) {
+        let fn = shared.optional ? "_rexcDirectOptSharedRefToRaw" : "_rexcDirectSharedRefToRaw"
+        return "return \(fn)(try \(call))"
+      }
+      return "return try \(call)"
+    }
+    let callStmt = wrapReturn(makeCall(on: "module"))
+    let bodyCall = mainSync
+      ? "let _rexcCaptured = _RexcUnchecked((\(captured)))\nreturn try _rexcOnMain(\(stringLiteral(className + "." + member.name))) { let (\(captured)) = _rexcCaptured.value; \(callStmt) }"
+      : callStmt
+    let conversionBlock = conversions.isEmpty ? "" : conversions.joined(separator: "\n") + "\n"
+    let returnPrefix = member.returnType == nil ? "" : "return "
     return """
       unsafeBitCast(
-        { (\(closureParameters)) in _rexcDirect(e) { try \(call) } } as @convention(c) (\(cParameters)) -> \(returnType),
+        { (\(closureParameters)) in
+          _rexcDirect(e) {
+            \(conversionBlock)\(returnPrefix)try _rexcWithSelf(s, as: \(className).self) { module in
+              \(bodyCall)
+            }
+          }
+        } as @convention(c) (\(cParameters)) -> \(cReturnType),
         to: UnsafeRawPointer.self
       )
       """
@@ -345,13 +395,32 @@ func thunk(for member: RexcMemberModel, spec: RexcSpec) -> String {
       guard parameter.closure != nil else { return "let a\(index): \(parameter.type) = \(decodeExpression(parameter.type))" }
       let statements = decodeStatements(for: parameter, index: index)
       return "\(statements.declaration)\n\(statements.assignment)"
-    } + (mainSync ? ["let _rexcCaptured = _RexcUnchecked((\(([selfExpression] + member.parameters.indices.map { "a\($0)" }).joined(separator: ", "))))"] : [])
-    let body: String
-    if member.returnType == nil {
-      body = (decodes + ["try \(call)", "return RexcVoid()"]).joined(separator: "\n")
-    } else {
-      body = (decodes + ["return try \(call)"]).joined(separator: "\n")
     }
+    let innerCall: String
+    if mainSync {
+      let callExpr = member.returnType == nil
+        ? "try \(makeCall(on: "module"))\nreturn RexcVoid()"
+        : "return try \(makeCall(on: "module"))"
+      innerCall = """
+        return try _rexcWithSelf(s, as: \(className).self) { module in
+          let _rexcCaptured = _RexcUnchecked((\(captured)))
+          return try _rexcOnMain(\(stringLiteral(className + "." + member.name))) {
+            let (\(captured)) = _rexcCaptured.value
+            \(callExpr)
+          }
+        }
+        """
+    } else {
+      let callExpr = member.returnType == nil
+        ? "try \(makeCall(on: "module"))\nreturn RexcVoid()"
+        : "return try \(makeCall(on: "module"))"
+      innerCall = """
+        return try _rexcWithSelf(s, as: \(className).self) { module in
+          \(callExpr)
+        }
+        """
+    }
+    let body = (decodes + [innerCall]).joined(separator: "\n")
     return """
       unsafeBitCast(
         { (s, args, count, out) in
@@ -392,13 +461,14 @@ func thunk(for member: RexcMemberModel, spec: RexcSpec) -> String {
         }\(boxes.map { "\n\($0)" }.joined())
         """
     let onMain = member.isolation == "MainActor"
+    let borrowModule = "let module = Unmanaged<\(className)>.fromOpaque(UnsafeRawPointer(bitPattern: rawSelf)!).takeUnretainedValue()"
     return """
       unsafeBitCast(
         { (s, args, count, context, complete) in
-          let module = \(selfExpression)
+          let rawSelf = Int(bitPattern: s)
           \(decodeBlock)
           return \(onMain ? "_rexcStartAsyncOnMain" : "_rexcStartAsync")(context: context, complete: complete) {\(onMain ? " @MainActor in" : "")
-            \((unboxes + [result]).joined(separator: "\n"))
+            \(([borrowModule] + unboxes + [result]).joined(separator: "\n"))
           }
         } as @convention(c) (UnsafeRawPointer, UnsafeRawPointer?, Int, UnsafeMutableRawPointer?, rexc_complete_fn) -> UnsafeMutableRawPointer?,
         to: UnsafeRawPointer.self

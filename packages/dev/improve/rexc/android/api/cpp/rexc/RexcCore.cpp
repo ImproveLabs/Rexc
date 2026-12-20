@@ -326,13 +326,19 @@ static_assert(sizeof(rexc_api) == 2 * sizeof(uint32_t) + 29 * sizeof(void*), "re
 #undef REXC_PIN
 
 struct rexc_function {
-  rexc_module* module;
+  // Hot fields packed into the first 32 bytes (1 cache line) for callOn/callAsync:
+  jclass clazz;
+  jobject instance;
   jmethodID method;
-  std::string name;
-  std::string shape;
   char result;
   bool async;
+  uint8_t hasSpecialSlots;
+  uint8_t hasBufferSlots;
   int slots;
+  // Cold metadata & rare slot tables:
+  rexc_module* module;
+  std::string name;
+  std::string shape;
   // The slots that carry a Rust closure (`f`): converted to a RustFunction for the call.
   std::vector<int> closureSlots;
   // The slots that carry bytes (`B`): a rexc_bytes copied into a byte[] for the call.
@@ -343,6 +349,8 @@ struct rexc_function {
   std::vector<int> bufferSlots;
   // The slots that carry a platform object (`P`): Rust's reference to it, wrapped in a RexcSharedRef for the call.
   std::vector<int> refSlots;
+  // The slots that carry a String (`S`): a rexc_bytes UTF-8 slice converted to a jstring (or null for None).
+  std::vector<int> stringSlots;
 };
 
 struct rexc_module {
@@ -350,6 +358,7 @@ struct rexc_module {
   std::string name;
   jobject binding;   // global
   jobject instance;  // global
+  jclass clazz;      // global (class of instance, for CallNonvirtual*MethodA)
   std::mutex lock;
   std::vector<std::unique_ptr<rexc_function>> functions;
 };
@@ -404,7 +413,7 @@ namespace rexc::android {
     // --- Members ---------------------------------------------------------------------------------
 
     /** Parses a shape (see RexcMember): async flag, slot count, result code. False if Rust can't call it. */
-    bool parseShape(const std::string& shape, bool& async, int& slots, char& result, std::vector<int>& closureSlots, std::vector<std::pair<int, char>>& arraySlots, std::vector<int>& bufferSlots, std::vector<int>& refSlots) {
+    bool parseShape(const std::string& shape, bool& async, int& slots, char& result, std::vector<int>& closureSlots, std::vector<std::pair<int, char>>& arraySlots, std::vector<int>& bufferSlots, std::vector<int>& refSlots, std::vector<int>& stringSlots) {
       size_t i = 0;
       async = !shape.empty() && shape[0] == 'a';
       if (async) {
@@ -440,8 +449,12 @@ namespace rexc::android {
             refSlots.push_back(slots);
             slots++;
             break;
+          case 'S':  // a String: Rust passes a rexc_bytes UTF-8 slice, or null for None
+            stringSlots.push_back(slots);
+            slots++;
+            break;
           default:
-            return false;  // 'S' and 'L' slot objects: not callable from Rust yet.
+            return false;  // 'L' slot objects: not callable from Rust yet.
         }
       }
       if (i + 2 != shape.size()) {
@@ -477,18 +490,21 @@ namespace rexc::android {
       const std::string shape = toString(env, static_cast<jstring>(env->GetObjectField(member, gClasses.memberShape)));
 
       auto function = std::make_unique<rexc_function>();
+      function->clazz = module->clazz;
+      function->instance = module->instance;
       function->module = module;
       function->name = name;
       function->shape = shape;
-      if (!parseShape(shape, function->async, function->slots, function->result, function->closureSlots, function->arraySlots, function->bufferSlots, function->refSlots)) {
+      if (!parseShape(shape, function->async, function->slots, function->result, function->closureSlots, function->arraySlots, function->bufferSlots, function->refSlots, function->stringSlots)) {
         setError(error, "ERR_REXC_UNSUPPORTED_SHAPE", module->name + "." + name + " has the shape " + shape + ", which Rust cannot call yet");
         return nullptr;
       }
+      function->hasSpecialSlots = (!function->closureSlots.empty() || !function->arraySlots.empty() || !function->refSlots.empty() || !function->stringSlots.empty()) ? 1 : 0;
+      function->hasBufferSlots = !function->bufferSlots.empty() ? 1 : 0;
       // The method by the JVM name and descriptor the compiler plugin stamped: no reflection.
       const std::string methodName = toString(env, static_cast<jstring>(env->GetObjectField(member, gClasses.memberMethodName)));
       const std::string descriptor = toString(env, static_cast<jstring>(env->GetObjectField(member, gClasses.memberDescriptor)));
-      jclass type = env->GetObjectClass(module->instance);
-      function->method = env->GetMethodID(type, methodName.c_str(), descriptor.c_str());
+      function->method = env->GetMethodID(module->clazz, methodName.c_str(), descriptor.c_str());
       if (function->method == nullptr) {
         env->ExceptionClear();
         setError(error, "ERR_REXC_NO_MEMBER", module->name + "." + name + ": no method " + methodName + descriptor);
@@ -517,7 +533,9 @@ namespace rexc::android {
       module->host = nativeHost;
       module->name = name;
       module->binding = env->NewGlobalRef(binding);
-      module->instance = env->NewGlobalRef(env->GetObjectField(binding, gClasses.bindingInstance));
+      jobject localInstance = env->GetObjectField(binding, gClasses.bindingInstance);
+      module->instance = env->NewGlobalRef(localInstance);
+      module->clazz = static_cast<jclass>(env->NewGlobalRef(env->GetObjectClass(localInstance)));
       return module;
     }
 
@@ -528,6 +546,7 @@ namespace rexc::android {
       JNIEnv* env = expo::kolibri::getEnv();
       env->DeleteGlobalRef(module->binding);
       env->DeleteGlobalRef(module->instance);
+      env->DeleteGlobalRef(module->clazz);
       delete module;
     }
 
@@ -641,6 +660,72 @@ namespace rexc::android {
       return env->NewObject(gClasses.rexcSharedRef, gClasses.rexcSharedRefInit, object);
     }
 
+    /** A jstring from the UTF-8 slice Rust passed in an `S` slot, or null for None. */
+    jstring newStringFromUtf8(JNIEnv* env, const rexc_bytes* utf8) {
+      if (utf8 == nullptr) {
+        return nullptr;
+      }
+      const size_t len = static_cast<size_t>(utf8->len);
+      if (len == 0) {
+        return env->NewStringUTF("");
+      }
+      const uint8_t* data = utf8->data;
+      bool simpleAscii = true;
+      for (size_t i = 0; i < len; i++) {
+        const uint8_t b = data[i];
+        if (b == 0 || b >= 0x80) {
+          simpleAscii = false;
+          break;
+        }
+      }
+      if (simpleAscii) {
+        if (len < 256) {
+          char buf[256];
+          std::memcpy(buf, data, len);
+          buf[len] = '\0';
+          return env->NewStringUTF(buf);
+        }
+        std::string buf(reinterpret_cast<const char*>(data), len);
+        return env->NewStringUTF(buf.c_str());
+      }
+      auto transcode = [&](jchar* out) -> jsize {
+        jsize n = 0;
+        size_t i = 0;
+        while (i < len) {
+          const uint8_t b0 = data[i++];
+          if (b0 < 0x80) {
+            out[n++] = static_cast<jchar>(b0);
+          } else if ((b0 & 0xE0) == 0xC0 && i < len) {
+            const uint8_t b1 = data[i++];
+            out[n++] = static_cast<jchar>(((b0 & 0x1F) << 6) | (b1 & 0x3F));
+          } else if ((b0 & 0xF0) == 0xE0 && i + 1 < len) {
+            const uint8_t b1 = data[i++];
+            const uint8_t b2 = data[i++];
+            out[n++] = static_cast<jchar>(((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F));
+          } else if ((b0 & 0xF8) == 0xF0 && i + 2 < len) {
+            const uint8_t b1 = data[i++];
+            const uint8_t b2 = data[i++];
+            const uint8_t b3 = data[i++];
+            uint32_t cp = ((b0 & 0x07u) << 18) | ((b1 & 0x3Fu) << 12) | ((b2 & 0x3Fu) << 6) | (b3 & 0x3Fu);
+            cp -= 0x10000u;
+            out[n++] = static_cast<jchar>(0xD800u | (cp >> 10));
+            out[n++] = static_cast<jchar>(0xDC00u | (cp & 0x3FFu));
+          } else {
+            out[n++] = 0xFFFD;
+          }
+        }
+        return n;
+      };
+      if (len <= 256) {
+        jchar stackUtf16[256];
+        const jsize utf16Len = transcode(stackUtf16);
+        return env->NewString(stackUtf16, utf16Len);
+      }
+      std::vector<jchar> heapUtf16(len);
+      const jsize utf16Len = transcode(heapUtf16.data());
+      return env->NewString(heapUtf16.data(), utf16Len);
+    }
+
     /** The slots of one call with each closure slot turned into a RustFunction; frees them after. */
     struct ClosureArgs {
       JNIEnv* env;
@@ -657,6 +742,9 @@ namespace rexc::android {
         }
         for (const int index: function->refSlots) {
           values[index].l = newSharedRef(env, static_cast<jobject>(slots[index].l));
+        }
+        for (const int index: function->stringSlots) {
+          values[index].l = newStringFromUtf8(env, static_cast<const rexc_bytes*>(slots[index].l));
         }
       }
       ~ClosureArgs() {
@@ -675,6 +763,11 @@ namespace rexc::android {
             env->DeleteLocalRef(values[index].l);
           }
         }
+        for (const int index: function->stringSlots) {
+          if (values[index].l != nullptr) {
+            env->DeleteLocalRef(values[index].l);
+          }
+        }
       }
     };
 
@@ -682,18 +775,21 @@ namespace rexc::android {
       JNIEnv* env = static_cast<JNIEnv*>(envPointer);
       const auto* args = reinterpret_cast<const jvalue*>(slots);
       std::optional<ClosureArgs> closures;
-      if (!function->closureSlots.empty() || !function->arraySlots.empty() || !function->refSlots.empty()) [[unlikely]] {
+      if (function->hasSpecialSlots) [[unlikely]] {
         closures.emplace(env, function, slots);
         args = closures->values;
       }
       // Rexc buffers: a closed buffer is never handed over (DESIGN.md, "Buffers").
-      for (const int slot : function->bufferSlots) {
-        if (buffers::isClosed(env, static_cast<jobject>(slots[slot].l))) {
-          setError(error, "ERR_REXC_BUFFER_CLOSED", "the buffer passed to " + function->name + " is closed");
-          return -1;
+      if (function->hasBufferSlots) [[unlikely]] {
+        for (const int slot : function->bufferSlots) {
+          if (buffers::isClosed(env, static_cast<jobject>(slots[slot].l))) {
+            setError(error, "ERR_REXC_BUFFER_CLOSED", "the buffer passed to " + function->name + " is closed");
+            return -1;
+          }
         }
       }
-      jobject receiver = function->module->instance;
+      jobject receiver = function->instance;
+      jclass clazz = function->clazz;
       jmethodID method = function->method;
       out->is_null = 0;
       out->data = nullptr;
@@ -701,26 +797,26 @@ namespace rexc::android {
 
       switch (function->result) {
         case 'V':
-          env->CallVoidMethodA(receiver, method, args);
+          env->CallNonvirtualVoidMethodA(receiver, clazz, method, args);
           break;
         case 'Z':
-          out->value.z = env->CallBooleanMethodA(receiver, method, args);
+          out->value.z = env->CallNonvirtualBooleanMethodA(receiver, clazz, method, args);
           break;
         case 'I':
-          out->value.i = env->CallIntMethodA(receiver, method, args);
+          out->value.i = env->CallNonvirtualIntMethodA(receiver, clazz, method, args);
           break;
         case 'J':
-          out->value.j = env->CallLongMethodA(receiver, method, args);
+          out->value.j = env->CallNonvirtualLongMethodA(receiver, clazz, method, args);
           break;
         case 'F':
-          out->value.f = env->CallFloatMethodA(receiver, method, args);
+          out->value.f = env->CallNonvirtualFloatMethodA(receiver, clazz, method, args);
           break;
         case 'D':
-          out->value.d = env->CallDoubleMethodA(receiver, method, args);
+          out->value.d = env->CallNonvirtualDoubleMethodA(receiver, clazz, method, args);
           break;
         case 'b': {
-          const jint written = env->CallIntMethodA(receiver, method, args);
-          if (env->ExceptionCheck()) {
+          const jint written = env->CallNonvirtualIntMethodA(receiver, clazz, method, args);
+          if (env->ExceptionCheck()) [[unlikely]] {
             break;
           }
           if (written < 0) [[unlikely]] {
@@ -735,28 +831,31 @@ namespace rexc::android {
           break;
         }
         case 'S': {
-          auto result = static_cast<jstring>(env->CallObjectMethodA(receiver, method, args));
-          if (env->ExceptionCheck()) {
-            break;
-          }
+          auto result = static_cast<jstring>(env->CallNonvirtualObjectMethodA(receiver, clazz, method, args));
           if (result == nullptr) {
-            out->is_null = 1;
+            if (!env->ExceptionCheck()) [[likely]] {
+              out->is_null = 1;
+            }
             break;
           }
           thread_local std::string scratch;
-          scratch = expo::kolibri::toStdString(env, result);
+          const jsize utfLen = env->GetStringUTFLength(result);
+          scratch.resize(static_cast<size_t>(utfLen));
+          if (utfLen > 0) {
+            const jsize charLen = env->GetStringLength(result);
+            env->GetStringUTFRegion(result, 0, charLen, scratch.data());
+          }
           env->DeleteLocalRef(result);
           out->data = reinterpret_cast<const uint8_t*>(scratch.data());
-          out->len = static_cast<int64_t>(scratch.size());
+          out->len = static_cast<int64_t>(utfLen);
           break;
         }
         case 'B': {
-          auto result = static_cast<jbyteArray>(env->CallObjectMethodA(receiver, method, args));
-          if (env->ExceptionCheck()) {
-            break;
-          }
+          auto result = static_cast<jbyteArray>(env->CallNonvirtualObjectMethodA(receiver, clazz, method, args));
           if (result == nullptr) {
-            out->is_null = 1;
+            if (!env->ExceptionCheck()) [[likely]] {
+              out->is_null = 1;
+            }
             break;
           }
           thread_local std::vector<uint8_t> bytes;
@@ -768,17 +867,16 @@ namespace rexc::android {
           break;
         }
         case 'P': {  // a platform object: Rust owns a new global reference to the object the SharedRef carries
-          jobject result = env->CallObjectMethodA(receiver, method, args);
-          if (env->ExceptionCheck()) {
-            break;
-          }
+          jobject result = env->CallNonvirtualObjectMethodA(receiver, clazz, method, args);
           if (result == nullptr) {
-            out->is_null = 1;
+            if (!env->ExceptionCheck()) [[likely]] {
+              out->is_null = 1;
+            }
             break;
           }
           jobject object = env->CallObjectMethod(result, gClasses.sharedRefGet);
           env->DeleteLocalRef(result);
-          if (env->ExceptionCheck()) {
+          if (env->ExceptionCheck()) [[unlikely]] {
             break;
           }
           out->value.l = env->NewGlobalRef(object);
@@ -786,12 +884,11 @@ namespace rexc::android {
           break;
         }
         case 'X': {  // a Rexc buffer: Rust takes an owning global reference and the memory's address
-          jobject result = env->CallObjectMethodA(receiver, method, args);
-          if (env->ExceptionCheck()) {
-            break;
-          }
+          jobject result = env->CallNonvirtualObjectMethodA(receiver, clazz, method, args);
           if (result == nullptr) {
-            out->is_null = 1;
+            if (!env->ExceptionCheck()) [[likely]] {
+              out->is_null = 1;
+            }
             break;
           }
           rexc_buffer_ref ref;
@@ -866,8 +963,11 @@ namespace rexc::android {
       for (const int index: function->refSlots) {
         args[index].l = newSharedRef(env, static_cast<jobject>(slots[index].l));  // freed by the frame
       }
+      for (const int index: function->stringSlots) {
+        args[index].l = newStringFromUtf8(env, static_cast<const rexc_bytes*>(slots[index].l));  // freed by the frame
+      }
       args[function->slots].l = handle;
-      env->CallVoidMethodA(function->module->instance, function->method, args);
+      env->CallNonvirtualVoidMethodA(function->instance, function->clazz, function->method, args);
 
       std::string code;
       std::string message;
@@ -1118,10 +1218,17 @@ namespace rexc::android {
     };
 
     // --- Natives of dev.improve.rexc.RexcNatives ---------------------------------------------------------
-
+    // On Android ART, @CriticalNative omits (JNIEnv*, jclass); on desktop JVM (HotSpot), @CriticalNative
+    // is ignored so JNI still passes (JNIEnv*, jclass).
+#ifdef __ANDROID__
+    jlong nativeApi() {
+      return reinterpret_cast<jlong>(&gApi);
+    }
+#else
     jlong nativeApi(JNIEnv*, jclass) {
       return reinterpret_cast<jlong>(&gApi);
     }
+#endif
 
     jlong nativeCreateHost(JNIEnv* env, jclass, jobject host) {
       auto* created = new Host{env->NewGlobalRef(host)};
@@ -1156,20 +1263,43 @@ namespace rexc::android {
       }
     }
 
+#ifdef __ANDROID__
+    void nativeActivity(jint id, jboolean created) {
+      reportActivity(id, created == JNI_TRUE);
+    }
+#else
     void nativeActivity(JNIEnv*, jclass, jint id, jboolean created) {
       reportActivity(id, created == JNI_TRUE);
     }
+#endif
 
     void nativeEmit(JNIEnv* env, jclass, jlongArray ids, jint length) {
       const jsize count = env->GetArrayLength(ids);
-      std::vector<jlong> targets(static_cast<size_t>(count));
-      env->GetLongArrayRegion(ids, 0, count, targets.data());
+      jlong stackIds[8];
+      thread_local std::vector<jlong> heapIds;
+      jlong* targetIds = stackIds;
+      if (count > 8) [[unlikely]] {
+        heapIds.resize(static_cast<size_t>(count));
+        targetIds = heapIds.data();
+      }
+      env->GetLongArrayRegion(ids, 0, count, targetIds);
 
       // Copied: a subscriber may call into Kotlin, which reuses this thread's buffer.
       const uint8_t* source = expo::kolibri::binary::BinaryBuffer::shared().data();
-      std::vector<uint8_t> payload(source, source + length);
+      uint8_t stackPayload[512];
+      thread_local std::vector<uint8_t> heapPayload;
+      uint8_t* payloadData = stackPayload;
+      const auto payloadLen = static_cast<size_t>(length);
+      if (payloadLen > sizeof(stackPayload)) [[unlikely]] {
+        heapPayload.resize(payloadLen);
+        payloadData = heapPayload.data();
+      }
+      if (payloadLen > 0) {
+        std::memcpy(payloadData, source, payloadLen);
+      }
 
-      for (const jlong id: targets) {
+      for (jsize i = 0; i < count; ++i) {
+        const jlong id = targetIds[i];
         std::shared_ptr<Subscription> subscription;
         {
           std::lock_guard lock(gSubscriptionLock);
@@ -1179,8 +1309,54 @@ namespace rexc::android {
           }
           subscription = it->second;
         }
-        subscription->onEvent(subscription->ctx, payload.data(), payload.size());
+        subscription->onEvent(subscription->ctx, payloadData, payloadLen);
       }
+    }
+
+    struct PendingClosureError {
+      std::string code;
+      std::string message;
+    };
+    thread_local PendingClosureError gPendingClosureError;
+
+    jint callClosureFastImpl(jlong pointer, jint length) {
+      const Closure& closure = *reinterpret_cast<ClosureRef*>(pointer)->closure;
+      if (closure.call == nullptr) [[unlikely]] {
+        gPendingClosureError.code = "ERR_REXC_CLOSURE";
+        gPendingClosureError.message = "an async Rust closure was handed to a lambda that is neither suspend nor Promise-returning";
+        return -2;
+      }
+      if (closure.revoked.load(std::memory_order_acquire)) [[unlikely]] {
+        gPendingClosureError.code = "ERR_REXC_CLOSURE_DROPPED";
+        gPendingClosureError.message = "the Rust closure behind this lambda was dropped";
+        return -2;
+      }
+      rexc_error* error = nullptr;
+      const int64_t written = closure.call(
+        closure.ctx, expo::kolibri::binary::BinaryBuffer::shared().data(), static_cast<size_t>(length), &error
+      );
+      if (written < 0) [[unlikely]] {
+        gPendingClosureError.code = error != nullptr ? error->code : "ERR_REXC_CLOSURE";
+        gPendingClosureError.message = error != nullptr ? error->message : "the Rust closure failed";
+        errorFree(error);
+        return -2;
+      }
+      return static_cast<jint>(written);
+    }
+
+#ifdef __ANDROID__
+    jint nativeCallClosureFast(jlong pointer, jint length) {
+      return callClosureFastImpl(pointer, length);
+    }
+#else
+    jint nativeCallClosureFast(JNIEnv*, jclass, jlong pointer, jint length) {
+      return callClosureFastImpl(pointer, length);
+    }
+#endif
+
+    jobject nativeThrowClosureError(JNIEnv* env, jclass) {
+      throwCallException(env, gPendingClosureError.code.c_str(), gPendingClosureError.message.c_str());
+      return nullptr;
     }
 
     /**
@@ -1240,12 +1416,7 @@ namespace rexc::android {
       return out;
     }
 
-    jint nativeCallClosure(JNIEnv* env, jclass, jobject function, jlong pointer, jint length) {
-      (void) function;
-      return callClosure(env, pointer, expo::kolibri::binary::BinaryBuffer::shared().data(), length);
-    }
-
-    /** [nativeCallClosure] with arguments too large for the thread's buffer, in a direct buffer. */
+    /** [nativeCallClosureFast] with arguments too large for the thread's buffer, in a direct buffer. */
     jint nativeCallClosureBuffer(JNIEnv* env, jclass, jobject function, jlong pointer, jobject arguments, jint length) {
       (void) function;
       return callClosure(env, pointer, static_cast<const uint8_t*>(env->GetDirectBufferAddress(arguments)), length);
@@ -1278,13 +1449,21 @@ namespace rexc::android {
       return static_cast<jint>(written);
     }
 
-    void nativeCancelClosure(JNIEnv*, jclass, jobject function, jlong pointer, jlong id) {
-      (void) function;
+#ifdef __ANDROID__
+    void nativeCancelClosureFast(jlong pointer, jlong id) {
       const Closure& closure = *reinterpret_cast<ClosureRef*>(pointer)->closure;
       if (closure.cancelCall != nullptr) {
         closure.cancelCall(closure.ctx, id);
       }
     }
+#else
+    void nativeCancelClosureFast(JNIEnv*, jclass, jlong pointer, jlong id) {
+      const Closure& closure = *reinterpret_cast<ClosureRef*>(pointer)->closure;
+      if (closure.cancelCall != nullptr) {
+        closure.cancelCall(closure.ctx, id);
+      }
+    }
+#endif
 
     // --- Natives of dev.improve.rexc.RexcRefs: a platform object's handle in the binary buffer --------------------
 
@@ -1369,11 +1548,12 @@ namespace rexc::android {
       {const_cast<char*>("nativeComplete"), const_cast<char*>("(JZILjava/lang/String;Ljava/lang/String;[B)V"), reinterpret_cast<void*>(nativeComplete)},
       {const_cast<char*>("nativeEmit"), const_cast<char*>("([JI)V"), reinterpret_cast<void*>(nativeEmit)},
       {const_cast<char*>("nativeIsLoaded"), const_cast<char*>("(Ljava/lang/String;)Z"), reinterpret_cast<void*>(nativeIsLoaded)},
-      {const_cast<char*>("nativeCallClosure"), const_cast<char*>("(Ldev/improve/rexc/RustFunction;JI)I"), reinterpret_cast<void*>(nativeCallClosure)},
+      {const_cast<char*>("nativeCallClosureFast"), const_cast<char*>("(JI)I"), reinterpret_cast<void*>(nativeCallClosureFast)},
+      {const_cast<char*>("nativeThrowClosureError"), const_cast<char*>("()Ljava/lang/Void;"), reinterpret_cast<void*>(nativeThrowClosureError)},
       {const_cast<char*>("nativeCallSlots"), const_cast<char*>("(Ldev/improve/rexc/RustFunction;JJJJJJJJJ)J"), reinterpret_cast<void*>(nativeCallSlots)},
       {const_cast<char*>("nativeCallClosureBuffer"), const_cast<char*>("(Ldev/improve/rexc/RustFunction;JLjava/nio/ByteBuffer;I)I"), reinterpret_cast<void*>(nativeCallClosureBuffer)},
       {const_cast<char*>("nativeStartClosure"), const_cast<char*>("(Ldev/improve/rexc/RustFunction;JLjava/nio/ByteBuffer;IJ)I"), reinterpret_cast<void*>(nativeStartClosure)},
-      {const_cast<char*>("nativeCancelClosure"), const_cast<char*>("(Ldev/improve/rexc/RustFunction;JJ)V"), reinterpret_cast<void*>(nativeCancelClosure)},
+      {const_cast<char*>("nativeCancelClosureFast"), const_cast<char*>("(JJ)V"), reinterpret_cast<void*>(nativeCancelClosureFast)},
       {const_cast<char*>("nativeActivity"), const_cast<char*>("(IZ)V"), reinterpret_cast<void*>(nativeActivity)},
     };
     const jint result = env->RegisterNatives(natives, methods, sizeof(methods) / sizeof(methods[0]));

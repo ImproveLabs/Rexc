@@ -45,6 +45,7 @@ impl Module {
         let buffer_result = shape.ends_with(")X");
         // A platform-object result (`...)P#...`) is a global reference that an unread Outcome must delete.
         let ref_result = shape.ends_with(")P");
+        let borrows_scratch = matches!(shape.as_bytes().last(), Some(b'b' | b'S' | b'B'));
         let signature = cstring(signature);
         let bind = match kind {
             Kind::Function => api.function_bind,
@@ -56,7 +57,7 @@ impl Module {
         if raw.is_null() {
             return Err(unsafe { Error::take(api, error) });
         }
-        Ok(Function { api, raw, buffer_result, ref_result, _module: self.inner.clone() })
+        Ok(Function { api, raw, buffer_result, ref_result, borrows_scratch, _module: self.inner.clone() })
     }
 
     pub fn function(&self, name: &str, signature: &str) -> Result<Function> {
@@ -71,16 +72,18 @@ impl Module {
         T: Decode + 'static,
         F: Fn(Result<T>) + Send + Sync + 'static,
     {
-        type Handler = Box<dyn Fn(&[u8]) + Send + Sync>;
-        unsafe extern "C" fn on_event(ctx: *mut c_void, data: *const u8, len: usize) {
-            let handler = &*(ctx as *const Handler);
+        unsafe extern "C" fn on_event<T: Decode, F: Fn(Result<T>) + Send + Sync>(
+            ctx: *mut c_void,
+            data: *const u8,
+            len: usize,
+        ) {
+            let handler = &*(ctx as *const F);
             let bytes = if len == 0 { &[][..] } else { std::slice::from_raw_parts(data, len) };
-            handler(bytes);
+            handler(T::decode(&mut Reader::new(bytes)));
         }
-        unsafe extern "C" fn on_drop(ctx: *mut c_void) {
-            drop(Box::from_raw(ctx as *mut Handler));
+        unsafe extern "C" fn on_drop<F>(ctx: *mut c_void) {
+            drop(Box::from_raw(ctx as *mut F));
         }
-        let handler: Handler = Box::new(move |bytes| handler(T::decode(&mut Reader::new(bytes))));
         let ctx = Box::into_raw(Box::new(handler)) as *mut c_void;
 
         let api = self.inner.api;
@@ -88,11 +91,19 @@ impl Module {
         let fingerprint = cstring(fingerprint);
         let mut error = std::ptr::null_mut();
         let id = unsafe {
-            (api.subscribe)(self.inner.raw, event.as_ptr(), fingerprint.as_ptr(), on_event, on_drop, ctx, &mut error)
+            (api.subscribe)(
+                self.inner.raw,
+                event.as_ptr(),
+                fingerprint.as_ptr(),
+                on_event::<T, F>,
+                on_drop::<F>,
+                ctx,
+                &mut error,
+            )
         };
         if id == 0 {
             // A failed subscribe never calls drop: the context is still ours.
-            unsafe { on_drop(ctx) };
+            unsafe { on_drop::<F>(ctx) };
             return Err(unsafe { Error::take(api, error) });
         }
         Ok(Subscription { module: Some(self.inner.clone()), id, on_drop: None })
@@ -132,6 +143,7 @@ pub struct Function {
     pub(super) raw: *const rexc_function,
     pub(super) buffer_result: bool,
     pub(super) ref_result: bool,
+    pub(super) borrows_scratch: bool,
     _module: Arc<ModuleInner>,
 }
 

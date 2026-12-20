@@ -28,6 +28,8 @@ bool rexc_buffer_is_closed(const rexc_buffer *buffer);
 /// recorded now or was the same, 1 when another layout is recorded (`*recorded` then points at it, NUL-terminated,
 /// valid while the buffer lives), 2 when the buffer is closed.
 int32_t rexc_buffer_record_layout(rexc_buffer *buffer, const char *layout, size_t len, const char **recorded);
+bool rexc_buffer_layout_known(const rexc_buffer *buffer, const void *key);
+void rexc_buffer_layout_remember(rexc_buffer *buffer, const void *key);
 /// The number of blocks alive in the process (tests: memory freed after the last reference).
 int64_t rexc_buffer_live_blocks(void);
 

@@ -26,6 +26,9 @@ Pod::Spec.new do |s|
       'DEFINES_MODULE' => 'YES',
       'CLANG_CXX_LANGUAGE_STANDARD' => 'c++20',
       'SWIFT_COMPILATION_MODE' => 'wholemodule',
+      'GCC_OPTIMIZATION_LEVEL[config=Release]' => '3',
+      'LLVM_LTO[config=Release]' => 'YES_THIN',
+      'SWIFT_ENFORCE_EXCLUSIVITY[config=Release]' => 'unchecked',
       'HEADER_SEARCH_PATHS' => "\"${PODS_TARGET_SRCROOT}/#{prefix}RexcCoreC/include\"",
       'OTHER_SWIFT_FLAGS' => "$(inherited) -Xfrontend -internalize-at-link#{macros_flag} -Xcc -fmodule-map-file=\"${PODS_TARGET_SRCROOT}/#{prefix}RexcCoreC/module.modulemap\"",
     }
@@ -39,6 +42,9 @@ Pod::Spec.new do |s|
     ss.preserve_paths = "#{prefix}rexc-jsi/**", "#{prefix}RexcExpoJSI/**"
     ss.pod_target_xcconfig = {
       'CLANG_CXX_LANGUAGE_STANDARD' => 'c++20',
+      'GCC_OPTIMIZATION_LEVEL[config=Release]' => '3',
+      'LLVM_LTO[config=Release]' => 'YES_THIN',
+      'OTHER_CPLUSPLUSFLAGS' => '$(inherited) -fvisibility=hidden -fvisibility-inlines-hidden',
       'HEADER_SEARCH_PATHS' => "\"${PODS_TARGET_SRCROOT}/#{prefix}rexc-jsi\" \"${PODS_TARGET_SRCROOT}/#{prefix}RexcExpoJSI/include\"",
       'OTHER_SWIFT_FLAGS' => '$(inherited) -DREXC_EXPO_JSI',
     }

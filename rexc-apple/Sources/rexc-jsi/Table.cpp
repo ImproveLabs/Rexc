@@ -2,6 +2,9 @@
 #include "Call.h"
 #include "Scope.h"
 #include "Strings.h"
+#include <atomic>
+#include <cstring>
+#include <mutex>
 
 namespace rexc::js {
 using namespace facebook::jsi;
@@ -60,7 +63,7 @@ bool date(Call* c, Handle h, double* result) {
   if (!value(h).isObject()) return false;
   auto& rt = c->rt;
   auto obj = value(h).getObject(rt);
-  if (!obj.instanceOf(rt, rt.global().getPropertyAsFunction(rt, "Date"))) return false;
+  if (!obj.instanceOf(rt, c->scope.getDateConstructor())) return false;
   *result = obj.getPropertyAsFunction(rt, "getTime").callWithThis(rt, obj).asNumber();
   return true;
 }
@@ -112,7 +115,85 @@ Handle make_number(Call* c, double n) { return c->keep(n); }
 Handle make_boolean(Call* c, bool n) { return c->keep(n); }
 Handle make_bigint(Call* c, uint64_t n) { return c->keep(BigInt::fromUint64(c->rt, n)); }
 Handle make_date(Call* c, double ms) {
-  return c->keep(c->rt.global().getPropertyAsFunction(c->rt, "Date").callAsConstructor(c->rt, ms));
+  return c->keep(c->scope.getDateConstructor().callAsConstructor(c->rt, ms));
+}
+Handle make_numbers(Call* c, const double* src, size_t len) {
+  Array array(c->rt, len);
+  for (size_t i = 0; i < len; ++i) {
+    array.setValueAtIndex(c->rt, i, src[i]);
+  }
+  return c->keep(std::move(array));
+}
+namespace {
+void appendEscapedKey(std::string& out, Span key) {
+  out.push_back('"');
+  for (size_t i = 0; i < key.len; ++i) {
+    char ch = static_cast<char>(key.data[i]);
+    switch (ch) {
+      case '\\': out.append("\\\\"); break;
+      case '"': out.append("\\\""); break;
+      case '\n': out.append("\\n"); break;
+      case '\r': out.append("\\r"); break;
+      case '\t': out.append("\\t"); break;
+      default: out.push_back(ch); break;
+    }
+  }
+  out.push_back('"');
+}
+}  // namespace
+Handle make_record(Call* c, size_t* slot, const Span* keySpans, size_t keysLen, const Handle* values,
+                   size_t len) {
+  auto& rt = c->rt;
+  if (keysLen == 0) return c->keep(Object(rt));
+  std::atomic_ref<size_t> slotRef(*slot);
+  size_t id = slotRef.load(std::memory_order_relaxed);
+  if (id == 0) {
+    static std::atomic<size_t> nextRecordSlot{1};
+    size_t candidate = nextRecordSlot.fetch_add(1, std::memory_order_relaxed);
+    size_t expected = 0;
+    if (slotRef.compare_exchange_strong(expected, candidate, std::memory_order_relaxed)) {
+      id = candidate;
+    } else {
+      id = expected;
+    }
+  }
+  auto& factories = c->scope.recordFactories;
+  auto it = factories.find(id);
+  if (it == factories.end()) {
+    std::string source;
+    source.reserve(keysLen * 16 + 16);
+    source.push_back('(');
+    for (size_t i = 0; i < keysLen; ++i) {
+      if (i > 0) source.push_back(',');
+      source.push_back('f');
+      source.append(std::to_string(i));
+    }
+    source.append(")=>({");
+    for (size_t i = 0; i < keysLen; ++i) {
+      if (i > 0) source.push_back(',');
+      appendEscapedKey(source, keySpans[i]);
+      source.append(":f");
+      source.append(std::to_string(i));
+    }
+    source.append("})");
+    auto fn = rt.evaluateJavaScript(std::make_shared<StringBuffer>(std::move(source)), "rexc-record")
+                  .asObject(rt)
+                  .asFunction(rt);
+    it = factories.emplace(id, std::move(fn)).first;
+  }
+  auto& factory = it->second;
+  if (len <= 16) {
+    Value stackArgs[16];
+    for (size_t i = 0; i < len; ++i) {
+      stackArgs[i] = Value(rt, value(values[i]));
+    }
+    return c->keep(factory.call(rt, static_cast<const Value*>(stackArgs), len));
+  }
+  std::vector<Value> heapArgs(len);
+  for (size_t i = 0; i < len; ++i) {
+    heapArgs[i] = Value(rt, value(values[i]));
+  }
+  return c->keep(factory.call(rt, static_cast<const Value*>(heapArgs.data()), len));
 }
 Handle make_object(Call* c) { return c->keep(Object(c->rt)); }
 Handle make_list(Call* c, size_t len) { return c->keep(Array(c->rt, len)); }
@@ -127,8 +208,11 @@ bool set(Call* c, Handle h, size_t i, Handle child) {
 }
 bool insert(Call* c, Handle h, Span key, Handle child) {
   auto& rt = c->rt;
-  // Define an own data property, including when the input has a "__proto__"
-  // key.
+  if (!(key.len == 9 && std::memcmp(key.data, "__proto__", 9) == 0)) {
+    value(h).getObject(rt).setProperty(rt, String::createFromUtf8(rt, key.data, key.len), value(child));
+    return true;
+  }
+  // Define an own data property when the input has a "__proto__" key.
   Object descriptor(rt);
   descriptor.setProperty(rt, "value", value(child));
   descriptor.setProperty(rt, "writable", true);
@@ -203,5 +287,7 @@ const RexcJsApi api = {
     .start = safe<start>,
     .post = post,
     .release = release,
+    .make_numbers = safe<make_numbers>,
+    .make_record = safe<make_record>,
 };
 }  // namespace rexc::js

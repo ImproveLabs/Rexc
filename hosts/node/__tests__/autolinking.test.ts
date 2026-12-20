@@ -8,6 +8,7 @@ import {
   androidEnv,
   APP_LINK_RLIB,
   appleBuildFromXcode,
+  crateManifestPath,
   ConfigError,
   explainAutolinking,
   findCodegen,
@@ -22,6 +23,7 @@ import {
   resolveModules,
   rexcPaths,
   verify,
+  verifyWebWarnings,
   writeLinkCrate,
 } from "../src/autolinking/index.ts";
 import { cfgMayHold, formatCfg, targetCfg } from "../src/autolinking/cfg.ts";
@@ -126,6 +128,39 @@ other-mod = { version = "*" }
     expect(crate.rustModules).toEqual(["RustJs"]);
     expect(crate.kotlinModules).toEqual(["dev.ex.NativeMod"]);
     expect(crate.swiftModules).toEqual(["NativeMod"]);
+  });
+
+  test("reads manifest-dir and manifest-file from package and workspace metadata", () => {
+    const dir = makeTemp();
+    writeFile(
+      join(dir, "Cargo.toml"),
+      `[workspace]
+members = ["a", "b"]
+
+[workspace.metadata.rexc]
+manifest-dir = "."
+manifest-file = "-rexc.json"
+`,
+    );
+    writeFile(join(dir, "a/Cargo.toml"), `[package]\nname = "a"\nversion = "0.1.0"\nedition = "2021"\n`);
+    writeJson(join(dir, "a/-rexc.json"), {
+      modules: [{ name: "ModA", swift: "ModA", platforms: ["apple"] }],
+    });
+    writeFile(
+      join(dir, "b/Cargo.toml"),
+      `[package]\nname = "b"\nversion = "0.1.0"\nedition = "2021"\n\n[package.metadata.rexc]\nmanifest-dir = "meta"\nmanifest-file = "custom.json"\n`,
+    );
+    writeJson(join(dir, "b/meta/custom.json"), {
+      modules: [{ name: "ModB", implementation: "rust", platforms: ["android"] }],
+    });
+
+    expect(crateManifestPath(join(dir, "a"))).toBe(join(dir, "a", "-rexc.json"));
+    expect(readCrate(join(dir, "a")).swiftModules).toEqual(["ModA"]);
+    expect(crateManifestPath(join(dir, "b"))).toBe(join(dir, "b", "meta", "custom.json"));
+    expect(readCrate(join(dir, "b")).rustModules).toEqual(["ModB"]);
+    expect(verifyWebWarnings(join(dir, "a/Cargo.toml"))).toEqual([
+      "module ModA has a native platform half but no web= implementation (members will throw ERR_REXC_UNSUPPORTED_PLATFORM on web unless pure Rust)",
+    ]);
   });
 });
 

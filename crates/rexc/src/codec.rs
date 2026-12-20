@@ -26,10 +26,12 @@ impl Default for Writer {
 
 impl Writer {
     /// A writer into a vector of its own, which grows as needed.
+    #[inline]
     pub fn new() -> Self {
         Writer::with_capacity(0)
     }
 
+    #[inline]
     pub fn with_capacity(capacity: usize) -> Self {
         Writer {
             ptr: std::ptr::null_mut(),
@@ -41,10 +43,58 @@ impl Writer {
         }
     }
 
+    /// A writer backed by a thread-local scratch buffer (retained up to 64 KiB), falling back to a 512-byte
+    /// stack buffer + spill if called reentrantly.
+    #[inline]
+    pub fn with_tls_scratch<R>(f: impl FnOnce(&mut Writer) -> R) -> R {
+        thread_local! {
+            static SCRATCH: std::cell::Cell<(bool, Vec<u8>)> = const { std::cell::Cell::new((false, Vec::new())) };
+        }
+        let (in_use, mut buf) = SCRATCH.with(|cell| cell.replace((true, Vec::new())));
+        if in_use {
+            let mut stack = [0u8; 512];
+            let mut writer = unsafe { Writer::spilling(stack.as_mut_ptr(), stack.len()) };
+            return f(&mut writer);
+        }
+        struct Reset;
+        impl Drop for Reset {
+            #[inline]
+            fn drop(&mut self) {
+                SCRATCH.with(|cell| {
+                    let (_, buf) = cell.take();
+                    cell.set((false, buf));
+                });
+            }
+        }
+        let _reset = Reset;
+        buf.clear();
+        if buf.capacity() == 0 {
+            buf.reserve(512);
+        }
+        let mut writer = Writer {
+            ptr: std::ptr::null_mut(),
+            capacity: 0,
+            position: 0,
+            overflow: false,
+            spill: Some(buf),
+            can_spill: true,
+        };
+        let result = f(&mut writer);
+        if let Some(mut buf) = writer.spill.take() {
+            if buf.capacity() <= 64 * 1024 {
+                buf.clear();
+                SCRATCH.with(|cell| cell.set((false, buf)));
+                std::mem::forget(_reset);
+            }
+        }
+        result
+    }
+
     /// A writer into `capacity` bytes at `ptr`; past them, [`Writer::overflowed`] turns true and the rest is lost.
     ///
     /// # Safety
     /// `ptr` must be valid for `capacity` bytes for the writer's lifetime, on this thread.
+    #[inline]
     pub unsafe fn fixed(ptr: *mut u8, capacity: usize) -> Self {
         Writer { ptr, capacity, position: 0, overflow: false, spill: None, can_spill: false }
     }
@@ -54,21 +104,25 @@ impl Writer {
     ///
     /// # Safety
     /// As for [Writer::new].
+    #[inline]
     pub unsafe fn spilling(ptr: *mut u8, capacity: usize) -> Self {
         Writer { can_spill: true, ..Writer::fixed(ptr, capacity) }
     }
 
     /// The bytes written, when they outgrew the buffer.
+    #[inline]
     pub fn spilled(&self) -> Option<&[u8]> {
         self.spill.as_deref()
     }
 
     /// A writer over the length of a byte vector (which must outlive it), for tests of the format itself.
+    #[inline]
     pub fn into_vec(buffer: &mut Vec<u8>) -> Self {
         unsafe { Writer::fixed(buffer.as_mut_ptr(), buffer.len()) }
     }
 
     /// How many bytes were written.
+    #[inline]
     pub fn position(&self) -> usize {
         match &self.spill {
             Some(spill) => spill.len(),
@@ -77,6 +131,7 @@ impl Writer {
     }
 
     /// The bytes written so far.
+    #[inline]
     pub fn bytes(&self) -> &[u8] {
         match &self.spill {
             Some(spill) => spill,
@@ -86,6 +141,7 @@ impl Writer {
     }
 
     /// The bytes written, as a vector.
+    #[inline]
     pub fn into_bytes(self) -> Vec<u8> {
         match self.spill {
             Some(spill) => spill,
@@ -93,8 +149,21 @@ impl Writer {
         }
     }
 
+    #[inline]
     pub fn overflowed(&self) -> bool {
         self.overflow
+    }
+
+    /// Reserves capacity for at least `additional` more bytes if writing to a growable vector.
+    #[inline]
+    pub fn reserve(&mut self, additional: usize) {
+        if let Some(spill) = &mut self.spill {
+            spill.reserve(additional);
+        } else if self.can_spill && self.position + additional > self.capacity {
+            let mut spill = Vec::with_capacity(self.position + additional);
+            spill.extend_from_slice(unsafe { std::slice::from_raw_parts(self.ptr, self.position) });
+            self.spill = Some(spill);
+        }
     }
 
     #[inline]
@@ -150,23 +219,46 @@ impl Writer {
         self.put_i32(count as i32);
     }
 
+    #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    #[inline]
+    pub fn put_str(&mut self, value: &str) {
+        self.put_count(value.len());
+        self.put_bytes(value.as_bytes());
+    }
+
+    #[cfg(not(all(target_vendor = "apple", not(feature = "jvm"))))]
+    #[inline]
     pub fn put_str(&mut self, value: &str) {
         if value.is_ascii() {
             self.put_count(value.len());
             self.put_bytes(value.as_bytes());
         } else {
-            let units: Vec<u16> = value.encode_utf16().collect();
-            assert!(
-                units.len() <= i32::MAX as usize,
-                "Rexc: a string of {} UTF-16 units doesn't fit Expo's i32 prefix",
-                units.len()
-            );
-            self.put_i32(-(units.len() as i32));
-            let mut bytes = Vec::with_capacity(units.len() * 2);
-            for unit in units {
-                bytes.extend_from_slice(&unit.to_le_bytes());
+            self.put_str_utf16(value);
+        }
+    }
+
+    #[cfg(not(all(target_vendor = "apple", not(feature = "jvm"))))]
+    #[cold]
+    fn put_str_utf16(&mut self, value: &str) {
+        let header_pos = self.position();
+        self.put_bytes(&[0u8; 4]);
+        let mut units = 0usize;
+        for unit in value.encode_utf16() {
+            self.put_bytes(&unit.to_le_bytes());
+            units += 1;
+        }
+        assert!(
+            units <= i32::MAX as usize,
+            "Rexc: a string of {} UTF-16 units doesn't fit Expo's i32 prefix",
+            units
+        );
+        let prefix = (-(units as i32)).to_le_bytes();
+        if let Some(spill) = &mut self.spill {
+            spill[header_pos..header_pos + 4].copy_from_slice(&prefix);
+        } else if !self.overflow {
+            unsafe {
+                std::ptr::copy_nonoverlapping(prefix.as_ptr(), self.ptr.add(header_pos), 4);
             }
-            self.put_bytes(&bytes);
         }
     }
 }
@@ -177,20 +269,25 @@ pub struct Reader<'a> {
     position: usize,
 }
 
+#[cold]
+#[inline(never)]
 fn underflow() -> Error {
     Error::decode("the value ended early: the Rust bindings and the module disagree on its layout")
 }
 
 impl<'a> Reader<'a> {
+    #[inline]
     pub fn new(data: &'a [u8]) -> Self {
         Reader { data, position: 0 }
     }
 
+    #[inline]
     pub fn remaining(&self) -> usize {
         self.data.len() - self.position
     }
 
     /// A length or count prefix, checked against the bytes left, so a corrupt count can't reserve memory.
+    #[inline]
     pub fn count(&mut self) -> Result<usize> {
         let count = self.i32()?;
         if count < 0 || count as usize > self.remaining() {
@@ -199,6 +296,7 @@ impl<'a> Reader<'a> {
         Ok(count as usize)
     }
 
+    #[inline]
     pub fn bytes(&mut self, count: usize) -> Result<&'a [u8]> {
         let end = self.position.checked_add(count).filter(|end| *end <= self.data.len()).ok_or_else(underflow)?;
         let bytes = &self.data[self.position..end];
@@ -206,41 +304,78 @@ impl<'a> Reader<'a> {
         Ok(bytes)
     }
 
+    #[inline]
     fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
         Ok(self.bytes(N)?.try_into().unwrap())
     }
 
+    #[inline]
     pub fn bool(&mut self) -> Result<bool> {
         Ok(self.array::<1>()?[0] != 0)
     }
+    #[inline]
     pub fn i32(&mut self) -> Result<i32> {
         Ok(i32::from_le_bytes(self.array()?))
     }
+    #[inline]
     pub fn i64(&mut self) -> Result<i64> {
         Ok(i64::from_le_bytes(self.array()?))
     }
+    #[inline]
     pub fn f32(&mut self) -> Result<f32> {
         Ok(f32::from_le_bytes(self.array()?))
     }
+    #[inline]
     pub fn f64(&mut self) -> Result<f64> {
         Ok(f64::from_le_bytes(self.array()?))
     }
 
+    #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    #[inline]
+    pub fn string(&mut self) -> Result<String> {
+        let len = self.count()?;
+        let bytes = self.bytes(len)?;
+        String::from_utf8(bytes.to_vec()).map_err(|_| Error::decode("a string was not valid UTF-8"))
+    }
+
+    #[cfg(not(all(target_vendor = "apple", not(feature = "jvm"))))]
+    #[inline]
     pub fn string(&mut self) -> Result<String> {
         let prefix = self.i32()?;
         if prefix >= 0 {
             let bytes = self.bytes(prefix as usize)?;
-            Ok(bytes.iter().map(|b| *b as char).collect())
+            if bytes.is_ascii() {
+                Ok(unsafe { String::from_utf8_unchecked(bytes.to_vec()) })
+            } else {
+                Ok(bytes.iter().map(|&b| b as char).collect())
+            }
         } else {
-            let units = (-(prefix as i64)) as usize;
-            let bytes = self.bytes(units.checked_mul(2).ok_or_else(underflow)?)?;
-            let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-            String::from_utf16(&units).map_err(|_| Error::decode("a string was not valid UTF-16"))
+            self.string_utf16(prefix)
         }
+    }
+
+    #[doc(hidden)]
+    #[cold]
+    pub fn string_utf16(&mut self, prefix: i32) -> Result<String> {
+        let units = (-(prefix as i64)) as usize;
+        let bytes = self.bytes(units.checked_mul(2).ok_or_else(underflow)?)?;
+        let mut out = String::with_capacity(units);
+        for ch in char::decode_utf16(bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]))) {
+            match ch {
+                Ok(c) => out.push(c),
+                Err(_) => return Err(Error::decode("a string was not valid UTF-16")),
+            }
+        }
+        Ok(out)
     }
 }
 
 pub trait Encode {
+    /// Fixed wire size in bytes, if every value of this type encodes to the same length.
+    const WIRE_SIZE: Option<usize> = None;
+    /// Whether on little-endian targets a `&[Self]` is byte-for-byte identical to its wire encoding.
+    const IS_CONTIGUOUS_LE_POD: bool = false;
+
     fn encode(&self, out: &mut Writer);
 
     /// This value as a 64-bit slot, for a closure whose types are all primitives (the primitive closure path: a Kotlin
@@ -252,6 +387,7 @@ pub trait Encode {
     }
 
     /// A list of these: an `i32` count, then each. `u8` writes its bytes at once (Kotlin `ByteArray`).
+    #[inline]
     fn encode_slice(items: &[Self], out: &mut Writer)
     where
         Self: Sized,
@@ -264,6 +400,12 @@ pub trait Encode {
 }
 
 pub trait Decode: Sized {
+    const MIN_WIRE_SIZE: usize = 1;
+    /// Fixed wire size in bytes, if every value of this type encodes to the same length.
+    const WIRE_SIZE: Option<usize> = None;
+    /// Whether on little-endian targets any byte slice of length `size_of::<Self>()` is valid to copy into `Self`.
+    const IS_CONTIGUOUS_LE_POD: bool = false;
+
     fn decode(input: &mut Reader<'_>) -> Result<Self>;
 
     /// A value from its 64-bit slot ([`Encode::to_slot`]'s encoding); `None` for a type that has no slot.
@@ -273,21 +415,31 @@ pub trait Decode: Sized {
     }
 
     /// A list of these, after its `i32` count. `u8` reads its bytes at once.
+    #[inline]
     fn decode_vec(input: &mut Reader<'_>) -> Result<Vec<Self>> {
         let count = input.count()?;
-        (0..count).map(|_| Self::decode(input)).collect()
+        let cap = count.min(input.remaining() / Self::MIN_WIRE_SIZE.max(1));
+        let mut out = Vec::with_capacity(cap);
+        for _ in 0..count {
+            out.push(Self::decode(input)?);
+        }
+        Ok(out)
     }
 }
 
 impl<T: Encode + ?Sized> Encode for &T {
+    #[inline]
     fn encode(&self, out: &mut Writer) {
         (**self).encode(out)
     }
 }
 
-macro_rules! scalar {
-    ($t:ty, $put:ident, $get:ident, |$v:ident| $to:expr, |$s:ident| $from:expr) => {
+macro_rules! scalar_body {
+    ($t:ty, $put:ident, $get:ident, |$v:ident| $to:expr, |$s:ident| $from:expr $(, $bulk:tt)?) => {
         impl Encode for $t {
+            const WIRE_SIZE: Option<usize> = Some(std::mem::size_of::<$t>());
+            const IS_CONTIGUOUS_LE_POD: bool = false $(|| { $bulk!(@pod); true })?;
+
             #[inline]
             fn encode(&self, out: &mut Writer) {
                 out.$put(*self)
@@ -297,8 +449,15 @@ macro_rules! scalar {
                 let $v = *self;
                 Some($to)
             }
+            $(
+                $bulk!(@encode $t);
+            )?
         }
         impl Decode for $t {
+            const MIN_WIRE_SIZE: usize = std::mem::size_of::<$t>();
+            const WIRE_SIZE: Option<usize> = Some(std::mem::size_of::<$t>());
+            const IS_CONTIGUOUS_LE_POD: bool = false $(|| { $bulk!(@pod); true })?;
+
             #[inline]
             fn decode(input: &mut Reader<'_>) -> Result<Self> {
                 input.$get()
@@ -307,30 +466,72 @@ macro_rules! scalar {
             fn from_slot($s: i64) -> Option<Self> {
                 Some($from)
             }
+            $(
+                $bulk!(@decode $t);
+            )?
         }
     };
 }
 
-scalar!(bool, put_bool, bool, |v| v as i64, |s| s != 0);
-scalar!(i32, put_i32, i32, |v| v as i64, |s| s as i32);
-scalar!(i64, put_i64, i64, |v| v, |s| s);
-scalar!(f32, put_f32, f32, |v| v.to_bits() as i64, |s| f32::from_bits(s as u32));
-scalar!(f64, put_f64, f64, |v| v.to_bits() as i64, |s| f64::from_bits(s as u64));
+macro_rules! bulk_le {
+    (@pod) => {};
+    (@encode $t:ty) => {
+        #[cfg(target_endian = "little")]
+        #[inline]
+        fn encode_slice(items: &[Self], out: &mut Writer) {
+            out.put_count(items.len());
+            let bytes = unsafe {
+                std::slice::from_raw_parts(items.as_ptr() as *const u8, std::mem::size_of_val(items))
+            };
+            out.put_bytes(bytes);
+        }
+    };
+    (@decode $t:ty) => {
+        #[cfg(target_endian = "little")]
+        #[inline]
+        fn decode_vec(input: &mut Reader<'_>) -> Result<Vec<Self>> {
+            let count = input.count()?;
+            let byte_len = count.checked_mul(std::mem::size_of::<Self>()).ok_or_else(underflow)?;
+            let bytes = input.bytes(byte_len)?;
+            let mut out = Vec::<Self>::with_capacity(count);
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), out.as_mut_ptr() as *mut u8, byte_len);
+                out.set_len(count);
+            }
+            Ok(out)
+        }
+    };
+}
+
+scalar_body!(bool, put_bool, bool, |v| v as i64, |s| s != 0);
+scalar_body!(i32, put_i32, i32, |v| v as i64, |s| s as i32, bulk_le);
+scalar_body!(i64, put_i64, i64, |v| v, |s| s, bulk_le);
+scalar_body!(f32, put_f32, f32, |v| v.to_bits() as i64, |s| f32::from_bits(s as u32), bulk_le);
+scalar_body!(f64, put_f64, f64, |v| v.to_bits() as i64, |s| f64::from_bits(s as u64), bulk_le);
 
 /// The widths that only Swift modules use (Kotlin's are `Int` and `Long`).
 macro_rules! fixed {
     ($($t:ty),*) => {$(
         impl Encode for $t {
+            const WIRE_SIZE: Option<usize> = Some(std::mem::size_of::<$t>());
+            const IS_CONTIGUOUS_LE_POD: bool = cfg!(target_endian = "little");
+
             #[inline]
             fn encode(&self, out: &mut Writer) {
                 out.put_bytes(&self.to_le_bytes())
             }
+            bulk_le!(@encode $t);
         }
         impl Decode for $t {
+            const MIN_WIRE_SIZE: usize = std::mem::size_of::<$t>();
+            const WIRE_SIZE: Option<usize> = Some(std::mem::size_of::<$t>());
+            const IS_CONTIGUOUS_LE_POD: bool = cfg!(target_endian = "little");
+
             #[inline]
             fn decode(input: &mut Reader<'_>) -> Result<Self> {
                 Ok(<$t>::from_le_bytes(input.bytes(std::mem::size_of::<$t>())?.try_into().unwrap()))
             }
+            bulk_le!(@decode $t);
         }
     )*};
 }
@@ -365,30 +566,38 @@ widened!(u16 => i32, u32 => i64);
 
 /// `wide` as the unsigned `T`, or `ERR_REXC_DECODE` naming the value and the type.
 #[cfg(not(all(target_vendor = "apple", not(feature = "jvm"))))]
+#[cold]
+#[inline(never)]
 fn unsigned<T: TryFrom<W>, W: std::fmt::Display + Copy>(wide: W) -> Result<T> {
     T::try_from(wide)
         .map_err(|_| crate::Error::decode(format!("{wide} is out of range for a Rust {}", std::any::type_name::<T>())))
 }
 
 impl Encode for str {
+    #[inline]
     fn encode(&self, out: &mut Writer) {
         out.put_str(self)
     }
 }
 
 impl Encode for String {
+    #[inline]
     fn encode(&self, out: &mut Writer) {
         out.put_str(self)
     }
 }
 
 impl Decode for String {
+    const MIN_WIRE_SIZE: usize = 4;
+
+    #[inline]
     fn decode(input: &mut Reader<'_>) -> Result<Self> {
         input.string()
     }
 }
 
 impl Encode for () {
+    #[inline]
     fn encode(&self, _: &mut Writer) {}
 
     #[inline]
@@ -398,6 +607,9 @@ impl Encode for () {
 }
 
 impl Decode for () {
+    const MIN_WIRE_SIZE: usize = 0;
+
+    #[inline]
     fn decode(_: &mut Reader<'_>) -> Result<Self> {
         Ok(())
     }
@@ -409,6 +621,7 @@ impl Decode for () {
 }
 
 impl<T: Encode> Encode for Option<T> {
+    #[inline]
     fn encode(&self, out: &mut Writer) {
         match self {
             Some(value) => {
@@ -421,6 +634,7 @@ impl<T: Encode> Encode for Option<T> {
 }
 
 impl<T: Decode> Decode for Option<T> {
+    #[inline]
     fn decode(input: &mut Reader<'_>) -> Result<Self> {
         if input.bool()? {
             Ok(Some(T::decode(input)?))
@@ -431,18 +645,23 @@ impl<T: Decode> Decode for Option<T> {
 }
 
 impl<T: Encode> Encode for [T] {
+    #[inline]
     fn encode(&self, out: &mut Writer) {
         T::encode_slice(self, out)
     }
 }
 
 impl<T: Encode> Encode for Vec<T> {
+    #[inline]
     fn encode(&self, out: &mut Writer) {
         self.as_slice().encode(out)
     }
 }
 
 impl<T: Decode> Decode for Vec<T> {
+    const MIN_WIRE_SIZE: usize = 4;
+
+    #[inline]
     fn decode(input: &mut Reader<'_>) -> Result<Self> {
         T::decode_vec(input)
     }
@@ -452,13 +671,23 @@ impl<T: Decode> Decode for Vec<T> {
 /// Android Kotlin's `Int`, which holds every `u8` (as `u16`, above).
 impl Encode for u8 {
     #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    const WIRE_SIZE: Option<usize> = Some(1);
+    #[cfg(not(all(target_vendor = "apple", not(feature = "jvm"))))]
+    const WIRE_SIZE: Option<usize> = Some(4);
+    #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    const IS_CONTIGUOUS_LE_POD: bool = true;
+
+    #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    #[inline]
     fn encode(&self, out: &mut Writer) {
         out.put_bytes(&[*self]);
     }
     #[cfg(not(all(target_vendor = "apple", not(feature = "jvm"))))]
+    #[inline]
     fn encode(&self, out: &mut Writer) {
         i32::from(*self).encode(out)
     }
+    #[inline]
     fn encode_slice(items: &[Self], out: &mut Writer) {
         out.put_count(items.len());
         out.put_bytes(items);
@@ -467,13 +696,22 @@ impl Encode for u8 {
 
 impl Decode for u8 {
     #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    const WIRE_SIZE: Option<usize> = Some(1);
+    #[cfg(not(all(target_vendor = "apple", not(feature = "jvm"))))]
+    const WIRE_SIZE: Option<usize> = Some(4);
+    #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    const IS_CONTIGUOUS_LE_POD: bool = true;
+    #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    #[inline]
     fn decode(input: &mut Reader<'_>) -> Result<Self> {
         Ok(input.bytes(1)?[0])
     }
     #[cfg(not(all(target_vendor = "apple", not(feature = "jvm"))))]
+    #[inline]
     fn decode(input: &mut Reader<'_>) -> Result<Self> {
         unsigned(i32::decode(input)?)
     }
+    #[inline]
     fn decode_vec(input: &mut Reader<'_>) -> Result<Vec<Self>> {
         let count = input.count()?;
         Ok(input.bytes(count)?.to_vec())
@@ -481,7 +719,8 @@ impl Decode for u8 {
 }
 
 /// Kotlin's `Map<String, V>`: an `i32` count, then each key and value.
-impl<V: Encode> Encode for std::collections::HashMap<String, V> {
+impl<V: Encode, S: std::hash::BuildHasher> Encode for std::collections::HashMap<String, V, S> {
+    #[inline]
     fn encode(&self, out: &mut Writer) {
         out.put_count(self.len());
         for (key, value) in self {
@@ -491,10 +730,14 @@ impl<V: Encode> Encode for std::collections::HashMap<String, V> {
     }
 }
 
-impl<V: Decode> Decode for std::collections::HashMap<String, V> {
+impl<V: Decode, S: std::hash::BuildHasher + Default> Decode for std::collections::HashMap<String, V, S> {
+    const MIN_WIRE_SIZE: usize = 4;
+
+    #[inline]
     fn decode(input: &mut Reader<'_>) -> Result<Self> {
         let count = input.count()?;
-        let mut map = std::collections::HashMap::with_capacity(count);
+        let cap = count.min(input.remaining() / (String::MIN_WIRE_SIZE + V::MIN_WIRE_SIZE).max(1));
+        let mut map = std::collections::HashMap::with_capacity_and_hasher(cap, S::default());
         for _ in 0..count {
             let key = String::decode(input)?;
             map.insert(key, V::decode(input)?);
@@ -508,12 +751,16 @@ impl<V: Decode> Decode for std::collections::HashMap<String, V> {
 pub struct Url(pub String);
 
 impl Encode for Url {
+    #[inline]
     fn encode(&self, out: &mut Writer) {
         self.0.encode(out)
     }
 }
 
 impl Decode for Url {
+    const MIN_WIRE_SIZE: usize = 4;
+
+    #[inline]
     fn decode(input: &mut Reader<'_>) -> Result<Self> {
         Ok(Url(String::decode(input)?))
     }
@@ -524,18 +771,23 @@ impl Decode for Url {
 pub struct Date(pub f64);
 
 impl Encode for Date {
+    #[inline]
     fn encode(&self, out: &mut Writer) {
         self.0.encode(out)
     }
 }
 
 impl Decode for Date {
+    const MIN_WIRE_SIZE: usize = 8;
+
+    #[inline]
     fn decode(input: &mut Reader<'_>) -> Result<Self> {
         Ok(Date(f64::decode(input)?))
     }
 }
 
 /// Decodes a whole buffer as one value: bytes left after it are an error, because the two sides disagree.
+#[inline]
 pub fn decode_all<T: Decode>(bytes: &[u8]) -> Result<T> {
     let mut reader = Reader::new(bytes);
     let value = T::decode(&mut reader)?;
@@ -634,8 +886,11 @@ mod tests {
     }
 
     #[test]
-    fn strings_use_ascii_or_utf16() {
+    fn strings_use_platform_wire_encoding() {
         assert_eq!(round_trip("Rexc".to_owned()), vec![4, 0, 0, 0, b'R', b'e', b'x', b'c']);
+        #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+        assert_eq!(round_trip("é".to_owned()), vec![2, 0, 0, 0, 0xc3, 0xa9]);
+        #[cfg(not(all(target_vendor = "apple", not(feature = "jvm"))))]
         assert_eq!(round_trip("é".to_owned()), vec![0xff, 0xff, 0xff, 0xff, 0xe9, 0x00]);
         assert_eq!(round_trip(Url("https://x".into()))[0], 9);
     }
@@ -657,6 +912,10 @@ mod tests {
     /// The bytes Swift's codec writes for the same values (`rexc-apple/Tests/RexcCoreTests/CodecTests.swift`).
     #[test]
     fn the_golden_bytes_of_both_platforms() {
+        #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+        let golden = "0700000005000000706c61696e01000000000000f83f00000000000000c00a00000068c3a96c6c6f20e29c93\
+                      020000000100000000000000feffffffffffffff000100000000000000000008400000000000001040010000803e";
+        #[cfg(not(all(target_vendor = "apple", not(feature = "jvm"))))]
         let golden = "0700000005000000706c61696e01000000000000f83f00000000000000c0f9ffffff6800e9006c006c006f0020001327\
                       020000000100000000000000feffffffffffffff000100000000000000000008400000000000001040010000803e";
         let golden: Vec<u8> =

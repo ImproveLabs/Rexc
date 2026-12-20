@@ -153,9 +153,9 @@ pub trait Scoped {
 
 /// The one instance of a mocked module, as `<Module>::try_get()` returns it on this backend ([`Bound`]).
 pub struct Instance<T> {
-    #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    #[cfg(not(target_arch = "wasm32"))]
     cell: OnceLock<T>,
-    #[cfg(not(all(target_vendor = "apple", not(feature = "jvm"))))]
+    #[cfg(target_arch = "wasm32")]
     cell: OnceLock<Arc<T>>,
 }
 
@@ -165,13 +165,15 @@ impl<T> Instance<T> {
     }
 
     /// The instance, made by `make` on first use.
-    #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    #[cfg(not(target_arch = "wasm32"))]
+    #[inline]
     pub fn get(&'static self, make: impl FnOnce() -> T) -> Bound<T> {
         Bound::from(self.cell.get_or_init(make))
     }
 
     /// The instance, made by `make` on first use.
-    #[cfg(not(all(target_vendor = "apple", not(feature = "jvm"))))]
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
     pub fn get(&'static self, make: impl FnOnce() -> T) -> Bound<T> {
         Bound::from(self.cell.get_or_init(|| Arc::new(make())).clone())
     }
@@ -253,15 +255,19 @@ impl<P: Clone + Send + 'static> Listeners<P> {
 
     /// Runs every listener with `payload`, on this thread, as Swift's send does on its thread.
     pub fn emit(&self, payload: P) {
-        let listeners: Vec<Listener<P>> = self
-            .shared
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .1
-            .iter()
-            .map(|(_, l)| l.clone())
-            .collect();
-        for listener in listeners {
+        let listeners: Vec<Listener<P>> = {
+            let guard = self.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if guard.1.is_empty() {
+                return;
+            }
+            guard.1.iter().map(|(_, l)| l.clone()).collect()
+        };
+        let len = listeners.len();
+        for (index, listener) in listeners.into_iter().enumerate() {
+            if index + 1 == len {
+                listener(Ok(payload));
+                break;
+            }
             listener(Ok(payload.clone()));
         }
     }

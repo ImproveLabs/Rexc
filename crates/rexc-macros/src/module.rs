@@ -18,6 +18,27 @@ enum Platform {
     Web,
 }
 
+impl Platform {
+    /// Target `#[cfg(...)]` attribute for this platform, or `None` when statically disabled by `rexc`'s features.
+    fn cfg(self) -> Option<TokenStream> {
+        match self {
+            Platform::Android => Some(if cfg!(feature = "jvm") {
+                quote! { #[cfg(not(target_arch = "wasm32"))] }
+            } else {
+                quote! { #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))] }
+            }),
+            Platform::Apple => {
+                if cfg!(feature = "jvm") {
+                    None
+                } else {
+                    Some(quote! { #[cfg(target_vendor = "apple")] })
+                }
+            }
+            Platform::Web => Some(quote! { #[cfg(target_arch = "wasm32")] }),
+        }
+    }
+}
+
 pub fn expand(item: &syn::ItemTrait, decl: &ModuleDecl) -> TokenStream {
     let vis = &item.vis;
     let name = &item.ident;
@@ -47,6 +68,7 @@ pub fn expand(item: &syn::ItemTrait, decl: &ModuleDecl) -> TokenStream {
 
             /// The module, bound on first use. Panics when it is not the module this code was compiled from, or
             /// (Android) while no `RexcHost` is started; `try_get` returns the error instead.
+            #[inline]
             pub fn get() -> rexc::Bound<#name> {
                 match Self::try_get() {
                     Ok(module) => module,
@@ -55,9 +77,9 @@ pub fn expand(item: &syn::ItemTrait, decl: &ModuleDecl) -> TokenStream {
             }
         }
 
-        rexc::on_android! { #android }
-        rexc::on_apple! { #apple }
-        rexc::on_web! { #web }
+        #android
+        #apple
+        #web
     }
 }
 
@@ -78,33 +100,24 @@ struct Gate {
 }
 
 impl Gate {
-    fn native(&self, tokens: TokenStream) -> TokenStream {
-        match (self.native, self.platform) {
-            (false, _) => TokenStream::new(),
-            (true, Platform::Android) => quote! { rexc::kotlin_native! { #tokens } },
-            (true, Platform::Apple) => quote! { rexc::apple_native! { #tokens } },
-            (true, Platform::Web) => quote! { rexc::web_native! { #tokens } },
-        }
-    }
-
-    fn mock(&self, tokens: TokenStream) -> TokenStream {
-        match (self.native, self.platform) {
-            (false, _) => tokens,
-            (true, Platform::Android) => quote! { rexc::kotlin_mock! { #tokens } },
-            (true, Platform::Apple) => quote! { rexc::apple_mock! { #tokens } },
-            (true, Platform::Web) => quote! { rexc::web_mock! { #tokens } },
-        }
+    fn use_native(&self) -> bool {
+        self.native && !cfg!(feature = "mock")
     }
 
     fn both(&self, native: TokenStream, mock: TokenStream) -> TokenStream {
-        let native = self.native(native);
-        let mock = self.mock(mock);
-        quote! { #native #mock }
+        if self.use_native() {
+            native
+        } else {
+            mock
+        }
     }
 }
 
 /// One platform's API: the module's binding, its mock, and its members.
 fn api(decl: &ModuleDecl, vis: &syn::Visibility, platform: Platform) -> TokenStream {
+    let Some(cfg) = platform.cfg() else {
+        return TokenStream::new();
+    };
     let members: Vec<&Member> = decl
         .members
         .iter()
@@ -124,21 +137,23 @@ fn api(decl: &ModuleDecl, vis: &syn::Visibility, platform: Platform) -> TokenStr
         },
     };
     let name = ident(&decl.name);
-    let native = match platform {
-        Platform::Android => android_binding(decl, &members),
-        Platform::Apple => apple_binding(decl, &members),
-        Platform::Web => web_binding(decl, &members),
+    let binding = if gate.use_native() {
+        match platform {
+            Platform::Android => android_binding(decl, &members, &cfg),
+            Platform::Apple => apple_binding(decl, &members, &cfg),
+            Platform::Web => web_binding(decl, &members, &cfg),
+        }
+    } else {
+        mock_binding(decl, vis, &members, platform, &cfg)
     };
-    let native = gate.native(native);
-    let mock = gate.mock(mock_binding(decl, vis, &members, platform));
     let methods: Vec<TokenStream> = members.iter().map(|m| method(m, &gate)).collect();
-    let events = events_trait(decl, vis, &members);
+    let events = events_trait(decl, vis, &members, &cfg);
     let signatures = signatures(decl, &members);
     quote! {
-        #native
-        #mock
+        #binding
         #events
 
+        #cfg
         #[allow(clippy::type_complexity)]
         impl #name {
             /// Every member as this code was compiled from its declaration: what binding checks.
@@ -289,7 +304,7 @@ fn text_setter(member: &Member) -> TokenStream {
 
 // MARK: - Bindings
 
-fn android_binding(decl: &ModuleDecl, members: &[&Member]) -> TokenStream {
+fn android_binding(decl: &ModuleDecl, members: &[&Member], cfg: &TokenStream) -> TokenStream {
     let name = ident(&decl.name);
     let inner = format_ident!("{}Inner", decl.name);
     let mut fields = Vec::new();
@@ -338,15 +353,18 @@ fn android_binding(decl: &ModuleDecl, members: &[&Member]) -> TokenStream {
         }
     }
     quote! {
+        #cfg
         #[doc(hidden)]
         struct #inner {
             module: rexc::android::Module,
             #(#fields)*
         }
 
+        #cfg
         impl #name {
             /// The module bound to the process's current host (`rexc::android::host`), bound again when the host
             /// changes. Fails while no `RexcHost` is started.
+            #[inline]
             pub fn try_get() -> rexc::Result<rexc::Bound<#name>> {
                 static MODULE: rexc::android::HostCache<#name> = rexc::android::HostCache::new();
                 MODULE.get(Self::bind).map(rexc::Bound::from)
@@ -382,7 +400,7 @@ fn web_closure_arg_indices(member: &Member) -> TokenStream {
     quote! { &[#(#literals),*] }
 }
 
-fn web_binding(decl: &ModuleDecl, members: &[&Member]) -> TokenStream {
+fn web_binding(decl: &ModuleDecl, members: &[&Member], cfg: &TokenStream) -> TokenStream {
     let name = ident(&decl.name);
     let inner = format_ident!("{}Inner", decl.name);
     let mut fields = Vec::new();
@@ -417,12 +435,14 @@ fn web_binding(decl: &ModuleDecl, members: &[&Member]) -> TokenStream {
         }
     }
     quote! {
+        #cfg
         #[doc(hidden)]
         struct #inner {
             module: rexc::web::Module,
             #(#fields)*
         }
 
+        #cfg
         impl #name {
             pub fn try_get() -> rexc::Result<rexc::Bound<#name>> {
                 static MODULE: rexc::web::HostCache<#name> = rexc::web::HostCache::new();
@@ -433,7 +453,7 @@ fn web_binding(decl: &ModuleDecl, members: &[&Member]) -> TokenStream {
                         module,
                         #(#binds)*
                     } })
-                }).map(|module| rexc::Bound::from(std::sync::Arc::new(module)))
+                }).map(rexc::Bound::from)
             }
         }
     }
@@ -515,13 +535,22 @@ fn web_setter(member: &Member) -> TokenStream {
     }
 }
 
-/// Whether a member is called with C values (`direct`): synchronous, not main-actor, and every value a scalar.
+/// Whether a type crosses as a single C register in `REXC_ABI_DIRECT`: scalars, `Date` (`f64`),
+/// `RexcBuffer` (`u64`), and `SharedRef` / `Option<SharedRef>` (`*mut c_void`).
+fn is_direct_type(ty: &TypeRef) -> bool {
+    match ty {
+        TypeRef::Scalar(_) | TypeRef::Date | TypeRef::Buffer | TypeRef::SharedRef => true,
+        TypeRef::Optional(inner) => matches!(inner.as_ref(), TypeRef::SharedRef),
+        _ => false,
+    }
+}
+
+/// Whether a member is called with C values (`direct`): synchronous (including sync `@MainActor`) and every value
+/// direct-eligible.
 fn is_direct(parameters: &[&TypeRef], result: &TypeRef, member: &Member) -> bool {
-    let scalar = |t: &TypeRef| matches!(t, TypeRef::Scalar(_));
     !member.is_async
-        && !member.main_actor
-        && parameters.iter().all(|t| scalar(t))
-        && (scalar(result) || *result == TypeRef::Unit)
+        && parameters.iter().all(|t| is_direct_type(t))
+        && (is_direct_type(result) || *result == TypeRef::Unit)
 }
 
 fn apple_abi(member: &Member, setter: bool) -> TokenStream {
@@ -541,7 +570,7 @@ fn apple_abi(member: &Member, setter: bool) -> TokenStream {
     quote! { Some((rexc::apple::Abi::#abi, #main_actor)) }
 }
 
-fn apple_binding(decl: &ModuleDecl, members: &[&Member]) -> TokenStream {
+fn apple_binding(decl: &ModuleDecl, members: &[&Member], cfg: &TokenStream) -> TokenStream {
     let name = ident(&decl.name);
     let inner = format_ident!("{}Inner", decl.name);
     let class = decl.swift.as_deref().unwrap_or_default();
@@ -589,19 +618,23 @@ fn apple_binding(decl: &ModuleDecl, members: &[&Member]) -> TokenStream {
         }
     }
     quote! {
+        #cfg
         unsafe extern "C" {
             fn #symbol() -> *const rexc::apple::VTable;
         }
 
+        #cfg
         #[doc(hidden)]
         struct #inner {
             module: rexc::apple::Module,
             #(#fields)*
         }
 
+        #cfg
         impl #name {
             /// The module, bound once: every member is found by name and its fingerprint checked against this
             /// declaration, so a Swift side built from another revision fails here, naming the member.
+            #[inline]
             pub fn try_get() -> rexc::Result<rexc::Bound<#name>> {
                 static MODULE: std::sync::OnceLock<rexc::Result<#name>> = std::sync::OnceLock::new();
                 MODULE
@@ -625,7 +658,13 @@ fn apple_binding(decl: &ModuleDecl, members: &[&Member]) -> TokenStream {
 
 // MARK: - Mocks
 
-fn mock_binding(decl: &ModuleDecl, vis: &syn::Visibility, members: &[&Member], platform: Platform) -> TokenStream {
+fn mock_binding(
+    decl: &ModuleDecl,
+    vis: &syn::Visibility,
+    members: &[&Member],
+    platform: Platform,
+    cfg: &TokenStream,
+) -> TokenStream {
     let name = ident(&decl.name);
     let inner = format_ident!("{}Inner", decl.name);
     let mock = format_ident!("{}Mock", decl.name);
@@ -704,9 +743,13 @@ fn mock_binding(decl: &ModuleDecl, vis: &syn::Visibility, members: &[&Member], p
                     quote! {
                         #[doc = #text]
                         pub fn #emit(&self, payload: #payload) {
-                            self.inner.#field.emit(payload.clone());
                             #[cfg(target_arch = "wasm32")]
-                            rexc::web::emit(Self::NAME, #js, payload);
+                            {
+                                self.inner.#field.emit(payload.clone());
+                                rexc::web::emit(Self::NAME, #js, payload);
+                            }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            self.inner.#field.emit(payload);
                         }
                     }
                 });
@@ -738,6 +781,7 @@ fn mock_binding(decl: &ModuleDecl, vis: &syn::Visibility, members: &[&Member], p
         decl.name, decl.name
     );
     quote! {
+        #cfg
         #[doc = #mock_doc]
         #[allow(unused_variables)]
         #[allow(clippy::type_complexity)]
@@ -745,14 +789,17 @@ fn mock_binding(decl: &ModuleDecl, vis: &syn::Visibility, members: &[&Member], p
             #(#methods)*
         }
 
+        #cfg
         #[doc(hidden)]
         struct #inner {
             mock: rexc::mock::Slot<dyn #mock>,
             #(#fields)*
         }
 
+        #cfg
         impl #name {
             /// The module, which answers with the mock a test installed (`mock`).
+            #[inline]
             pub fn try_get() -> rexc::Result<rexc::Bound<#name>> {
                 static MODULE: rexc::mock::Instance<#name> = rexc::mock::Instance::new();
                 Ok(MODULE.get(|| #name { inner: #inner { mock: rexc::mock::Slot::new(), #(#listeners)* } }))
@@ -821,6 +868,7 @@ fn method(member: &Member, gate: &Gate) -> TokenStream {
                 }
 
                 #[doc = #now_doc]
+                #[inline]
                 pub fn #now(&self, #(#parameters),*) -> rexc::Result<#result> {
                     #now_body
                 }
@@ -880,6 +928,7 @@ fn method(member: &Member, gate: &Gate) -> TokenStream {
                 let set_doc = format!(" Sets `{js}`.");
                 quote! {
                     #[doc = #set_doc]
+                    #[inline]
                     pub fn #set(&self, value: #value) -> rexc::Result<()> {
                         #body
                     }
@@ -941,10 +990,10 @@ fn method(member: &Member, gate: &Gate) -> TokenStream {
                     return Ok(());
                 },
                 Platform::Apple => quote! {
-                    #[allow(unused_mut)]
-                    let mut arguments = rexc::Writer::new();
-                    #(rexc::Encode::encode(&#arguments, &mut arguments);)*
-                    self.inner.module.call::<()>(self.inner.#field, &arguments)?;
+                    rexc::Writer::with_tls_scratch(|arguments| {
+                        #(rexc::Encode::encode(&#arguments, arguments);)*
+                        self.inner.module.call::<()>(self.inner.#field, arguments)
+                    })?;
                     #(#arguments.detach();)*
                     return Ok(());
                 },
@@ -993,6 +1042,8 @@ fn android_argument(name: &TokenStream, ty: &TypeRef) -> TokenStream {
         'F' => quote! { .float(#name) },
         'D' => quote! { .double(#name) },
         'f' => quote! { .closure(#name) },
+        'S' if matches!(ty, TypeRef::Optional(_)) => quote! { .opt_string(#name) },
+        'S' => quote! { .string(#name) },
         'B' => quote! { .bytes(#name) },
         'N' | 'G' | 'R' | 'U' | 'O' => quote! { .array(#name) },
         'X' => quote! { .buffer(#name) },
@@ -1068,16 +1119,12 @@ fn android_setter(member: &Member) -> TokenStream {
 fn apple_arguments<'a>(values: impl Iterator<Item = (TokenStream, &'a TypeRef)>) -> TokenStream {
     let statements = values.map(|(name, ty)| {
         if is_shared_ref(ty).is_some() {
-            quote! { rexc::apple::lend(#name, &mut arguments); }
+            quote! { rexc::apple::lend(#name, arguments); }
         } else {
-            quote! { rexc::Encode::encode(&#name, &mut arguments); }
+            quote! { rexc::Encode::encode(&#name, arguments); }
         }
     });
-    quote! {
-        #[allow(unused_mut)]
-        let mut arguments = rexc::Writer::new();
-        #(#statements)*
-    }
+    quote! { #(#statements)* }
 }
 
 fn c_type(ty: &TypeRef) -> TokenStream {
@@ -1086,21 +1133,109 @@ fn c_type(ty: &TypeRef) -> TokenStream {
             let s = format_ident!("{s}");
             quote! { #s }
         }
+        TypeRef::Date => quote! { f64 },
+        TypeRef::Buffer => quote! { u64 },
+        TypeRef::SharedRef => quote! { *mut std::ffi::c_void },
+        TypeRef::Optional(inner) if matches!(inner.as_ref(), TypeRef::SharedRef) => quote! { *mut std::ffi::c_void },
         _ => quote! { () },
+    }
+}
+
+fn direct_arg_expr(name: &TokenStream, ty: &TypeRef) -> TokenStream {
+    match ty {
+        TypeRef::Scalar(_) => quote! { #name },
+        TypeRef::Date => quote! { #name.0 },
+        TypeRef::Buffer => quote! { #name.retain_raw() },
+        TypeRef::SharedRef => quote! { rexc::apple::SharedRefArg::raw_object(#name) },
+        TypeRef::Optional(inner) if matches!(inner.as_ref(), TypeRef::SharedRef) => {
+            quote! { rexc::apple::SharedRefArg::raw_object(#name) }
+        }
+        _ => quote! { #name },
+    }
+}
+
+fn direct_result_expr(result: &TypeRef) -> TokenStream {
+    match result {
+        TypeRef::Date => quote! { rexc::apple::Module::direct(value, error).map(rexc::Date) },
+        TypeRef::Buffer => quote! { rexc::apple::Module::direct(value, error).and_then(rexc::RexcBuffer::adopt_raw) },
+        TypeRef::SharedRef => {
+            quote! { rexc::apple::Module::direct(value, error).and_then(|raw| unsafe { rexc::SharedRef::from_retained(raw) }) }
+        }
+        TypeRef::Optional(inner) if matches!(inner.as_ref(), TypeRef::SharedRef) => quote! {
+            rexc::apple::Module::direct(value, error).and_then(|raw| {
+                if raw.is_null() {
+                    Ok(None)
+                } else {
+                    unsafe { rexc::SharedRef::from_retained(raw) }.map(Some)
+                }
+            })
+        },
+        _ => quote! { rexc::apple::Module::direct(value, error) },
     }
 }
 
 /// A direct call: the thunk with C values and the error out-parameter.
 fn apple_direct(field: &Ident, values: &[(TokenStream, &TypeRef)], result: &TypeRef) -> TokenStream {
     let c_parameters = values.iter().map(|(_, t)| c_type(t));
-    let names = values.iter().map(|(n, _)| n);
+    let args = values.iter().map(|(n, t)| direct_arg_expr(n, t));
     let c_result = c_type(result);
+    let convert_result = direct_result_expr(result);
     quote! {
         let thunk: extern "C" fn(*const std::ffi::c_void, #(#c_parameters,)* *mut rexc::apple::RexcBuf) -> #c_result =
             unsafe { std::mem::transmute(self.inner.#field.get()) };
         let mut error = rexc::apple::RexcBuf::empty();
-        let value = thunk(self.inner.module.instance(), #(#names,)* &mut error);
-        return rexc::apple::Module::direct(value, error);
+        let value = thunk(self.inner.module.instance(), #(#args,)* &mut error);
+        return #convert_result;
+    }
+}
+
+/// Async form of a sync `@MainActor` direct-ABI member: dispatches the direct thunk onto `_dispatch_main_q` without
+/// encoding or decoding a buffer.
+fn apple_direct_on_main(field: &Ident, values: &[(TokenStream, &TypeRef)], result: &TypeRef) -> TokenStream {
+    let c_parameters = values.iter().map(|(_, t)| c_type(t));
+    let c_result = c_type(result);
+    let convert_result = direct_result_expr(result);
+    let mut prepares = Vec::new();
+    let mut call_args = Vec::new();
+    let mut drops = Vec::new();
+    for (index, (name, ty)) in values.iter().enumerate() {
+        let raw = format_ident!("_rexc_arg_{index}");
+        match ty {
+            TypeRef::SharedRef => {
+                let kept = format_ident!("_rexc_kept_{index}");
+                prepares.push(quote! {
+                    let #kept = rexc::apple::SharedRefArg::kept(#name);
+                    let #raw = rexc::apple::SharedRefArg::raw_object(#name) as usize;
+                });
+                call_args.push(quote! { #raw as *mut std::ffi::c_void });
+                drops.push(quote! { drop(#kept); });
+            }
+            TypeRef::Optional(inner) if matches!(inner.as_ref(), TypeRef::SharedRef) => {
+                let kept = format_ident!("_rexc_kept_{index}");
+                prepares.push(quote! {
+                    let #kept = rexc::apple::SharedRefArg::kept(#name);
+                    let #raw = rexc::apple::SharedRefArg::raw_object(#name) as usize;
+                });
+                call_args.push(quote! { #raw as *mut std::ffi::c_void });
+                drops.push(quote! { drop(#kept); });
+            }
+            _ => {
+                let expr = direct_arg_expr(name, ty);
+                prepares.push(quote! { let #raw = #expr; });
+                call_args.push(quote! { #raw });
+            }
+        }
+    }
+    quote! {
+        let thunk: extern "C" fn(*const std::ffi::c_void, #(#c_parameters,)* *mut rexc::apple::RexcBuf) -> #c_result =
+            unsafe { std::mem::transmute(self.inner.#field.get()) };
+        #(#prepares)*
+        return self.inner.module.run_on_main_direct(move |instance| {
+            let mut error = rexc::apple::RexcBuf::empty();
+            let value = thunk(instance, #(#call_args,)* &mut error);
+            #(#drops)*
+            #convert_result
+        });
     }
 }
 
@@ -1116,7 +1251,10 @@ fn apple_call(member: &Member, on_main: bool) -> TokenStream {
         })
         .collect();
     let types: Vec<&TypeRef> = member.parameters.iter().map(|p| &p.ty).collect();
-    if !on_main && is_direct(&types, &member.returns, member) {
+    if is_direct(&types, &member.returns, member) {
+        if on_main {
+            return apple_direct_on_main(&field, &values, &member.returns);
+        }
         return apple_direct(&field, &values, &member.returns);
     }
     let encode = apple_arguments(values.iter().cloned());
@@ -1132,8 +1270,10 @@ fn apple_call(member: &Member, on_main: bool) -> TokenStream {
             Some(true) => quote! { call_on_main_opt_shared_ref },
         };
         return quote! {
-            #encode
-            return self.inner.module.#call(self.inner.#field, &arguments, vec![#(#kept),*]);
+            return rexc::Writer::with_tls_scratch(|arguments| {
+                #encode
+                self.inner.module.#call(self.inner.#field, arguments, vec![#(#kept),*])
+            });
         };
     }
     let call = match (shared, member.is_async) {
@@ -1145,8 +1285,10 @@ fn apple_call(member: &Member, on_main: bool) -> TokenStream {
         (Some(true), true) => quote! { call_async_opt_shared_ref },
     };
     quote! {
-        #encode
-        return self.inner.module.#call(self.inner.#field, &arguments);
+        return rexc::Writer::with_tls_scratch(|arguments| {
+            #encode
+            self.inner.module.#call(self.inner.#field, arguments)
+        });
     }
 }
 
@@ -1171,15 +1313,17 @@ fn apple_setter(member: &Member) -> TokenStream {
     }
     let encode = apple_arguments(values.iter().cloned());
     quote! {
-        #encode
-        return self.inner.module.call::<()>(self.inner.#field, &arguments);
+        return rexc::Writer::with_tls_scratch(|arguments| {
+            #encode
+            self.inner.module.call::<()>(self.inner.#field, arguments)
+        });
     }
 }
 
 // MARK: - Events
 
 /// `<Module>Events`, one method per event that does nothing until implemented, and `subscribe_all`.
-fn events_trait(decl: &ModuleDecl, vis: &syn::Visibility, members: &[&Member]) -> TokenStream {
+fn events_trait(decl: &ModuleDecl, vis: &syn::Visibility, members: &[&Member], cfg: &TokenStream) -> TokenStream {
     let events: Vec<&&Member> = members.iter().filter(|m| matches!(m.kind, MemberKind::Event { .. })).collect();
     if events.is_empty() {
         return TokenStream::new();
@@ -1226,6 +1370,7 @@ fn events_trait(decl: &ModuleDecl, vis: &syn::Visibility, members: &[&Member]) -
         decl.name
     );
     quote! {
+        #cfg
         #[doc = #doc]
         #vis trait #trait_name: Send + Sync + 'static {
             #(#methods)*
@@ -1235,6 +1380,7 @@ fn events_trait(decl: &ModuleDecl, vis: &syn::Visibility, members: &[&Member]) -
             }
         }
 
+        #cfg
         impl #name {
             /// Subscribes `events` to every event of the module. Dropping the one subscription it returns removes
             /// them all.

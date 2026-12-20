@@ -52,10 +52,21 @@ function flatten(tree: string): string[][] {
   return parts.filter((p) => p.trim()).flatMap((part) => flatten(part).map((path) => [...prefix, ...path]));
 }
 
+const sourcesCache = new Map<string, string[]>();
+
+function cachedSources(srcDir: string): string[] {
+  let cached = sourcesCache.get(srcDir);
+  if (!cached) {
+    cached = sources(srcDir);
+    sourcesCache.set(srcDir, cached);
+  }
+  return cached;
+}
+
 /** The crate that defines `name`, when `declaring` imports it from another path dependency; otherwise `undefined`
  * (the declaring crate defines it, and names it at its root). */
 export function definingCrate(declaring: ResolvedCrate, name: string): ResolvedCrate | undefined {
-  const files = sources(join(declaring.dir, "src"));
+  const files = cachedSources(join(declaring.dir, "src"));
   if (files.some((text) => new RegExp(`\\b(struct|enum)\\s+${name}\\b`).test(text))) return undefined;
   for (const text of files) {
     for (const match of text.matchAll(/\buse\s+([^;]+);/g)) {

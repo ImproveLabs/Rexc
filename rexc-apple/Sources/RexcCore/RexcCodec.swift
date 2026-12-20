@@ -32,10 +32,12 @@ public enum RexcHandles: Sendable {
 }
 
 /// Appends encoded values to a growable malloc buffer that Rust frees.
+@frozen
 public struct RexcWriter: ~Copyable {
   @usableFromInline var ptr: UnsafeMutablePointer<UInt8>?
   @usableFromInline var len: Int = 0
   @usableFromInline var cap: Int = 0
+  @usableFromInline var ownsBuffer: Bool = true
   /// How the platform objects written here cross.
   public let handles: RexcHandles
 
@@ -48,13 +50,30 @@ public struct RexcWriter: ~Copyable {
     reserve(capacity)
   }
 
+  @inlinable public init(stackScratch: UnsafeMutableBufferPointer<UInt8>, handles: RexcHandles = .given) {
+    self.ptr = stackScratch.baseAddress
+    self.len = 0
+    self.cap = stackScratch.count
+    self.ownsBuffer = false
+    self.handles = handles
+  }
+
   @inlinable
   mutating func reserve(_ extra: Int) {
     let needed = len + extra
     if needed <= cap { return }
     var newCap = Swift.max(cap * 2, 64)
     while newCap < needed { newCap *= 2 }
-    ptr = realloc(ptr, newCap)?.assumingMemoryBound(to: UInt8.self)
+    if ownsBuffer {
+      ptr = realloc(ptr, newCap)?.assumingMemoryBound(to: UInt8.self)
+    } else {
+      let newPtr = malloc(newCap)?.assumingMemoryBound(to: UInt8.self)
+      if let newPtr, let ptr, len > 0 {
+        newPtr.update(from: ptr, count: len)
+      }
+      ptr = newPtr
+      ownsBuffer = true
+    }
     cap = newCap
   }
 
@@ -68,11 +87,10 @@ public struct RexcWriter: ~Copyable {
 
   @inlinable
   public mutating func writeFixed<T: FixedWidthInteger>(_ value: T) {
-    reserve(MemoryLayout<T>.size)
-    withUnsafeBytes(of: value.littleEndian) { bytes in
-      UnsafeMutableRawPointer(ptr! + len).copyMemory(from: bytes.baseAddress!, byteCount: bytes.count)
-    }
-    len += MemoryLayout<T>.size
+    let size = MemoryLayout<T>.size
+    reserve(size)
+    UnsafeMutableRawPointer(ptr! + len).storeBytes(of: value.littleEndian, as: T.self)
+    len += size
   }
 
   /// A length or count prefix: a little-endian Int32, as Expo's binary format writes it.
@@ -83,14 +101,41 @@ public struct RexcWriter: ~Copyable {
   }
 
   /// Moves the bytes into `out`, which Rust then owns.
+  @inlinable
   public consuming func finish(into out: UnsafeMutablePointer<rexc_buf>) {
-    out.pointee = rexc_buf(ptr: ptr, len: len, cap: cap)
+    if ownsBuffer {
+      out.pointee = rexc_buf(ptr: ptr, len: len, cap: cap)
+    } else if len > 0, let ptr {
+      let copy = malloc(len)?.assumingMemoryBound(to: UInt8.self)
+      copy?.update(from: ptr, count: len)
+      out.pointee = rexc_buf(ptr: copy, len: len, cap: len)
+    } else {
+      out.pointee = rexc_buf(ptr: nil, len: 0, cap: 0)
+    }
     discard self
+  }
+
+  /// Passes the written bytes to `body` without transferring ownership, avoiding malloc/free when still on stack scratch.
+  @inlinable
+  public consuming func withBorrowedBytes<Result>(_ body: (UnsafePointer<UInt8>?, Int) throws -> Result) rethrows -> Result {
+    let bytePtr = len > 0 ? UnsafePointer(ptr) : nil
+    let byteLen = len
+    let rawPtr = ptr
+    let shouldFree = ownsBuffer
+    discard self
+    defer {
+      if shouldFree {
+        free(rawPtr)
+      }
+    }
+    return try body(bytePtr, byteLen)
   }
 
   /// A writer dropped without `finish` frees its bytes.
   deinit {
-    free(ptr)
+    if ownsBuffer {
+      free(ptr)
+    }
   }
 }
 
@@ -113,10 +158,7 @@ public struct RexcReader: ~Copyable {
   public mutating func readFixed<T: FixedWidthInteger>(_: T.Type) throws(RexcDecodeError) -> T {
     let size = MemoryLayout<T>.size
     guard offset + size <= count, let base else { throw RexcDecodeError.truncated }
-    var value: T = 0
-    withUnsafeMutableBytes(of: &value) { bytes in
-      bytes.copyMemory(from: UnsafeRawBufferPointer(start: base + offset, count: size))
-    }
+    let value = UnsafeRawPointer(base + offset).loadUnaligned(as: T.self)
     offset += size
     return T(littleEndian: value)
   }
@@ -156,11 +198,21 @@ public enum RexcDecodeError: Error, Sendable, CustomStringConvertible {
 }
 
 public protocol RexcEncodable {
+  static var _rexcContiguousStride: Int? { get }
   func rexcEncode(into writer: inout RexcWriter)
 }
 
+extension RexcEncodable {
+  @inlinable public static var _rexcContiguousStride: Int? { nil }
+}
+
 public protocol RexcDecodable {
+  static var _rexcContiguousDecodeStride: Int? { get }
   init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError)
+}
+
+extension RexcDecodable {
+  @inlinable public static var _rexcContiguousDecodeStride: Int? { nil }
 }
 
 public typealias RexcCodable = RexcEncodable & RexcDecodable
@@ -175,6 +227,8 @@ extension Bool: RexcCodable {
 }
 
 extension Int: RexcCodable {
+  @inlinable public static var _rexcContiguousStride: Int? { MemoryLayout<Self>.stride }
+  @inlinable public static var _rexcContiguousDecodeStride: Int? { MemoryLayout<Self>.stride }
   @inlinable public func rexcEncode(into writer: inout RexcWriter) { writer.writeFixed(Int64(self)) }
   @inlinable public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
     self = Int(try reader.readFixed(Int64.self))
@@ -182,38 +236,56 @@ extension Int: RexcCodable {
 }
 
 extension Int8: RexcCodable {
+  @inlinable public static var _rexcContiguousStride: Int? { MemoryLayout<Self>.stride }
+  @inlinable public static var _rexcContiguousDecodeStride: Int? { MemoryLayout<Self>.stride }
   @inlinable public func rexcEncode(into writer: inout RexcWriter) { writer.writeFixed(self) }
   @inlinable public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) { self = try reader.readFixed(Int8.self) }
 }
 extension Int16: RexcCodable {
+  @inlinable public static var _rexcContiguousStride: Int? { MemoryLayout<Self>.stride }
+  @inlinable public static var _rexcContiguousDecodeStride: Int? { MemoryLayout<Self>.stride }
   @inlinable public func rexcEncode(into writer: inout RexcWriter) { writer.writeFixed(self) }
   @inlinable public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) { self = try reader.readFixed(Int16.self) }
 }
 extension Int32: RexcCodable {
+  @inlinable public static var _rexcContiguousStride: Int? { MemoryLayout<Self>.stride }
+  @inlinable public static var _rexcContiguousDecodeStride: Int? { MemoryLayout<Self>.stride }
   @inlinable public func rexcEncode(into writer: inout RexcWriter) { writer.writeFixed(self) }
   @inlinable public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) { self = try reader.readFixed(Int32.self) }
 }
 extension Int64: RexcCodable {
+  @inlinable public static var _rexcContiguousStride: Int? { MemoryLayout<Self>.stride }
+  @inlinable public static var _rexcContiguousDecodeStride: Int? { MemoryLayout<Self>.stride }
   @inlinable public func rexcEncode(into writer: inout RexcWriter) { writer.writeFixed(self) }
   @inlinable public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) { self = try reader.readFixed(Int64.self) }
 }
 extension UInt8: RexcCodable {
+  @inlinable public static var _rexcContiguousStride: Int? { MemoryLayout<Self>.stride }
+  @inlinable public static var _rexcContiguousDecodeStride: Int? { MemoryLayout<Self>.stride }
   @inlinable public func rexcEncode(into writer: inout RexcWriter) { writer.writeFixed(self) }
   @inlinable public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) { self = try reader.readFixed(UInt8.self) }
 }
 extension UInt16: RexcCodable {
+  @inlinable public static var _rexcContiguousStride: Int? { MemoryLayout<Self>.stride }
+  @inlinable public static var _rexcContiguousDecodeStride: Int? { MemoryLayout<Self>.stride }
   @inlinable public func rexcEncode(into writer: inout RexcWriter) { writer.writeFixed(self) }
   @inlinable public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) { self = try reader.readFixed(UInt16.self) }
 }
 extension UInt32: RexcCodable {
+  @inlinable public static var _rexcContiguousStride: Int? { MemoryLayout<Self>.stride }
+  @inlinable public static var _rexcContiguousDecodeStride: Int? { MemoryLayout<Self>.stride }
   @inlinable public func rexcEncode(into writer: inout RexcWriter) { writer.writeFixed(self) }
   @inlinable public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) { self = try reader.readFixed(UInt32.self) }
 }
 extension UInt64: RexcCodable {
+  @inlinable public static var _rexcContiguousStride: Int? { MemoryLayout<Self>.stride }
+  @inlinable public static var _rexcContiguousDecodeStride: Int? { MemoryLayout<Self>.stride }
   @inlinable public func rexcEncode(into writer: inout RexcWriter) { writer.writeFixed(self) }
   @inlinable public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) { self = try reader.readFixed(UInt64.self) }
 }
 extension UInt: RexcCodable {
+  @inlinable public static var _rexcContiguousStride: Int? { MemoryLayout<Self>.stride }
+  @inlinable public static var _rexcContiguousDecodeStride: Int? { MemoryLayout<Self>.stride }
   @inlinable public func rexcEncode(into writer: inout RexcWriter) { writer.writeFixed(UInt64(self)) }
   @inlinable public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
     self = UInt(try reader.readFixed(UInt64.self))
@@ -221,6 +293,8 @@ extension UInt: RexcCodable {
 }
 
 extension Double: RexcCodable {
+  @inlinable public static var _rexcContiguousStride: Int? { MemoryLayout<Self>.stride }
+  @inlinable public static var _rexcContiguousDecodeStride: Int? { MemoryLayout<Self>.stride }
   @inlinable public func rexcEncode(into writer: inout RexcWriter) { writer.writeFixed(bitPattern) }
   @inlinable public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
     self = Double(bitPattern: try reader.readFixed(UInt64.self))
@@ -228,6 +302,8 @@ extension Double: RexcCodable {
 }
 
 extension Float: RexcCodable {
+  @inlinable public static var _rexcContiguousStride: Int? { MemoryLayout<Self>.stride }
+  @inlinable public static var _rexcContiguousDecodeStride: Int? { MemoryLayout<Self>.stride }
   @inlinable public func rexcEncode(into writer: inout RexcWriter) { writer.writeFixed(bitPattern) }
   @inlinable public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
     self = Float(bitPattern: try reader.readFixed(UInt32.self))
@@ -236,48 +312,33 @@ extension Float: RexcCodable {
 
 // MARK: - Strings and bytes
 
+@usableFromInline
+let _rexcUncheckedFromUTF8: (@convention(thin) (UnsafeBufferPointer<UInt8>) -> String)? = {
+  guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "$sSS18_uncheckedFromUTF8ySSSRys5UInt8VGFZ") else {
+    return nil
+  }
+  return unsafeBitCast(sym, to: (@convention(thin) (UnsafeBufferPointer<UInt8>) -> String).self)
+}()
+
 extension String: RexcCodable {
-  /// ASCII as its bytes; anything else as UTF-16LE code units, which Swift transcodes from its native UTF-8.
+  /// Native UTF-8: a non-negative Int32 byte length followed by the raw UTF-8 bytes.
   @inlinable
   public func rexcEncode(into writer: inout RexcWriter) {
     var copy = self
-    let wroteASCII = copy.withUTF8 { utf8 -> Bool in
-      guard _rexcIsASCII(utf8) else { return false }
+    copy.withUTF8 { utf8 in
       writer.writeCount(utf8.count)
       writer.writeBytes(UnsafeRawBufferPointer(utf8))
-      return true
     }
-    if wroteASCII { return }
-    let units = utf16.count
-    precondition(units <= Int(Int32.max), "Rexc: a string of \(units) UTF-16 units doesn't fit Expo's Int32 prefix")
-    writer.writeFixed(Int32(-units))
-    writer.reserve(units * 2)
-    // Apple platforms are little-endian, so the units go in as they are.
-    var target = UnsafeMutableRawPointer(writer.ptr! + writer.len)
-    for unit in utf16 {
-      target.storeBytes(of: unit, as: UInt16.self)
-      target += 2
-    }
-    writer.len += units * 2
   }
 
   @inlinable
   public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
-    let prefix = Int(try reader.readFixed(Int32.self))
-    if prefix >= 0 {
-      self = String(decoding: try reader.readBytes(prefix), as: UTF8.self)
-      return
-    }
-    let units = -prefix
-    let bytes = try reader.readBytes(units * 2)
-    guard let start = bytes.baseAddress else {
-      self = ""
-      return
-    }
-    if Int(bitPattern: start) % 2 == 0 {
-      self = String(decoding: UnsafeBufferPointer(start: start.assumingMemoryBound(to: UInt16.self), count: units), as: UTF16.self)
+    let length = try reader.readCount()
+    let bytes = try reader.readBytes(length)
+    if let fn = _rexcUncheckedFromUTF8 {
+      self = fn(bytes.bindMemory(to: UInt8.self))
     } else {
-      self = String(decoding: (0..<units).map { bytes.loadUnaligned(fromByteOffset: $0 * 2, as: UInt16.self) }, as: UTF16.self)
+      self = String(decoding: bytes, as: UTF8.self)
     }
   }
 }
@@ -301,22 +362,32 @@ public func _rexcIsASCII(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
 }
 
 extension Data: RexcCodable {
+  @inlinable
   public func rexcEncode(into writer: inout RexcWriter) {
     writer.writeCount(count)
     withUnsafeBytes { writer.writeBytes($0) }
   }
 
+  @inlinable
   public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
     let length = try reader.readCount()
-    self = Data(try reader.readBytes(length))
+    let bytes = try reader.readBytes(length)
+    if length >= 4096, let src = bytes.baseAddress, let dst = malloc(length) {
+      dst.copyMemory(from: src, byteCount: length)
+      self = Data(bytesNoCopy: dst, count: length, deallocator: .free)
+    } else {
+      self = Data(bytes)
+    }
   }
 }
 
 extension URL: RexcCodable {
+  @inlinable
   public func rexcEncode(into writer: inout RexcWriter) {
     absoluteString.rexcEncode(into: &writer)
   }
 
+  @inlinable
   public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
     let string = try String(rexcFrom: &reader)
     guard let url = URL(string: string) else { throw RexcDecodeError.invalid("not a URL: \(string)") }
@@ -325,10 +396,12 @@ extension URL: RexcCodable {
 }
 
 extension Date: RexcCodable {
+  @inlinable
   public func rexcEncode(into writer: inout RexcWriter) {
     timeIntervalSince1970.rexcEncode(into: &writer)
   }
 
+  @inlinable
   public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
     self = Date(timeIntervalSince1970: try Double(rexcFrom: &reader))
   }
@@ -360,6 +433,18 @@ extension Array: RexcEncodable where Element: RexcEncodable {
   @inlinable
   public func rexcEncode(into writer: inout RexcWriter) {
     writer.writeCount(count)
+    guard count > 0 else { return }
+    if let stride = Element._rexcContiguousStride {
+      let byteCount = count * stride
+      writer.reserve(byteCount)
+      withUnsafeBytes { raw in
+        if let src = raw.baseAddress, let dst = writer.ptr {
+          UnsafeMutableRawPointer(dst + writer.len).copyMemory(from: src, byteCount: byteCount)
+        }
+      }
+      writer.len += byteCount
+      return
+    }
     for element in self { element.rexcEncode(into: &writer) }
   }
 }
@@ -368,6 +453,22 @@ extension Array: RexcDecodable where Element: RexcDecodable {
   @inlinable
   public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
     let count = try reader.readCount()
+    guard count > 0 else {
+      self = []
+      return
+    }
+    if let stride = Element._rexcContiguousDecodeStride {
+      let (byteCount, overflow) = count.multipliedReportingOverflow(by: stride)
+      guard !overflow else { throw RexcDecodeError.truncated }
+      let bytes = try reader.readBytes(byteCount)
+      self = Array<Element>(unsafeUninitializedCapacity: count) { buffer, initializedCount in
+        if let dst = buffer.baseAddress, let src = bytes.baseAddress {
+          UnsafeMutableRawPointer(dst).copyMemory(from: src, byteCount: byteCount)
+        }
+        initializedCount = count
+      }
+      return
+    }
     var result: [Element] = []
     result.reserveCapacity(Swift.min(count, 1 << 16))
     for _ in 0..<count { result.append(try Element(rexcFrom: &reader)) }
@@ -376,6 +477,7 @@ extension Array: RexcDecodable where Element: RexcDecodable {
 }
 
 extension Set: RexcEncodable where Element: RexcEncodable {
+  @inlinable
   public func rexcEncode(into writer: inout RexcWriter) {
     writer.writeCount(count)
     for element in self { element.rexcEncode(into: &writer) }
@@ -383,15 +485,18 @@ extension Set: RexcEncodable where Element: RexcEncodable {
 }
 
 extension Set: RexcDecodable where Element: RexcDecodable {
+  @inlinable
   public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
     let count = try reader.readCount()
     var result = Set<Element>()
+    result.reserveCapacity(Swift.min(count, 1 << 16))
     for _ in 0..<count { result.insert(try Element(rexcFrom: &reader)) }
     self = result
   }
 }
 
 extension Dictionary: RexcEncodable where Key == String, Value: RexcEncodable {
+  @inlinable
   public func rexcEncode(into writer: inout RexcWriter) {
     writer.writeCount(count)
     for (key, value) in self {
@@ -402,9 +507,11 @@ extension Dictionary: RexcEncodable where Key == String, Value: RexcEncodable {
 }
 
 extension Dictionary: RexcDecodable where Key == String, Value: RexcDecodable {
+  @inlinable
   public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
     let count = try reader.readCount()
     var result: [String: Value] = [:]
+    result.reserveCapacity(Swift.min(count, 1 << 16))
     for _ in 0..<count {
       let key = try String(rexcFrom: &reader)
       result[key] = try Value(rexcFrom: &reader)
@@ -425,10 +532,12 @@ public protocol RexcEnum: RexcCodable, RawRepresentable, CaseIterable, RexcNodeR
 #endif
 
 extension RexcEnum {
+  @inlinable
   public func rexcEncode(into writer: inout RexcWriter) {
     rawValue.rexcEncode(into: &writer)
   }
 
+  @inlinable
   public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
     let raw = try RawValue(rexcFrom: &reader)
     guard let value = Self(rawValue: raw) else {

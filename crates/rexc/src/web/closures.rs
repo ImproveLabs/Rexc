@@ -103,10 +103,11 @@ where
             }
         }))
     };
-    let source = format!(
-        "return RexcWebHost.rexc_web_call_rust_sync_closure({rust_id}, arguments[0]);"
-    );
-    let callback = js_sys::Function::new_with_args("...arguments", &source);
+    #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "export function rexc_make_rust_sync_callback(id) { return function(...args) { return RexcWebHost.rexc_web_call_rust_sync_closure(id, args[0]); }; }")]
+    extern "C" {
+        fn rexc_make_rust_sync_callback(id: u32) -> js_sys::Function;
+    }
+    let callback = rexc_make_rust_sync_callback(rust_id);
     let js_id = super::interop::retain_js_closure(&callback) as u64;
     super::Closure::from_js_and_rust_sync(js_id, rust_id as u64)
 }

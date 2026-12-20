@@ -125,7 +125,7 @@ if (existsSync(join(repoRoot, "crates/Cargo.lock"))) {
 }
 writeFileSync(
   join(distDir, "crates/Cargo.toml"),
-  `[workspace]\nmembers = [${REXC_CRATES.map((c) => `"${c}"`).join(", ")}]\nresolver = "2"\n`,
+  `[workspace]\nmembers = [${REXC_CRATES.map((c) => `"${c}"`).join(", ")}]\nresolver = "2"\n\n[profile.release]\nopt-level = 3\nlto = "thin"\ncodegen-units = 1\n`,
 );
 
 // Templates for `rexc new`.

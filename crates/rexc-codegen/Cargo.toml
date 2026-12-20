@@ -15,4 +15,4 @@ syn = { version = "3", features = ["full"] }
 proc-macro2 = "1"
 # Reads and renders the crates of one run in parallel.
 rayon = "1"
-rexc-decl = { version = "0.11.0", path = "../rexc-decl" }
+rexc-decl = { version = "0.11.0", path = "../rexc-decl", features = ["codegen"] }

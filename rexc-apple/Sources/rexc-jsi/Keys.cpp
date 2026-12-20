@@ -28,7 +28,6 @@ const facebook::jsi::PropNameID& Keys::resolve(facebook::jsi::Runtime& rt, size_
   }
   if (index >= keys_.size()) keys_.resize(index + 1);
   using facebook::jsi::PropNameID;
-  keys_[index] = std::make_unique<PropNameID>(PropNameID::forUtf8(rt, name));
-  return *keys_[index];
+  return keys_[index].emplace(PropNameID::forUtf8(rt, name));
 }
 }  // namespace rexc::js

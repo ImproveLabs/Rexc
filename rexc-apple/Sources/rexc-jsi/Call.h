@@ -22,21 +22,38 @@ struct RexcJsCall {
   const Value* args;
   size_t count;
   std::exception_ptr exception;
-  std::string scratch;
-  std::u16string wide;
+  bool started = false;
 
   RexcJsCall(facebook::jsi::Runtime& rt, rexc::js::Keys& keys, rexc::js::Scope& scope, const Value* args,
             size_t count)
       : rt(rt), keys(keys), scope(scope), args(args), count(count) {}
 
   RexcJsHandle keep(Value value) {
-    if (!first) return &first.emplace(std::move(value));
+    if (inline_count < kInlineCapacity) {
+      inline_handles[inline_count] = std::move(value);
+      return &inline_handles[inline_count++];
+    }
     if (!overflow) overflow.emplace();
     return &overflow->emplace_back(std::move(value));
   }
 
+  void reset(const Value* new_args = nullptr, size_t new_count = 0) {
+    receiver = nullptr;
+    target = 0;
+    method = 0;
+    args = new_args;
+    count = new_count;
+    exception = nullptr;
+    started = false;
+    for (size_t i = 0; i < inline_count; ++i) inline_handles[i] = Value::undefined();
+    inline_count = 0;
+    if (overflow) overflow->clear();
+  }
+
  private:
-  std::optional<Value> first;
+  static constexpr size_t kInlineCapacity = 16;
+  Value inline_handles[kInlineCapacity];
+  size_t inline_count = 0;
   std::optional<std::deque<Value>> overflow;
 };
 

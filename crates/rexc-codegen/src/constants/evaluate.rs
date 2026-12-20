@@ -212,7 +212,8 @@ impl<'a> Evaluator<'a> {
                 let mut values = Vec::new();
                 for field in fields {
                     let id = field.ident.as_ref().expect("Rexc records have named fields");
-                    let mut matches = record.fields.iter().filter(|value| value.member == Member::Named(id.clone()));
+                    let mut matches =
+                        record.fields.iter().filter(|value| matches!(&value.member, Member::Named(m) if m == id));
                     let value = matches
                         .next()
                         .filter(|_| matches.next().is_none())

@@ -27,8 +27,12 @@ fn expand(
     item: proc_macro2::TokenStream,
     object: bool,
 ) -> syn::Result<proc_macro2::TokenStream> {
-    if object || syn::parse2::<syn::ItemImpl>(item.clone()).is_ok() {
-        let mut block = syn::parse2::<syn::ItemImpl>(item.clone())?;
+    let block = if object {
+        Some(syn::parse2::<syn::ItemImpl>(item.clone())?)
+    } else {
+        syn::parse2::<syn::ItemImpl>(item.clone()).ok()
+    };
+    if let Some(mut block) = block {
         let args = rexc_decl::read_args(args).map_err(|d| d.to_syn())?;
         let decl = (if object { rexc_decl::read_rust_object } else { rexc_decl::read_rust_module })(&block, &args)
             .map_err(|d| d.to_syn())?;

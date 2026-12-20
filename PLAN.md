@@ -1,7 +1,8 @@
 # Plan
 
 Work not done yet, as designs. [docs/STATUS.md](docs/STATUS.md) lists what is done and how it was checked. The
-stages still ahead in [REXC.md](REXC.md) section 13 (S6 errors, S7 closures, S8 objects) are specified there; this file
+stages still ahead in [REXC.md](REXC.md) section 13 (S7 closures, and S8's objects implemented by the platforms) are
+specified there; this file
 holds the rest, and the detail of S7's record closure arguments.
 
 ## Android
@@ -63,13 +64,6 @@ An implementing class may declare views as an Expo module does, but a view's pro
 Design: a view function declared in the module's trait is exposed to Rust with the view's tag as the first argument,
 resolved on the main thread; view props stay JavaScript-only. Not started on either platform.
 
-### A second Android process
-
-`RexcAndroidContext.start` runs in each process that calls it, and `librexc-core` has one current host per process.
-An app with a `:service` process gets a second, independent set of instances there. Nothing crosses processes, and
-nothing has been tested in a second process. To do: a device test in a second process, and documentation of which
-modules may run there (none that assume the main process's activities).
-
 ## Apple
 
 ### Main-actor calls from Bun and Node
@@ -92,9 +86,9 @@ compile-time prefix.
 ### Release builds and `-internalize-at-link`
 
 Swift marks public symbols, including the `@c` vtables, as not dead-strippable. Without `-Xfrontend
--internalize-at-link`, every module's thunks stay in a release binary. Today each consumer adds the flag by hand
-(`OTHER_SWIFT_FLAGS`). To do: set it from the RexcCore podspec and document it for SwiftPM, or emit the vtables so
-they need no flag.
+-internalize-at-link`, every module's thunks stay in a release binary. The RexcCore podspec and autolinking's
+`rexc_module_dependencies` (`hosts/node/apple/rexc_modules.rb`) set it; a manually integrated pod (docs/INTEGRATING.md)
+and a SwiftPM target still add it by hand. To do: document it for SwiftPM, or emit the vtables so they need no flag.
 
 ### Swift unions in JavaScript, Bun and Node
 
@@ -104,10 +98,7 @@ value as itself, a record case as an object) in both, and union types in `rexc-n
 
 ## Bun and Node
 
-### Publishing `@improvelabs/rexc`
+### Closures and buffers on the Node half
 
-The package is not published. Its entry points are TypeScript (`src/index.ts`, `src/typegen.ts`, the `rexc-node-types`
-bin), which Bun runs as is; Node strips types only outside `node_modules`, so an installed copy would not load under
-Node. Before publishing: build JavaScript and declaration files into `dist/` and point `exports`, `bin` and `files` at
-them, keeping the TypeScript sources for Bun through an export condition. Closures and `RexcBuffer` parameters on the
-Node half are also still missing (`ERR_REXC_NOT_ON_NODE`).
+The Swift Node half has no form for closures or `RexcBuffer`s: such a member still exists, so the add-on builds, but
+calling it throws `ERR_REXC_NOT_ON_NODE` (`rexc-apple/Sources/RexcMacrosCore/RexcNodeMacros.swift`).

@@ -81,4 +81,6 @@ pub struct Api {
     pub(super) start: unsafe extern "C" fn(Raw, Owned) -> Raw,
     pub(super) post: unsafe extern "C" fn(Raw, u32, Job),
     pub(super) release: unsafe extern "C" fn(Raw),
+    pub(super) make_numbers: unsafe extern "C" fn(Raw, *const f64, usize) -> Handle,
+    pub(super) make_record: unsafe extern "C" fn(Raw, *mut usize, *const Span, usize, *const Handle, usize) -> Handle,
 }

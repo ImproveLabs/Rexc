@@ -24,6 +24,7 @@ pub(super) struct Scope {
     pub wrappers: RefCell<HashMap<usize, Wrapper>>,
     pub sweep_at: Cell<usize>,
     pub prototypes: RefCell<HashMap<*const Module, napi_ref>>,
+    pub record_factories: RefCell<HashMap<usize, napi_ref>>,
     pub expected: RefCell<HashMap<String, Vec<String>>>,
     /// Owned by the scope: the messages of drift getters, passed to them as data.
     pub messages: RefCell<Vec<CString>>,
@@ -50,6 +51,7 @@ impl Scope {
             wrappers: RefCell::default(),
             sweep_at: Cell::new(64),
             prototypes: RefCell::default(),
+            record_factories: RefCell::default(),
             expected: RefCell::default(),
             messages: RefCell::default(),
             reporter: Cell::new(None),
@@ -166,6 +168,7 @@ impl Scope {
             wrapper.dispose();
         }
         self.prototypes.borrow_mut().clear();
+        self.record_factories.borrow_mut().clear();
     }
 
     pub fn release(&self, reference: napi_ref) {

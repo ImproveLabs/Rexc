@@ -90,25 +90,36 @@ export interface ManifestStart {
 type Table = Record<string, unknown>;
 const table = (value: unknown): Table => (value && typeof value === "object" ? (value as Table) : {});
 
-const workspaceDependencies = new Map<string, { dir: string; dependencies: Table } | undefined>();
+interface WorkspaceInfo {
+  dir: string;
+  dependencies: Table;
+  rexcMetadata: Table;
+}
 
-/** The `[workspace.dependencies]` of the Cargo workspace whose root manifest is `dir` or the nearest above it. */
-function enclosingWorkspaceDependencies(dir: string): { dir: string; dependencies: Table } | undefined {
+const workspaces = new Map<string, WorkspaceInfo | undefined>();
+
+/** `[workspace.dependencies]` and `[workspace.metadata.rexc]` of the Cargo workspace at or above `dir`. */
+function enclosingWorkspace(dir: string): WorkspaceInfo | undefined {
   for (let current = resolve(dir); ; ) {
     const manifest = join(current, "Cargo.toml");
     if (existsSync(manifest)) {
       const text = readFileSync(manifest, "utf8");
       if (/^\[workspace(?:\.|\])/m.test(text)) {
-        if (!workspaceDependencies.has(manifest)) {
-          let dependencies: Table | undefined;
+        if (!workspaces.has(manifest)) {
+          let info: WorkspaceInfo | undefined;
           try {
-            dependencies = table(table((parse(text) as Table).workspace).dependencies);
+            const ws = table((parse(text) as Table).workspace);
+            info = {
+              dir: current,
+              dependencies: table(ws.dependencies),
+              rexcMetadata: table(table(ws.metadata).rexc),
+            };
           } catch {
-            dependencies = undefined;
+            info = undefined;
           }
-          workspaceDependencies.set(manifest, dependencies && { dir: current, dependencies });
+          workspaces.set(manifest, info);
         }
-        return workspaceDependencies.get(manifest);
+        return workspaces.get(manifest);
       }
     }
     const parent = dirname(current);
@@ -117,7 +128,50 @@ function enclosingWorkspaceDependencies(dir: string): { dir: string; dependencie
   }
 }
 
+/** Where `rexc-codegen` writes `dir`'s manifest (`generated/rexc.json` unless `manifest-dir` / `manifest-file` is set). */
+export function crateManifestPath(dir: string, crateToml?: Table, workspace = enclosingWorkspace(dir)): string {
+  let toml = crateToml;
+  if (!toml) {
+    const manifest = join(dir, "Cargo.toml");
+    if (existsSync(manifest)) {
+      try {
+        toml = parse(readFileSync(manifest, "utf8")) as Table;
+      } catch {
+        toml = undefined;
+      }
+    }
+  }
+  const own = table(table(table(toml?.package).metadata).rexc);
+  const ws = workspace?.rexcMetadata ?? {};
+  const manifestDir = typeof own["manifest-dir"] === "string"
+    ? own["manifest-dir"]
+    : typeof ws["manifest-dir"] === "string"
+      ? ws["manifest-dir"]
+      : "generated";
+  const manifestFile = typeof own["manifest-file"] === "string"
+    ? own["manifest-file"]
+    : typeof ws["manifest-file"] === "string"
+      ? ws["manifest-file"]
+      : "rexc.json";
+  return join(dir, manifestDir, manifestFile);
+}
+
+const crateCache = new Map<string, ResolvedCrate>();
+
+export function clearCrateCache(): void {
+  crateCache.clear();
+}
+
 export function readCrate(dir: string): ResolvedCrate {
+  const key = resolve(dir);
+  const cached = crateCache.get(key);
+  if (cached) return cached;
+  const result = readCrateUncached(dir);
+  crateCache.set(key, result);
+  return result;
+}
+
+function readCrateUncached(dir: string): ResolvedCrate {
   const manifest = join(dir, "Cargo.toml");
   if (!existsSync(manifest)) throw new ConfigError(`${manifest}: no Cargo.toml`);
   let toml: Table;
@@ -157,7 +211,7 @@ export function readCrate(dir: string): ResolvedCrate {
   let rexc: RexcDependency | undefined;
   const namedDependencies: string[] = [];
   const pathDependencies: string[] = [];
-  const workspace = enclosingWorkspaceDependencies(dir);
+  const workspace = enclosingWorkspace(dir);
   const entries = dependencies.flatMap(({ group, cfg, normal }) => Object.entries(group).map(([key, value]) => ({ key, value, cfg, normal })));
   for (const { key, value, cfg, normal: isNormal } of entries) {
     let spec = typeof value === "string" ? { version: value } : table(value);
@@ -195,7 +249,7 @@ export function readCrate(dir: string): ResolvedCrate {
     namedDependencies,
     pathDependencies,
     linked,
-    ...manifestModules(dir),
+    ...manifestModules(crateManifestPath(dir, toml, workspace)),
   };
 }
 
@@ -235,12 +289,11 @@ interface ManifestModule {
 }
 
 function manifestModules(
-  dir: string,
+  path: string,
 ): Pick<
   ResolvedCrate,
   "rustModules" | "rustWebModules" | "kotlinModules" | "swiftModules" | "services" | "providers" | "starts"
 > {
-  const path = join(dir, "generated", "rexc.json");
   const manifest = existsSync(path)
     ? (readJson(path) as {
         modules?: ManifestModule[];

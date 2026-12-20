@@ -109,11 +109,11 @@ not detect that automatically).
 
 A module may ship additional `cdylib` crates alongside its main Rust crate (for example a layer loaded with
 `dlopen` at runtime). List them under `rexc.android.libraries` in `expo-module.config.json`; the Gradle plugin builds
-each for every app ABI and packages them into `jniLibs`. This is Android-only in Rexc 0.3 (`REXC0503`).
+each for every app ABI and packages them into `jniLibs`. This is Android-only (`REXC0503`).
 
 ## Module authors and CLI
 
-Run `rexc new my-module`, install its dependencies and run `rexc generate` there. Edit `crates/src/rexc.rs`,
+Run `rexc new my-module`, install its dependencies and run `rexc generate` there. Edit `crates/<crate>/src/rexc.rs`,
 implement the generated Specs, and commit the outputs. The scaffold also generates them on `prepack`.
 A package opts in with a `"rexc"` key in the `expo-module.config.json` next to its `package.json`. Expo
 autolinking reads its own keys and ignores `"rexc"`; Rexc reads only `"rexc"` and checks it strictly. A package that
@@ -225,7 +225,8 @@ crate the app names is always generated. `rexc autolinking verify` checks the sa
 
 One npm version pins the existing Bun and Node host, compiled CLI, declarations, templates, Android
 plugin and Maven artifacts, Apple pods and macros, and Rust workspace. The crates.io crates carry the
-npm version; Maven versions stay independent. The tag workflow stages five matching optional `@improvelabs/rexc-<os>-<cpu>` packages
+npm version; Maven versions stay independent. The Release workflow stages five matching optional `@improvelabs/rexc-<os>-<cpu>` packages
 for macOS and glibc Linux on arm64/x64, and Windows x64. The CLI tries `REXC_CODEGEN`, a matching prebuilt
-binary, then Cargo. The workflow publishes platform packages before the main package on a `v<semver>` tag
-with `NPM_TOKEN`. Use the manual dry run to validate the matrix first. SwiftPM integration remains deferred.
+binary, then Cargo. A push to the `production` branch publishes the platform packages before the main package,
+through npm trusted publishing, and then tags `v<version>` ([Releasing](RELEASING.md)). Use the manual dry run to
+validate the matrix first. SwiftPM integration remains deferred.

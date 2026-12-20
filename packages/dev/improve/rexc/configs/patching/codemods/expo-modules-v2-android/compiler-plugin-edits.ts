@@ -1347,6 +1347,16 @@ export const COMPILER_PLUGIN_EDITS: AnchoredEdits = {
     },
     {
       kind: "function_declaration",
+      startsWith: "private fun prefersBuffer(kind: ValueKind, crossing: Crossing): Boolean =",
+      replacements: [
+        {
+          from: "      ValueKind.STRING -> crossing != Crossing.RESULT\n",
+          to: "      ValueKind.STRING -> false\n",
+        },
+      ],
+    },
+    {
+      kind: "function_declaration",
       startsWith: "private fun jniType(kind: ValueKind, type: IrType): IrType =",
       replacements: [
         {
@@ -1379,9 +1389,11 @@ export const COMPILER_PLUGIN_EDITS: AnchoredEdits = {
             "import org.jetbrains.kotlin.ir.util.kotlinFqName\n" +
             "import org.jetbrains.kotlin.descriptors.Modality\n" +
             "import org.jetbrains.kotlin.ir.builders.declarations.addValueParameter\n" +
+            "import org.jetbrains.kotlin.ir.builders.declarations.buildVariable\n" +
             "import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction\n" +
             "import org.jetbrains.kotlin.ir.expressions.IrStatementOrigin\n" +
             "import org.jetbrains.kotlin.ir.expressions.IrTypeOperator\n" +
+            "import org.jetbrains.kotlin.ir.expressions.impl.IrCatchImpl\n" +
             "import org.jetbrains.kotlin.ir.expressions.impl.IrConstImpl\n" +
             "import org.jetbrains.kotlin.ir.types.makeNotNull\n" +
             "import org.jetbrains.kotlin.ir.types.makeNullable\n" +
@@ -1417,7 +1429,8 @@ export const COMPILER_PLUGIN_EDITS: AnchoredEdits = {
           to:
             "        boolean(isNullable),\n" +
             "        IrSyntheticConstImpl.constNull(primitiveLambdaClass.owner.defaultType.makeNullable()),\n" +
-            "        IrSyntheticConstImpl.constNull(irBuiltIns.functionN(1).typeWith(irBuiltIns.anyType, irBuiltIns.anyType).makeNullable()),\n",
+            "        IrSyntheticConstImpl.constNull(irBuiltIns.functionN(1).typeWith(irBuiltIns.anyType, irBuiltIns.anyType).makeNullable()),\n" +
+            "        IrSyntheticConstImpl.constNull(bufferedLambdaType().makeNullable()),\n",
         },
         {
           from: "      ),\n" + "    )\n" + "  }\n" + "\n",
@@ -1439,6 +1452,52 @@ export const COMPILER_PLUGIN_EDITS: AnchoredEdits = {
             "  private val slotFunctionClass: IrClassSymbol by lazy {\n" +
             '    requireNotNull(context.referenceClass(ClassId(convertersPackage, Name.identifier("SlotFunction"))))\n' +
             "  }\n" +
+            "\n" +
+            "  private val bufferedFunctionClass: IrClassSymbol by lazy {\n" +
+            '    requireNotNull(context.referenceClass(ClassId(convertersPackage, Name.identifier("BufferedFunction"))))\n' +
+            "  }\n" +
+            "\n" +
+            "  private val typeConverterClass: IrClassSymbol by lazy {\n" +
+            '    requireNotNull(context.referenceClass(ClassId(convertersPackage, Name.identifier("TypeConverter"))))\n' +
+            "  }\n" +
+            "\n" +
+            "  private val binaryBufferClass: IrClassSymbol by lazy {\n" +
+            '    requireNotNull(context.referenceClass(ClassId(FqName("io.github.expo.kolibri.binary"), Name.identifier("BinaryBuffer"))))\n' +
+            "  }\n" +
+            "\n" +
+            "  private val bufferOverflowClass: IrClassSymbol by lazy {\n" +
+            '    requireNotNull(context.referenceClass(ClassId(FqName("java.nio"), Name.identifier("BufferOverflowException"))))\n' +
+            "  }\n" +
+            "\n" +
+            "  private val arrayGet: IrSimpleFunctionSymbol by lazy {\n" +
+            '    irBuiltIns.arrayClass.owner.declarations.filterIsInstance<IrSimpleFunction>().single { it.name.asString() == "get" }.symbol\n' +
+            "  }\n" +
+            "\n" +
+            "  private val converterType: IrType by lazy {\n" +
+            "    typeConverterClass.typeWith(irBuiltIns.anyType)\n" +
+            "  }\n" +
+            "\n" +
+            "  private val converterArrayType: IrType by lazy {\n" +
+            "    irBuiltIns.arrayClass.typeWith(converterType)\n" +
+            "  }\n" +
+            "\n" +
+            "  private fun bufferedLambdaType(): IrType =\n" +
+            "    irBuiltIns.functionN(4).typeWith(\n" +
+            "      bufferedFunctionClass.owner.defaultType,\n" +
+            "      converterArrayType,\n" +
+            "      converterType,\n" +
+            "      irBuiltIns.booleanType,\n" +
+            "      irBuiltIns.anyType,\n" +
+            "    )\n" +
+            "\n" +
+            "  private fun bufferedMethod(name: String): IrSimpleFunctionSymbol =\n" +
+            "    bufferedFunctionClass.owner.declarations.filterIsInstance<IrSimpleFunction>().single { it.name.asString() == name }.symbol\n" +
+            "\n" +
+            "  private fun binaryBufferMethod(name: String): IrSimpleFunctionSymbol =\n" +
+            "    binaryBufferClass.owner.declarations.filterIsInstance<IrSimpleFunction>().single { it.name.asString() == name }.symbol\n" +
+            "\n" +
+            "  private fun typeConverterMethod(name: String): IrSimpleFunctionSymbol =\n" +
+            "    typeConverterClass.owner.declarations.filterIsInstance<IrSimpleFunction>().single { it.name.asString() == name }.symbol\n" +
             "\n" +
             "  private val callSlots: IrSimpleFunctionSymbol by lazy {\n" +
             '    slotFunctionClass.owner.declarations.filterIsInstance<IrSimpleFunction>().single { it.name.asString() == "callSlots" }.symbol\n' +
@@ -1471,6 +1530,7 @@ export const COMPILER_PLUGIN_EDITS: AnchoredEdits = {
             "          listOf(string(sam.shape), primitiveFactory(type.makeNotNull(), sam)),\n" +
             "        ),\n" +
             "        IrSyntheticConstImpl.constNull(irBuiltIns.functionN(1).typeWith(irBuiltIns.anyType, irBuiltIns.anyType).makeNullable()),\n" +
+            "        IrSyntheticConstImpl.constNull(bufferedLambdaType().makeNullable()),\n" +
             "      ),\n" +
             "    )\n" +
             "  }\n" +
@@ -1493,8 +1553,150 @@ export const COMPILER_PLUGIN_EDITS: AnchoredEdits = {
             "        boolean(isNullable),\n" +
             "        IrSyntheticConstImpl.constNull(primitiveLambdaClass.owner.defaultType.makeNullable()),\n" +
             "        samFactory(type.makeNotNull(), sam),\n" +
+            '        if (!sam.isSuspend && sam.returns.classOrNull?.owner?.kotlinFqName?.asString() != "io.github.expo.modules.v2.async.Promise") {\n' +
+            "          bufferedFactory(type.makeNotNull(), sam)\n" +
+            "        } else {\n" +
+            "          IrSyntheticConstImpl.constNull(bufferedLambdaType().makeNullable())\n" +
+            "        },\n" +
             "      ),\n" +
             "    )\n" +
+            "  }\n" +
+            "\n" +
+            "  /**\n" +
+            "   * Stage S7: `{ fn: BufferedFunction, params, returns, _ -> Sam { p0, p1 -> ... } }`.\n" +
+            "   * Writes non-null primitive arguments directly with `buf.putX`, writes other arguments via `params[i].writeToBuffer`,\n" +
+            "   * invokes `@CriticalNative` `fn.invokeBuffered(buf)`, catches `BufferOverflowException` via `fn.invokeBufferedLarge`,\n" +
+            "   * and reads non-null primitive returns directly with `res.getX` (zero boxing, zero `FunctionN` wrapper).\n" +
+            "   */\n" +
+            "  private fun bufferedFactory(samType: IrType, sam: FunctionTypes.Sam): IrExpression {\n" +
+            "    val factory = context.irFactory\n" +
+            "    val bufferedType = bufferedFunctionClass.owner.defaultType\n" +
+            "    val bufferType = binaryBufferClass.owner.defaultType\n" +
+            "    val outer = factory.buildSyntheticFun {\n" +
+            "      name = SpecialNames.ANONYMOUS\n" +
+            "      returnType = irBuiltIns.anyType\n" +
+            "      visibility = DescriptorVisibilities.LOCAL\n" +
+            "      modality = Modality.FINAL\n" +
+            "      origin = IrDeclarationOrigin.LOCAL_FUNCTION_FOR_LAMBDA\n" +
+            "    }\n" +
+            '    val fn = outer.addValueParameter(Name.identifier("fn"), bufferedType, IrDeclarationOrigin.DEFINED)\n' +
+            '    val paramsArr = outer.addValueParameter(Name.identifier("params"), converterArrayType, IrDeclarationOrigin.DEFINED)\n' +
+            '    val returnsConv = outer.addValueParameter(Name.identifier("returns"), converterType, IrDeclarationOrigin.DEFINED)\n' +
+            '    outer.addValueParameter(Name.identifier("hasRefs"), irBuiltIns.booleanType, IrDeclarationOrigin.DEFINED)\n' +
+            "    val inner = factory.buildSyntheticFun {\n" +
+            "      name = SpecialNames.ANONYMOUS\n" +
+            "      returnType = sam.returns\n" +
+            "      visibility = DescriptorVisibilities.LOCAL\n" +
+            "      modality = Modality.FINAL\n" +
+            "      origin = IrDeclarationOrigin.LOCAL_FUNCTION_FOR_LAMBDA\n" +
+            "    }.apply { parent = outer }\n" +
+            '    val parameters = sam.parameters.map { inner.addValueParameter(Name.identifier("p"), it, IrDeclarationOrigin.DEFINED) }\n' +
+            "    val putNames = mapOf(\n" +
+            '      "kotlin.Boolean" to "putBoolean",\n' +
+            '      "kotlin.Int" to "putInt",\n' +
+            '      "kotlin.Long" to "putLong",\n' +
+            '      "kotlin.Float" to "putFloat",\n' +
+            '      "kotlin.Double" to "putDouble",\n' +
+            "    )\n" +
+            "    val getNames = mapOf(\n" +
+            '      "kotlin.Boolean" to "getBoolean",\n' +
+            '      "kotlin.Int" to "getInt",\n' +
+            '      "kotlin.Long" to "getLong",\n' +
+            '      "kotlin.Float" to "getFloat",\n' +
+            '      "kotlin.Double" to "getDouble",\n' +
+            "    )\n" +
+            "    val bufVar = buildVariable(\n" +
+            "      parent = inner,\n" +
+            "      startOffset = SYNTHETIC_OFFSET,\n" +
+            "      endOffset = SYNTHETIC_OFFSET,\n" +
+            "      origin = IrDeclarationOrigin.IR_TEMPORARY_VARIABLE,\n" +
+            '      name = Name.identifier("buf"),\n' +
+            "      type = bufferType,\n" +
+            "      isVar = false,\n" +
+            "      isConst = false,\n" +
+            "      isLateinit = false,\n" +
+            "    ).apply {\n" +
+            '      initializer = callOn(bufferedMethod("beginBuffered"), fn.get(), emptyList(), bufferType)\n' +
+            "    }\n" +
+            "    val tryBlock = IrSyntheticBlockImpl(irBuiltIns.intType)\n" +
+            '    val writeToBuffer = typeConverterMethod("writeToBuffer")\n' +
+            "    parameters.forEachIndexed { index, param ->\n" +
+            "      val fqName = param.type.classOrNull?.owner?.kotlinFqName?.asString()\n" +
+            "      val putName = if (!param.type.isMarkedNullable()) putNames[fqName] else null\n" +
+            "      if (putName != null) {\n" +
+            "        tryBlock.statements += callOn(binaryBufferMethod(putName), bufVar.get(), listOf(param.get()), irBuiltIns.unitType)\n" +
+            "      } else {\n" +
+            "        val idx = IrConstImpl.int(SYNTHETIC_OFFSET, SYNTHETIC_OFFSET, irBuiltIns.intType, index)\n" +
+            "        val conv = callOn(arrayGet, paramsArr.get(), listOf(idx), converterType)\n" +
+            "        tryBlock.statements += callOn(writeToBuffer, conv, listOf(bufVar.get(), param.get()), irBuiltIns.unitType)\n" +
+            "      }\n" +
+            "    }\n" +
+            '    tryBlock.statements += callOn(bufferedMethod("invokeBuffered"), fn.get(), listOf(bufVar.get()), irBuiltIns.intType)\n' +
+            "    val catchParam = buildVariable(\n" +
+            "      parent = inner,\n" +
+            "      startOffset = SYNTHETIC_OFFSET,\n" +
+            "      endOffset = SYNTHETIC_OFFSET,\n" +
+            "      origin = IrDeclarationOrigin.CATCH_PARAMETER,\n" +
+            '      name = Name.identifier("overflow"),\n' +
+            "      type = bufferOverflowClass.owner.defaultType,\n" +
+            "      isVar = false,\n" +
+            "      isConst = false,\n" +
+            "      isLateinit = false,\n" +
+            "    )\n" +
+            "    val argsArray = arrayOf(irBuiltIns.anyNType, parameters.map { it.get() })\n" +
+            "    val largeCall = callOn(\n" +
+            '      bufferedMethod("invokeBufferedLarge"),\n' +
+            "      fn.get(),\n" +
+            "      listOf(paramsArr.get(), argsArray),\n" +
+            "      irBuiltIns.intType,\n" +
+            "    )\n" +
+            "    val tryExpr = IrSyntheticTryImpl(irBuiltIns.intType).apply {\n" +
+            "      tryResult = tryBlock\n" +
+            "      catches += IrCatchImpl(SYNTHETIC_OFFSET, SYNTHETIC_OFFSET, catchParam, largeCall)\n" +
+            "    }\n" +
+            "    val writtenVar = buildVariable(\n" +
+            "      parent = inner,\n" +
+            "      startOffset = SYNTHETIC_OFFSET,\n" +
+            "      endOffset = SYNTHETIC_OFFSET,\n" +
+            "      origin = IrDeclarationOrigin.IR_TEMPORARY_VARIABLE,\n" +
+            '      name = Name.identifier("written"),\n' +
+            "      type = irBuiltIns.intType,\n" +
+            "      isVar = false,\n" +
+            "      isConst = false,\n" +
+            "      isLateinit = false,\n" +
+            "    ).apply {\n" +
+            "      initializer = tryExpr\n" +
+            "    }\n" +
+            "    inner.body = factory.createSyntheticBlockBody().apply {\n" +
+            "      statements += bufVar\n" +
+            "      statements += writtenVar\n" +
+            "      val retFq = sam.returns.classOrNull?.owner?.kotlinFqName?.asString()\n" +
+            '      if (retFq == "kotlin.Unit" && !sam.returns.isMarkedNullable()) {\n' +
+            "        statements += IrSyntheticReturnImpl(\n" +
+            "          irBuiltIns.nothingType, inner.symbol, IrSyntheticGetObjectValueImpl(irBuiltIns.unitType, irBuiltIns.unitClass),\n" +
+            "        )\n" +
+            "      } else {\n" +
+            '        val resBuf = callOn(bufferedMethod("resultBuffer"), fn.get(), listOf(writtenVar.get()), bufferType)\n' +
+            "        val getName = if (!sam.returns.isMarkedNullable()) getNames[retFq] else null\n" +
+            "        val retExpr = if (getName != null) {\n" +
+            "          callOn(binaryBufferMethod(getName), resBuf, emptyList(), sam.returns)\n" +
+            "        } else {\n" +
+            '          val decoded = callOn(typeConverterMethod("readFromBuffer"), returnsConv.get(), listOf(resBuf), irBuiltIns.anyNType)\n' +
+            "          IrSyntheticTypeOperatorCallImpl(sam.returns, IrTypeOperator.CAST, sam.returns, decoded)\n" +
+            "        }\n" +
+            "        statements += IrSyntheticReturnImpl(irBuiltIns.nothingType, inner.symbol, retExpr)\n" +
+            "      }\n" +
+            "    }\n" +
+            "    val lambda = IrSyntheticFunctionExpressionImpl(\n" +
+            "      irBuiltIns.functionN(parameters.size).typeWith(sam.parameters + sam.returns),\n" +
+            "      inner,\n" +
+            "      IrStatementOrigin.LAMBDA,\n" +
+            "    )\n" +
+            "    val converted = IrSyntheticTypeOperatorCallImpl(samType, IrTypeOperator.SAM_CONVERSION, samType, lambda)\n" +
+            "    outer.body = factory.createSyntheticBlockBody().apply {\n" +
+            "      statements += IrSyntheticReturnImpl(irBuiltIns.nothingType, outer.symbol, converted)\n" +
+            "    }\n" +
+            "    return IrSyntheticFunctionExpressionImpl(bufferedLambdaType(), outer, IrStatementOrigin.LAMBDA)\n" +
             "  }\n" +
             "\n" +
             "  /**\n" +
@@ -1818,6 +2020,238 @@ export const COMPILER_PLUGIN_EDITS: AnchoredEdits = {
             "\n" +
             "    class Fit2D(val sized: Sized2D) : WrappedRecordsShadowed\n" +
             "}\n",
+        },
+      ],
+    },
+  ],
+  "compiler-plugin/testData/box/moduleAsync.kt": [
+    {
+      kind: "function_declaration",
+      startsWith: "fun box(): String {",
+      replacements: [
+        {
+          from:
+            '        function("greet") {\n' +
+            "            args(buffered<String>())\n" +
+            "            returns(slot<String>())\n" +
+            "            trampoline()\n" +
+            "            async()\n" +
+            "        }\n",
+          to:
+            '        function("greet") {\n' +
+            "            args(slot<String>())\n" +
+            "            returns(slot<String>())\n" +
+            "            trampoline()\n" +
+            "            async()\n" +
+            "        }\n",
+        },
+        {
+          from:
+            '        function("repeat") {\n' +
+            "            args(slot<Int>(), buffered<String>())\n" +
+            "            returns(slot<String>())\n" +
+            "            trampoline()\n" +
+            "            async()\n" +
+            "        }\n",
+          to:
+            '        function("repeat") {\n' +
+            "            args(slot<Int>(), slot<String>())\n" +
+            "            returns(slot<String>())\n" +
+            "            trampoline()\n" +
+            "            async()\n" +
+            "        }\n",
+        },
+        {
+          from: '    val greet = clazz.getDeclaredMethod("greet$TRAMPOLINE", int, handle)\n',
+          to: '    val greet = clazz.getDeclaredMethod("greet$TRAMPOLINE", String::class.java, handle)\n',
+        },
+        {
+          from: '    clazz.getDeclaredMethod("repeat$TRAMPOLINE", int, int, handle)\n',
+          to: '    clazz.getDeclaredMethod("repeat$TRAMPOLINE", int, String::class.java, handle)\n',
+        },
+      ],
+    },
+  ],
+  "compiler-plugin/testData/box/moduleCrossModule.kt": [
+    {
+      kind: "function_declaration",
+      startsWith: "fun box(): String {",
+      replacements: [
+        {
+          from:
+            '        function("name") {\n' +
+            "            args(buffered<String>())\n" +
+            "            returns(slot<String>())\n" +
+            "            trampoline()\n" +
+            "        }\n",
+          to:
+            '        function("name") {\n' +
+            "            args(slot<String>())\n" +
+            "            returns(slot<String>())\n" +
+            "        }\n",
+        },
+        {
+          from: '        "name$suffix" to "(I)Ljava/lang/String;",\n',
+          to: '        "name$suffix" to "<absent>",\n',
+        },
+      ],
+    },
+  ],
+  "compiler-plugin/testData/box/moduleEdgeCases.kt": [
+    {
+      kind: "function_declaration",
+      startsWith: "fun box(): String {",
+      replacements: [
+        {
+          from:
+            '        function("eightBuffered") {\n' +
+            "            args(buffered<String>(), buffered<String>(), buffered<String>(), buffered<String>(), buffered<String>(), buffered<String>(), buffered<String>(), buffered<String>())\n" +
+            "            returns(slot<Int>())\n" +
+            "            trampoline()\n" +
+            "        }\n",
+          to:
+            '        function("eightBuffered") {\n' +
+            "            args(slot<String>(), slot<String>(), slot<String>(), slot<String>(), slot<String>(), slot<String>(), slot<String>(), slot<String>())\n" +
+            "            returns(slot<Int>())\n" +
+            "        }\n",
+        },
+        {
+          from:
+            "    val eightBuffered = Arity::class.java\n" +
+            '        .getDeclaredMethod("eightBuffered__trampoline\\$ExpoModulesV2", Int::class.javaPrimitiveType)\n',
+          to:
+            "    val eightBuffered = Arity::class.java\n" +
+            '        .getDeclaredMethod("eightBuffered", String::class.java, String::class.java, String::class.java, String::class.java, String::class.java, String::class.java, String::class.java, String::class.java)\n',
+        },
+      ],
+    },
+  ],
+  "compiler-plugin/testData/box/modulePromise.kt": [
+    {
+      kind: "function_declaration",
+      startsWith: "fun box(): String {",
+      replacements: [
+        {
+          from:
+            '        function("greet") {\n' +
+            "            args(buffered<String>())\n" +
+            "            returns(slot<String>())\n" +
+            "            trampoline()\n" +
+            "            async()\n" +
+            "        }\n",
+          to:
+            '        function("greet") {\n' +
+            "            args(slot<String>())\n" +
+            "            returns(slot<String>())\n" +
+            "            trampoline()\n" +
+            "            async()\n" +
+            "        }\n",
+        },
+        {
+          from: '    val greet = clazz.getDeclaredMethod("greet$TRAMPOLINE", int, handle)\n',
+          to: '    val greet = clazz.getDeclaredMethod("greet$TRAMPOLINE", String::class.java, handle)\n',
+        },
+      ],
+    },
+  ],
+  "compiler-plugin/testData/box/moduleTrampolines.kt": [
+    {
+      kind: "function_declaration",
+      startsWith: "fun box(): String {",
+      replacements: [
+        {
+          from:
+            '        function("greet") {\n' +
+            "            args(buffered<String>())\n" +
+            "            returns(slot<String>())\n" +
+            "            trampoline()\n" +
+            "        }\n",
+          to:
+            '        function("greet") {\n' +
+            "            args(slot<String>())\n" +
+            "            returns(slot<String>())\n" +
+            "        }\n",
+        },
+        {
+          from:
+            '        function("describe") {\n' +
+            "            args(buffered<String>(), slot<Int>())\n" +
+            "            returns(slot<String>())\n" +
+            "            trampoline()\n" +
+            "        }\n",
+          to:
+            '        function("describe") {\n' +
+            "            args(slot<String>(), slot<Int>())\n" +
+            "            returns(slot<String>())\n" +
+            "        }\n",
+        },
+        {
+          from:
+            '        property("motto", slot<String>()) {\n' +
+            "            trampoline()\n" +
+            "            mutable(buffered<String>())\n" +
+            "        }\n",
+          to:
+            '        property("motto", slot<String>()) {\n' +
+            "            mutable(slot<String>())\n" +
+            "        }\n",
+        },
+        {
+          from: '        "greet$suffix" to "(I)Ljava/lang/String;",\n',
+          to: '        "greet$suffix" to "<no method greet$suffix>",\n',
+        },
+        {
+          from: '        "describe$suffix" to "(II)Ljava/lang/String;",\n',
+          to: '        "describe$suffix" to "<no method describe$suffix>",\n',
+        },
+        {
+          from: '        "getMotto$suffix" to "()Ljava/lang/String;",\n',
+          to: '        "getMotto$suffix" to "<no method getMotto$suffix>",\n',
+        },
+        {
+          from: '        "setMotto$suffix" to "(I)V",\n',
+          to: '        "setMotto$suffix" to "<no method setMotto$suffix>",\n',
+        },
+      ],
+    },
+  ],
+  "compiler-plugin/testData/box/sharedObject.kt": [
+    {
+      kind: "function_declaration",
+      startsWith: "fun box(): String {",
+      replacements: [
+        {
+          from: '        sharedClass("Nested", Owner.Nested::class, buffered<String>())\n',
+          to: '        sharedClass("Nested", Owner.Nested::class, slot<String>())\n',
+        },
+        {
+          from:
+            '        function("rename") {\n' +
+            "            args(buffered<String>())\n" +
+            "            returns(slot<String>())\n" +
+            "            trampoline()\n" +
+            "        }\n",
+          to:
+            '        function("rename") {\n' +
+            "            args(slot<String>())\n" +
+            "            returns(slot<String>())\n" +
+            "        }\n",
+        },
+        {
+          from: '            "rename$suffix" to "(I)Ljava/lang/String;",\n',
+          to: '            "rename$suffix" to "<absent>",\n',
+        },
+      ],
+    },
+  ],
+  "compiler-plugin/testData/box/viewProps.kt": [
+    {
+      kind: "function_declaration",
+      startsWith: "fun box(): String {",
+      replacements: [
+        {
+          from: '    val expectedBuffered = listOf("title", "subtitle", "tint", "shadow", "tags")\n',
+          to: '    val expectedBuffered = listOf("tint", "shadow", "tags")\n',
         },
       ],
     },

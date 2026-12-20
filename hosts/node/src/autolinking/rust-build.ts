@@ -64,12 +64,21 @@ export function androidEnv(ndk: string, abi: string, minSdk: number): Record<str
   if (!existsSync(clang)) throw new Error(`no NDK clang at ${clang}: is ${ndk} an NDK with API ${minSdk}?`);
   const key = envKey(target.triple);
   const underscored = target.triple.replaceAll("-", "_");
+  const existingRustflags = process.env[`CARGO_TARGET_${key}_RUSTFLAGS`] ?? process.env.RUSTFLAGS ?? "";
+  const androidRustflags = [
+    existingRustflags,
+    "-C link-arg=-Wl,-z,max-page-size=16384",
+    "-C link-arg=-Wl,--gc-sections",
+    "-C link-arg=-Wl,--icf=all",
+  ]
+    .filter(Boolean)
+    .join(" ");
   return {
     ANDROID_NDK_HOME: ndk,
     ANDROID_NDK_ROOT: ndk,
     [`CARGO_TARGET_${key}_LINKER`]: clang,
     // 16 KB pages (Android 15): the loader rejects a library aligned to 4 KB on those devices.
-    [`CARGO_TARGET_${key}_RUSTFLAGS`]: "-C link-arg=-Wl,-z,max-page-size=16384",
+    [`CARGO_TARGET_${key}_RUSTFLAGS`]: androidRustflags,
     [`CC_${underscored}`]: clang,
     [`CXX_${underscored}`]: join(bin, `${target.clang}${minSdk}-clang++${exe}`),
     [`AR_${underscored}`]: join(bin, `llvm-ar${process.platform === "win32" ? ".exe" : ""}`),
@@ -404,13 +413,20 @@ export function buildWeb(resolution: Resolution, build: WebBuild, only?: string)
   }
   const triple = "wasm32-unknown-unknown";
   const targetDir = join(resolution.projectRoot, ".rexc", "target");
+  const existingWasmFlags = process.env.CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS ?? process.env.RUSTFLAGS ?? "";
+  const wasmFlags = [
+    existingWasmFlags,
+    "-C target-feature=+simd128,+bulk-memory,+nontrapping-fptoint,+sign-ext,+mutable-globals",
+  ]
+    .filter(Boolean)
+    .join(" ");
   const wasm = cargoBuildCrate(
     shippedDir,
     shippedName,
     triple,
     "cdylib",
     build.profile,
-    {},
+    { CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: wasmFlags },
     targetDir,
     ownerPackage,
   );
@@ -425,6 +441,28 @@ export function buildWeb(resolution: Resolution, build: WebBuild, only?: string)
   const wasmOut = join(out, `${outName}_bg.wasm`);
   if (!existsSync(js) || !existsSync(wasmOut)) {
     throw new Error(`wasm-bindgen did not produce ${js} and ${wasmOut}`);
+  }
+  if (build.profile === "release") {
+    const wasmOpt = process.env.WASM_OPT ?? "wasm-opt";
+    const optArgs = [
+      "-O3",
+      "--enable-simd",
+      "--enable-bulk-memory",
+      "--enable-nontrapping-float-to-int",
+      "--enable-sign-ext",
+      "--enable-mutable-globals",
+      "-o",
+      wasmOut,
+      wasmOut,
+    ];
+    const optResult = spawnSync(wasmOpt, optArgs, { stdio: "inherit" });
+    if (optResult.error) {
+      if ((optResult.error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw optResult.error;
+      }
+    } else if (optResult.status !== 0) {
+      throw new Error(`wasm-opt ${optArgs.join(" ")} failed`);
+    }
   }
   return { wasm: wasmOut, js, wasmBindgenDir: out };
 }

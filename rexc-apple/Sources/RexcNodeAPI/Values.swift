@@ -288,15 +288,30 @@ extension Float: RexcNodeRepresentable {
 extension String: RexcNodeRepresentable {
   @inlinable
   public static func _rexcNodeDecode(_ value: OpaquePointer, _ env: OpaquePointer) throws(RexcNodeError) -> String {
+    var written = 0
+    var status = napi_ok
+    let shortResult: String? = withUnsafeTemporaryAllocation(of: CChar.self, capacity: 512) { stack in
+      status = napi_get_value_string_utf8(env, value, stack.baseAddress, 512, &written)
+      guard status == napi_ok else { return nil }
+      if written == 0 { return "" }
+      if written < 511 {
+        return stack.withMemoryRebound(to: UInt8.self) { bytes in
+          String(decoding: UnsafeBufferPointer(start: bytes.baseAddress, count: written), as: UTF8.self)
+        }
+      }
+      return nil
+    }
+    if status != napi_ok { throw castError("a string") }
+    if let shortResult { return shortResult }
+
     var length = 0
     guard napi_get_value_string_utf8(env, value, nil, 0, &length) == napi_ok else { throw castError("a string") }
     if length == 0 { return "" }
-    var status = napi_ok
     // Node-API writes a terminating NUL after the bytes; the string ends before it.
     let result = String(unsafeUninitializedCapacity: length + 1) { buffer in
-      var written = 0
-      status = buffer.withMemoryRebound(to: CChar.self) { napi_get_value_string_utf8(env, value, $0.baseAddress, length + 1, &written) }
-      return written
+      var fullWritten = 0
+      status = buffer.withMemoryRebound(to: CChar.self) { napi_get_value_string_utf8(env, value, $0.baseAddress, length + 1, &fullWritten) }
+      return fullWritten
     }
     try made(env, status)
     return result
@@ -307,7 +322,15 @@ extension String: RexcNodeRepresentable {
     var text = self
     var value: OpaquePointer?
     let status = text.withUTF8 { bytes in
-      napi_create_string_utf8(env, UnsafeRawPointer(bytes.baseAddress)?.assumingMemoryBound(to: CChar.self), bytes.count, &value)
+      let ptr = UnsafeRawPointer(bytes.baseAddress)?.assumingMemoryBound(to: CChar.self)
+      var isAscii = true
+      for b in bytes {
+        if b >= 0x80 { isAscii = false; break }
+      }
+      if isAscii {
+        return napi_create_string_latin1(env, ptr, bytes.count, &value)
+      }
+      return napi_create_string_utf8(env, ptr, bytes.count, &value)
     }
     try made(env, status)
     return value!
@@ -536,11 +559,12 @@ public struct RexcNodeObject {
   public func field<T: RexcNodeRepresentable>(_ name: StaticString, _ type: T.Type, hasDefault: Bool) throws(RexcNodeError) -> T {
     var element: OpaquePointer?
     try made(env, napi_get_named_property(env, value, UnsafeRawPointer(name.utf8Start).assumingMemoryBound(to: CChar.self), &element))
-    if typeOf(env, element!) == napi_undefined, !(T.self is any _RexcNodeOptional.Type) {
+    let el = element!
+    if !(T.self is any _RexcNodeOptional.Type), typeOf(env, el) == napi_undefined {
       throw missing(hasDefault: hasDefault).at("field '\(name)'")
     }
     do {
-      return try T._rexcNodeDecode(element!, env)
+      return try T._rexcNodeDecode(el, env)
     } catch {
       throw error.at("field '\(name)'")
     }

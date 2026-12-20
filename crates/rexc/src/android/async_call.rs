@@ -100,6 +100,8 @@ pub struct AsyncCall<T> {
     pub(super) state: Option<Result<Pending<T>>>,
     /// A call that Rust answers (a mock's): its future, polled in place of Kotlin's result.
     pub(super) local: Option<crate::BoxFuture<T>>,
+    /// A call that has already finished with `result`, avoiding `Box::pin`.
+    pub(super) ready: Option<Result<T>>,
 }
 
 impl<T> Unpin for AsyncCall<T> {}
@@ -107,12 +109,13 @@ impl<T> Unpin for AsyncCall<T> {}
 impl<T: Send + 'static> AsyncCall<T> {
     /// A call that Rust answers with `future`, such as a mock module's.
     pub fn from_future(future: impl Future<Output = Result<T>> + Send + 'static) -> AsyncCall<T> {
-        AsyncCall { state: None, local: Some(Box::pin(future)) }
+        AsyncCall { state: None, local: Some(Box::pin(future)), ready: None }
     }
 
     /// A call that has already finished with `result`.
+    #[inline]
     pub fn ready(result: Result<T>) -> AsyncCall<T> {
-        Self::from_future(std::future::ready(result))
+        AsyncCall { state: None, local: None, ready: Some(result) }
     }
 }
 
@@ -120,6 +123,9 @@ impl<T: Decode> Future for AsyncCall<T> {
     type Output = Result<T>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        if let Some(result) = self.ready.take() {
+            return Poll::Ready(result);
+        }
         if let Some(local) = self.local.as_mut() {
             return local.as_mut().poll(cx);
         }

@@ -32,8 +32,9 @@ mod installed {
             Fakes { fake: RwLock::new(None) }
         }
 
+        #[inline]
         pub fn get(&self) -> Option<&'static T> {
-            if INSTALLED.load(Ordering::Acquire) == 0 {
+            if INSTALLED.load(Ordering::Relaxed) == 0 {
                 return None;
             }
             *self.fake.read().unwrap_or_else(|poisoned| poisoned.into_inner())

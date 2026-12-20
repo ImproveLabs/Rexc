@@ -110,14 +110,45 @@ public struct RexcRecordMacro: MemberMacro, ExtensionMacro {
 func rexcRecordMembers(_ record: RexcRecordModel) -> [DeclSyntax] {
   let encodes = record.fields.map { "self.\($0.name).rexcEncode(into: &writer)" }.joined(separator: "\n")
   let decodes = record.fields.map { "self.\($0.name) = try _rexcDecode(&reader)" }.joined(separator: "\n")
+  let strideChecks = { (prop: String) -> String in
+    if record.fields.isEmpty {
+      return "return nil"
+    }
+    var lines = [
+      "#if _endian(little)",
+      "var offset = 0",
+    ]
+    for field in record.fields {
+      let clean = withoutBackticks(field.name)
+      lines.append(
+        "guard let s_\(clean) = (\(field.type)).\(prop), MemoryLayout<Self>.offset(of: \\Self.\(field.name)) == offset else { return nil }"
+      )
+      lines.append("offset += s_\(clean)")
+    }
+    lines.append("return MemoryLayout<Self>.stride == offset ? offset : nil")
+    lines.append("#else")
+    lines.append("return nil")
+    lines.append("#endif")
+    return lines.joined(separator: "\n")
+  }
   return [
     """
-    nonisolated public func rexcEncode(into writer: inout RexcWriter) {
+    @inlinable nonisolated public static var _rexcContiguousStride: Int? {
+      \(raw: strideChecks("_rexcContiguousStride"))
+    }
+    """,
+    """
+    @inlinable nonisolated public static var _rexcContiguousDecodeStride: Int? {
+      \(raw: strideChecks("_rexcContiguousDecodeStride"))
+    }
+    """,
+    """
+    @inlinable nonisolated public func rexcEncode(into writer: inout RexcWriter) {
       \(raw: encodes)
     }
     """,
     """
-    nonisolated public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
+    @inlinable nonisolated public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
       \(raw: decodes)
     }
     """,

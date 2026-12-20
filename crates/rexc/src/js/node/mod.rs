@@ -15,4 +15,4 @@ mod table;
 
 pub use addon::export;
 pub use napi_sys::{napi_env, napi_value};
-pub(super) use registry::register;
+pub(super) use registry::{register, register_direct};

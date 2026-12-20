@@ -31,8 +31,8 @@ pub fn reentrant_report(host: &Host) -> String {
     let centroid = module.function("centroid", &signature("centroid")).expect("centroid");
     let greet = module.function("greet", &signature("greet")).expect("greet");
     let held = Call::new(&centroid).arg(&[Point { x: 1.0, y: 2.0 }][..]).invoke().expect("call");
-    let _ = Call::new(&greet).arg("next").invoke().expect("call").string();
-    let stale = held.decode::<Point>().map(|_| ()).map_err(|e| e.code);
+    let _ = Call::new(&greet).string("next").invoke().expect("call").string();
+    let stale = held.decode::<Point>().map(|_| ()).map_err(|e| e.code.clone());
     format!("outer={:?} nested={:?} stale={:?}", outer, nested.lock().unwrap(), stale)
 }
 

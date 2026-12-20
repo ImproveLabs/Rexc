@@ -66,7 +66,16 @@ class PerActivity<T : Any> internal constructor(
 ) : RexcActivities.Listener {
   private val states = ConcurrentHashMap<Int, T>()
 
-  operator fun get(activity: ActivityId): T = states[activity.value] ?: throw ActivityGoneException(activity)
+  // Lock-free 1-slot fast cache for single-activity steady-state lookups (0 boxing, 0 CHM probes).
+  @Volatile private var cachedId: Int = 0
+  @Volatile private var cachedState: T? = null
+
+  operator fun get(activity: ActivityId): T {
+    val id = activity.value
+    val s = cachedState
+    if (s != null && cachedId == id) return s
+    return states[id] ?: throw ActivityGoneException(activity)
+  }
 
   /** The state of [activity] itself, with no id in between: `windows[this]` inside the activity. */
   operator fun get(activity: Activity): T =
@@ -76,19 +85,36 @@ class PerActivity<T : Any> internal constructor(
     )
 
   /** The state of [activity], or null once it is destroyed. */
-  fun getOrNull(activity: ActivityId): T? = states[activity.value]
+  fun getOrNull(activity: ActivityId): T? {
+    val id = activity.value
+    val s = cachedState
+    if (s != null && cachedId == id) return s
+    return states[id]
+  }
 
   /** The state of [activity] itself, or null when it is not a live activity Rexc tracks. */
-  fun getOrNull(activity: Activity): T? = RexcActivities.id(activity)?.let(states::get)
+  fun getOrNull(activity: Activity): T? {
+    val id = RexcActivities.id(activity) ?: return null
+    val s = cachedState
+    if (s != null && cachedId == id) return s
+    return states[id]
+  }
 
   /** The live activities, oldest first. */
   val ids: List<ActivityId> get() = states.keys.sorted().map(::ActivityId)
 
   override fun created(id: Int, activity: Activity) {
-    states[id] = create(ActivityId(id), activity)
+    val state = create(ActivityId(id), activity)
+    states[id] = state
+    cachedId = id
+    cachedState = state
   }
 
   override fun destroyed(id: Int) {
+    if (cachedId == id) {
+      cachedState = null
+      cachedId = 0
+    }
     states.remove(id)?.let { onDestroyed(ActivityId(id), it) }
   }
 }
@@ -123,6 +149,12 @@ object RexcActivities : Application.ActivityLifecycleCallbacks {
   @Volatile
   private var front: WeakReference<Activity>? = null
 
+  // Lock-free 1-slot fast cache for id(activity) in single-activity apps (0 synchronized(live) locks).
+  @Volatile
+  private var lastActivityRef: WeakReference<Activity>? = null
+  @Volatile
+  private var lastActivityId: Int = 0
+
   /** Registers the callbacks, once per process. */
   @Synchronized
   fun install(application: Application) {
@@ -144,7 +176,12 @@ object RexcActivities : Application.ActivityLifecycleCallbacks {
 
   fun activity(id: Int): Activity? = synchronized(live) { live[id]?.get() }
 
-  fun id(activity: Activity): Int? = synchronized(live) { live.entries.firstOrNull { it.value.get() === activity }?.key }
+  fun id(activity: Activity): Int? {
+    val ref = lastActivityRef
+    val cached = lastActivityId
+    if (cached != 0 && ref != null && ref.get() === activity) return cached
+    return synchronized(live) { live.entries.firstOrNull { it.value.get() === activity }?.key }
+  }
 
   /** The [ActivityId] of [activity], as Rust receives it, or null when it is not a live activity Rexc tracks. */
   fun activityId(activity: Activity): ActivityId? = id(activity)?.let(::ActivityId)
@@ -171,10 +208,13 @@ object RexcActivities : Application.ActivityLifecycleCallbacks {
     synchronized(live) {
       if (live.values.any { it.get() === activity }) return
       val id = nextId++
-      live[id] = WeakReference(activity)
+      val ref = WeakReference(activity)
+      live[id] = ref
+      lastActivityRef = ref
+      lastActivityId = id
       // The activity in front until another resumes: with none in front (the app's first activity), it is this one
       // from the start of its onCreate, so a member that needs the current activity works there too.
-      if (front?.get() == null) front = WeakReference(activity)
+      if (front?.get() == null) front = ref
       each { it.created(id, activity) }
       RexcNatives.nativeActivity(id, true)
     }
@@ -188,6 +228,10 @@ object RexcActivities : Application.ActivityLifecycleCallbacks {
     synchronized(live) {
       val id = live.entries.firstOrNull { it.value.get() === activity }?.key ?: return
       live.remove(id)
+      if (lastActivityId == id) {
+        lastActivityId = 0
+        lastActivityRef = null
+      }
       if (front?.get() === activity) front = null
       each { it.destroyed(id) }
       RexcNatives.nativeActivity(id, false)

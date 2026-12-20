@@ -162,15 +162,14 @@ pub fn expand(input: &DeriveInput, kind: Derive) -> syn::Result<TokenStream> {
         _ => unreachable!("checked by read_type"),
     };
     Ok(quote! {
-        ::rexc::on_web! {
-            const _: () = {
-                use ::rexc::web::js_wire as wire;
-                impl wire::JsArg for #name {
-                    #exports
-                    fn from_js(value: &wire::JsValue) -> ::rexc::Result<Self> { #read }
-                    fn to_js_value(&self) -> wire::JsValue { #write }
-                }
-            };
-        }
+        #[cfg(target_arch = "wasm32")]
+        const _: () = {
+            use ::rexc::web::js_wire as wire;
+            impl wire::JsArg for #name {
+                #exports
+                fn from_js(value: &wire::JsValue) -> ::rexc::Result<Self> { #read }
+                fn to_js_value(&self) -> wire::JsValue { #write }
+            }
+        };
     })
 }

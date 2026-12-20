@@ -1,7 +1,8 @@
 # Integrating Rexc
 
 This page describes how an app consumes Rexc: where each part comes from, what to apply, and what a version bump
-looks like. Rexc publishes nothing to a public registry yet. An app builds it from a pinned checkout.
+looks like, for an app that builds Rexc from a pinned checkout. Rexc is also published, as `@improvelabs/rexc` on npm
+and the `rexc` crates on crates.io; [AUTOLINKING.md](AUTOLINKING.md) covers installing it that way.
 
 The two example apps do every step on this page from scratch, and are the reference when this page and an app
 disagree:
@@ -70,16 +71,14 @@ rules of its own for Rexc.
 
 ## 3. Rust crates and the Swift package
 
-**Rust**: depend on the crates by path (`rexc`, `rexc-buffer`, ...; code names them `rexc`, `rexc_buffer`). A crate that calls modules depends on `rexc`, and generates its API with
-`rexc-codegen` in its build script ([WRITING-A-MODULE.md](WRITING-A-MODULE.md), section 12):
+**Rust**: depend on the crates by path (`rexc`, `rexc-buffer`, ...; code names them `rexc`, `rexc_buffer`). A crate that
+declares or calls modules depends on `rexc`; the macros expand its Rust API in place, and `rexc-codegen generate` writes
+its committed `generated/` folder ([WRITING-A-MODULE.md](WRITING-A-MODULE.md), section 12). No build script is needed:
 
 ```toml
 [dependencies]
 rexc = { path = "../rexc/crates/rexc" }
 rexc-buffer = { path = "../rexc/crates/rexc-buffer" }   # only if it declares buffer layouts
-
-[build-dependencies]
-rexc-codegen = { path = "../rexc/crates/rexc-codegen" }
 ```
 
 Build the library for each target the app ships: `aarch64-linux-android` (a `cdylib`, linked with the NDK's clang,
@@ -160,8 +159,8 @@ A new Rexc version is a new commit of the submodule. When its Android artifacts 
 2. In the app: move the submodule to that commit (`git -C rexc fetch && git -C rexc checkout <commit> && git add rexc`).
 3. Republish the artifacts into the local Maven repository (section 2). The old version may stay; nothing resolves it
    once the patch names the new one.
-4. Reinstall `node_modules` (or reapply the patches), rebuild the Rust libraries, and run `--check` on every
-   generated Rust file, which fails if a module changed without regenerating.
+4. Reinstall `node_modules` (or reapply the patches), rebuild the Rust libraries, and run `rexc-codegen check` on
+   every declaration crate, which fails if a declaration changed without regenerating.
 
 A new Expo SDK means new pins: see [UPSTREAM.md](../UPSTREAM.md).
 

@@ -87,12 +87,7 @@ pub fn read_u64(value: &JsValue) -> Result<u64> {
     let Some(bigint) = value.dyn_ref::<BigInt>() else {
         return Err(bad_arg("expected a bigint or number"));
     };
-    bigint
-        .to_string(10)
-        .ok()
-        .and_then(|text| text.as_string())
-        .and_then(|digits| digits.parse::<u64>().ok())
-        .ok_or_else(|| bad_arg("expected a bigint or number"))
+    u64::try_from(bigint.clone()).map_err(|_| bad_arg("expected a bigint or number"))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -242,11 +237,26 @@ pub fn write_list<T>(values: &[T], write: impl Fn(&T) -> JsValue) -> JsValue {
 
 #[cfg(target_arch = "wasm32")]
 pub fn object_get(obj: &Object, key: &str) -> Result<JsValue> {
-    js_sys::Reflect::get(obj, &JsValue::from_str(key)).map_err(|error| bad_arg(format!("property {key}: {error:?}")))
+    thread_local! {
+        static KEYS: std::cell::RefCell<std::collections::HashMap<String, JsValue>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    KEYS.with(|cache| {
+        let mut map = cache.borrow_mut();
+        let js_key = if let Some(existing) = map.get(key) {
+            existing
+        } else {
+            map.entry(key.to_owned()).or_insert_with(|| JsValue::from_str(key))
+        };
+        js_sys::Reflect::get(obj, js_key).map_err(|error| bad_arg(format!("property {key}: {error:?}")))
+    })
 }
 
 #[cfg(target_arch = "wasm32")]
 pub fn as_object(value: &JsValue) -> Result<Object> {
+    thread_local! {
+        static OBJECT_PROTO: Object = Object::get_prototype_of(&Object::new());
+    }
     // instanceof Object excludes valid Object.create(null) dictionaries.
     if !value.is_object() {
         return Err(bad_arg("expected an object"));
@@ -254,7 +264,7 @@ pub fn as_object(value: &JsValue) -> Result<Object> {
     let object = value.unchecked_ref::<Object>();
     // Object.keys(Map) and Object.keys(Date) would silently yield empty dictionaries.
     let prototype = js_sys::Reflect::get_prototype_of(object).map_err(|_| bad_arg("invalid object prototype"))?;
-    if !prototype.is_null() && prototype != Object::get_prototype_of(&Object::new()) {
+    if !prototype.is_null() && OBJECT_PROTO.with(|proto| prototype != *proto) {
         return Err(bad_arg("expected a plain object"));
     }
     Ok(object.clone())

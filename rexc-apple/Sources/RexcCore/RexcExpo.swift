@@ -102,25 +102,33 @@ extension RexcModule where Self: BaseModule & AnyModule {
 
 extension RexcEventDispatcher {
   func bindJavaScript(_ dispatcher: EventDispatcher) {
-    javaScriptSinkLock.withLock { javaScriptSink = dispatcher }
+    javaScriptSinkLock.withLock {
+      javaScriptSink = dispatcher
+      hasJavaScriptSink.store(true, ordering: .releasing)
+    }
   }
 
   func unbindJavaScript(_ dispatcher: EventDispatcher) {
     javaScriptSinkLock.withLock {
       if javaScriptSink === dispatcher {
         javaScriptSink = nil
+        hasJavaScriptSink.store(false, ordering: .releasing)
       }
     }
   }
 
-  private var javaScriptDispatcher: EventDispatcher? {
-    javaScriptSinkLock.withLock { javaScriptSink as? EventDispatcher }
+  @usableFromInline
+  var javaScriptDispatcher: EventDispatcher? {
+    guard hasJavaScriptSink.load(ordering: .acquiring) else { return nil }
+    return javaScriptSinkLock.withLock { javaScriptSink as? EventDispatcher }
   }
 
+  @inlinable
   func _dispatchToJavaScript(_ event: String) {
     javaScriptDispatcher?._dispatch(event)
   }
 
+  @inlinable
   func _dispatchToJavaScript<Payload: JavaScriptEncodable>(_ event: String, _ payload: sending Payload) {
     javaScriptDispatcher?._dispatch(event, payload)
   }

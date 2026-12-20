@@ -71,9 +71,8 @@ fun box(): String {
             returns(slot<Int>())
         }
         function("greet") {
-            args(buffered<String>())
+            args(slot<String>())
             returns(slot<String>())
-            trampoline()
         }
         function("middle") {
             args(buffered<List<RexcPoint>>())

@@ -173,12 +173,12 @@ func rexcUnionMembers(_ union: RexcUnionModel) -> [DeclSyntax] {
   let decodeBody = "switch try reader.readFixed(Int32.self) {\n\(decodes.joined(separator: "\n"))\n}"
   return [
     """
-    nonisolated public func rexcEncode(into writer: inout RexcWriter) {
+    @inlinable nonisolated public func rexcEncode(into writer: inout RexcWriter) {
       \(raw: encodeBody)
     }
     """,
     """
-    nonisolated public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
+    @inlinable nonisolated public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
       \(raw: decodeBody)
     }
     """,

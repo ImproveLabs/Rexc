@@ -27,9 +27,19 @@ namespace expo::kolibri {
     }
 
     void makeDetachKey() { pthread_key_create(&gDetachKey, detachThread); }
+
+    void registerThreadExit() {
+      pthread_once(&gDetachKeyOnce, makeDetachKey);
+      if (pthread_getspecific(gDetachKey) == nullptr) {
+        pthread_setspecific(gDetachKey, reinterpret_cast<void*>(1));
+      }
+    }
   }
 
-  void initVM(JavaVM* vm) { gVm = vm; }
+  void initVM(JavaVM* vm) {
+    gVm = vm;
+    pthread_once(&gDetachKeyOnce, makeDetachKey);
+  }
 
   JNIEnv* getEnv() {
     JNIEnv* env = nullptr;
@@ -40,9 +50,10 @@ namespace expo::kolibri {
 #else
     if (gVm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&env), nullptr) != JNI_OK) return nullptr;
 #endif
-    pthread_once(&gDetachKeyOnce, makeDetachKey);
-    if (pthread_getspecific(gDetachKey) == nullptr) {
-      pthread_setspecific(gDetachKey, reinterpret_cast<void*>(1));
+    thread_local bool tRegistered = false;
+    if (!tRegistered) [[unlikely]] {
+      registerThreadExit();
+      tRegistered = true;
     }
     return env;
   }

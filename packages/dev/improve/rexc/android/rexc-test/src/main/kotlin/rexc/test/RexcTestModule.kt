@@ -302,7 +302,7 @@ class RexcTestModule : RexcTestSpec() {
 
   override fun tokenName(token: SharedRef<Token>?): String = token?.ref?.name ?: "none"
 
-  override fun withToken(name: String, use: RexcCallback_SharedRefrexctestToken_To_String_fc32d67db50ab4f6): String = use(RexcSharedRef(Token(name)))
+  override fun withToken(name: String, use: RexcCallback_SharedRefrexctestToken_To_String_3dfb66531007a9f3): String = use(RexcSharedRef(Token(name)))
 
   override fun fromClosure(make: RexcCallback_Unit_To_SharedRefAny_b5f5436c70994dcc): String = make()?.ref?.let { "${it.javaClass.simpleName}:$it" } ?: "null"
 

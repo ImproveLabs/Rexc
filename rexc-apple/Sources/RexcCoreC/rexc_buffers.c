@@ -9,6 +9,7 @@ struct rexc_buffer {
   _Atomic uint32_t count;
   _Atomic bool closed;
   _Atomic(char *) layout;
+  _Atomic(const void *) known_desc;
   size_t len;
 };
 
@@ -17,13 +18,20 @@ _Static_assert(sizeof(struct rexc_buffer) <= 64, "the header fits its 64 bytes")
 static _Atomic int64_t live_blocks = 0;
 
 rexc_buffer *rexc_buffer_new(size_t len) {
+  if (len > SIZE_MAX - 64) return NULL;
   void *memory = NULL;
-  if (len > SIZE_MAX - 64 || posix_memalign(&memory, 64, 64 + len) != 0) return NULL;
-  memset(memory, 0, 64 + len);
+  if (len >= 65536) {
+    memory = calloc(1, 64 + len);
+    if (memory == NULL) return NULL;
+  } else {
+    if (posix_memalign(&memory, 64, 64 + len) != 0) return NULL;
+    memset(memory, 0, 64 + len);
+  }
   rexc_buffer *buffer = memory;
   atomic_init(&buffer->count, 1);
   atomic_init(&buffer->closed, false);
   atomic_init(&buffer->layout, NULL);
+  atomic_init(&buffer->known_desc, NULL);
   buffer->len = len;
   atomic_fetch_add_explicit(&live_blocks, 1, memory_order_relaxed);
   return buffer;
@@ -72,6 +80,15 @@ int32_t rexc_buffer_record_layout(rexc_buffer *buffer, const char *layout, size_
   if (strlen(current) == len && memcmp(current, layout, len) == 0) return 0;
   *recorded = current;
   return 1;
+}
+
+bool rexc_buffer_layout_known(const rexc_buffer *buffer, const void *key) {
+  if (rexc_buffer_is_closed(buffer)) return false;
+  return atomic_load_explicit(&((struct rexc_buffer *)buffer)->known_desc, memory_order_acquire) == key;
+}
+
+void rexc_buffer_layout_remember(rexc_buffer *buffer, const void *key) {
+  atomic_store_explicit(&buffer->known_desc, key, memory_order_release);
 }
 
 int64_t rexc_buffer_live_blocks(void) { return atomic_load_explicit(&live_blocks, memory_order_relaxed); }

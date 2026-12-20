@@ -41,10 +41,11 @@ pub trait Clipboard {
 }
 ```
 
-`rexc-codegen generate --manifest-path <crate>/Cargo.toml` writes, into the Swift target named by the crate's
-`[package.metadata.rexc] swift-dir`, one `<Module>Spec.swift` per module and one `<Crate>Types.swift` for the records and
-enums. Those files are checked in; `rexc-codegen check` fails when one is stale. A crate has one `swift-dir`, so
-modules that live in different Swift targets are declared in different crates.
+`rexc-codegen generate --manifest-path <crate>/Cargo.toml` writes one `<Module>Spec.swift` per module and one
+`<Crate>Types.swift` for the records and enums, into `generated/ios/swift/` by default, or into the Swift target named
+by the crate's `[package.metadata.rexc] swift-dir` (section 12). Those files are checked in; `rexc-codegen check` fails
+when one is stale. A crate has one `swift-dir`, so modules that live in different Swift targets are declared in
+different crates.
 
 The generated Spec is a protocol carrying `@RexcSpec`:
 
@@ -136,8 +137,8 @@ pub trait Clipboard {
 }
 ```
 
-`rexc-codegen generate --manifest-path <crate>/Cargo.toml` writes the crate's Kotlin into `generated/android/kotlin` (or the
-`kotlin-dir` of `[package.metadata.rexc]`): the abstract `ClipboardSpec`, the records and enums in `Types.kt`, and a
+`rexc-codegen generate --manifest-path <crate>/Cargo.toml` writes the crate's Kotlin into `generated/android/kotlin/<package path>/` (or the
+`kotlin-dir` of `[package.metadata.rexc]`, section 12): the abstract `ClipboardSpec`, the records and enums in `Types.kt`, and a
 `fun interface` per closure signature in `Callbacks.kt`. Add that folder to the module package's sources
 (`android.sourceSets.main.java.srcDirs += '<crate>/generated/android/kotlin'`); the package is an Expo Modules 2.0 package
 (`expoModule { v2 true }`; the plugins resolve from Rexc's `dev.improve.rexc` artifacts, see
@@ -387,27 +388,23 @@ let subscription = Clipboard::get().subscribe_all(Watcher)?;
   with the event's name instead.
 - The trait has the events every platform of the module declares, so the same code subscribes on each. It works on
   mocks too (section 13).
-- Where a generated type is already named `<Module>Events`, the trait is `<Module>EventHandlers`; where an event is
-  named `failed`, the error method is `event_failed`; where a member is named `subscribe_all`, the method is
-  `subscribe_all_events`.
+- Where an event is named `failed`, the error method is `event_failed`.
 
 ### Names a member can't take
 
-Every module's generated Rust API has `get`, `try_get`, `bind`, `bind_as`, `raw` and `mock`, on every backend (some
-exist on one backend only, but the names are reserved on all). A `@Rexc` member whose Rust name is one of them
-(`bind`, or `tryGet`) fails generation, on Android, Apple and under mocks alike, with a message that names the word:
+Every module's generated Rust API has `get`, `try_get`, `bind`, `bind_as`, `raw`, `mock`, `subscribe_all` and
+`signatures`, on every backend (some exist on one backend only, but the names are reserved on all). A member whose Rust
+name is one of them (`bind`, or `tryGet`) fails generation, on Android, Apple and under mocks alike (`REXC0303`):
 
 ```text
-Device: member `bind` would be `Device::bind` in Rust, which every module's generated API has (`bind(host)`, Android's
-binding to a host). Rename the member: these names are reserved on every backend and under mocks: get, try_get, bind,
-bind_as, raw, mock
+`bind` is a name the generated API uses itself
+help: rename the member; `#[rexc(name = "...")]` keeps its name in Kotlin, Swift and JavaScript
 ```
 
-Two generated methods may not share a name either: a member and a property of one JavaScript name, a member named
-`setCount` beside a settable property `count`, a member `onChange` beside an event `change`, or a member `peekNow`
-beside a synchronous `@MainActor` member `peek` (Apple's in-place form). The message names both. `subscribe_all` and
-the mock's `emit_<event>` give way to a member of that name (`subscribe_all_events`, `emit_<event>_event`), and fail
-only when that name is taken too. A member may share a name with a method of `<Module>Events`, which is another type.
+Two generated methods may not share a name either (`REXC0302`): a member and a property of one JavaScript name, a
+member named `setCount` beside a settable property `count`, a member `onChange` beside an event `change`, or a member
+`emitTick` beside an event `tick` (the mock's `emit_tick`). A member may share a name with a method of
+`<Module>Events`, which is another type.
 
 ## 7. Closures
 
@@ -741,7 +738,7 @@ payload), and the Spec carries it, `SharedRef<Any>` where none is named:
 ```kotlin
 override fun attach(target: SharedRef<Surface>?) { … }             // Rust hands Kotlin an object, or null
 override fun output(): SharedRef<Surface> = RexcSharedRef(surface)   // Kotlin hands Rust one
-override fun onTarget(handler: SurfacesOnTargetHandler) { … }       // a closure's argument or result
+override fun onTarget(handler: RexcCallback_SharedRefandroidviewSurface_To_Unit_<hash>) { … } // a closure's argument or result
 onFrame.emit(RexcSharedRef(buffer))                                   // an event payload, `event<SharedRef<HardwareBuffer>>()` in the Spec
 ```
 
@@ -834,8 +831,11 @@ The Rust declaration is the only source. Rust's caller API is `#[rexc::module]`'
 nothing checked in; Kotlin, Swift and TypeScript are written by `rexc-codegen` into the crate's `generated/` folder,
 which is committed. [REXC.md](../REXC.md) section 6 says what each file holds and section 7 how the generator runs.
 
+In an app or module package, the npm CLI runs it: `rexc generate`, `rexc check`, `rexc explain <code>`, and
+`rexc generate --all` / `rexc check --all` at an app root (docs/AUTOLINKING.md). In this repository:
+
 ```sh
-cd rust
+cd crates
 cargo run -p rexc-codegen --bin rexc-codegen -- generate --manifest-path <crate>/Cargo.toml
 cargo run -p rexc-codegen --bin rexc-codegen -- check --manifest-path <crate>/Cargo.toml   # in CI
 cargo run -p rexc-codegen --bin rexc-codegen -- explain <code>                             # e.g. REXC0401
@@ -847,19 +847,19 @@ cargo run -p rexc-codegen --bin rexc-codegen -- explain <code>                  
   need the same file, Rexc reports `REXC0404` with both crates before writing. `check` writes nothing and fails naming each stale file and the declarations that changed it, so CI catches a
   declaration that changed without regenerating. Every file is byte-for-byte reproducible.
 - Rexc follows Rust's module paths, including `#[path]`, and skips `#[cfg(test)]` modules.
-- `kotlin-dir`, `swift-dir`, `typescript-dir` and `kotlin-package` in `[package.metadata.rexc]` of the crate's
+- `kotlin-dir`, `swift-dir`, `typescript-dir`, `manifest-dir` and `kotlin-package` in `[package.metadata.rexc]` of the crate's
   `Cargo.toml` move the output where a build system needs it (REXC.md 6.2). The defaults follow Nitro Modules'
   `<platform>/<language>` layout: `generated/android/kotlin/<package path>/`, `generated/ios/swift/`,
-  `generated/typescript/`. A configured native directory without a `generated` component gets a `generated/`
+  `generated/typescript/`, with `generated/rexc.json` as the manifest. A configured native directory without a `generated` component gets a `generated/`
   subdirectory, unless `kotlin-file` / `swift-file` mark the files by name (`"-{name}.kt"`, `"-{name}.swift"`): then
   they are written into the directory itself, beside hand-written code, as `typescript-dir = "."` does with
-  `typescript-file = "-{name}.ts"`. TypeScript files are named `<Module>.gen.ts` and `types.gen.ts` unless
+  `typescript-file = "-{name}.ts"` and `manifest-dir = "."` does with `manifest-file = "-rexc.json"`. TypeScript files are named `<Module>.gen.ts` and `types.gen.ts` unless
   `typescript-file` says otherwise.
 - A type behind `#[cfg(...)]` is ignored until a module member or event reaches it, directly or through
   another type. If it does, make the type unconditional (`REXC0105`).
 - **Types.** Records, enums and unions declared in Rust (`#[derive(rexc::Record)]`, `rexc::Enum`, `rexc::Union`) are the
   source for every language. Kotlin and Swift emit the types their members or events reach, including through
-  nested types and closures. A types-only crate exports its types through `kotlin-package` or `swift-dir`. Field types are those of section 4, and anything else (`usize`, a generic, a type from
+  nested types and closures. A types-only crate exports all its types for Kotlin by naming a `kotlin-package`; Swift gets the types something reaches. Field types are those of section 4, and anything else (`usize`, a generic, a type from
   a crate that is not a Rexc crate) is an error naming the field. A field `weight_kg` is `weightKg` in Kotlin and Swift;
   an enum crosses by its camel-cased case name (Kotlin `OPEN_CONNECTION("openConnection")`). A union variant with
   two or more fields carries them as a record named after the variant, so no other type may have that name.
@@ -1051,8 +1051,8 @@ fn titles() {
 
   The mock calls a held closure outside its own locks, as above (clone it out first): the closure may call the
   module again.
-- `<Module>::get().emit_<event>(payload)` sends an event to the Rust listeners, on the calling thread. For a module,
-  Kotlin or Swift, that also has a member of that name (`emitTick` beside the event `tick`), it is `emit_<event>_event`.
+- `<Module>::get().emit_<event>(payload)` sends an event to the Rust listeners, on the calling thread. A member of
+  that name (`emitTick` beside the event `tick`) is a `REXC0302` error.
 - `rexc::mock::activity(rexc::ActivityChange::Created(id))` reports an activity's lifecycle to `rexc::on_activity`'s
   listeners, as Android would (section 10).
 - **One test at a time, nothing left behind.** `<Module>::mock(fake)` returns a `rexc::mock::Mocked` guard: keep it
@@ -1146,8 +1146,9 @@ the library fails with `ERR_REXC_RESERVED_NAME`, naming the member. Rename the m
 
 ## 16. A Rust module called from JavaScript
 
-Enable Rexc's `js` feature. Put `#[rexc::module]` on an inherent impl, register
-`&Watches::REXC_JS` with `rexc::js::register` at startup and run the generator as above.
+Put `#[rexc::module]` on an inherent impl and run the generator as above. In an autolinked app, the generated link
+crate turns on Rexc's `js` feature and registers every Rust module at startup. Without autolinking, enable the `js`
+feature and call `rexc::js::register(&[&Watches::REXC_JS])` at startup.
 Use an object to tie the lifetime of an observation to the caller.
 
 ```rust

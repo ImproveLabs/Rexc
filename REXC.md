@@ -1,7 +1,7 @@
 # Rexc design spec: modules declared in Rust
 
-**Status: stages S0 to S4 have landed; S5 is done on Android and in the generator and under way on Apple; S6 to S8
-are not started (section 13).** This document is the contract for a module's shape: the declaration language, what is
+**Status: stages S0 to S6 have landed, and so have objects implemented in Rust (section 16); S7 and objects
+implemented by the platforms (S8, section 5.9) are not started (section 13).** This document is the contract for a module's shape: the declaration language, what is
 generated from it and the checks. [DESIGN.md](DESIGN.md) describes the runtime beneath it and points here for the
 rest.
 
@@ -87,7 +87,7 @@ Non-goals:
 | --- | --- | --- |
 | Nitro Modules | The Spec: a generated abstract class or protocol that the implementation extends, which carries the binding so the implementation cannot get it wrong. One committed `generated/` folder. The declaration names the implementing class. Every Swift requirement `throws`, so an implementation chooses whether it can fail. | The source is Rust, not TypeScript. Rust is also a caller, with no JavaScript runtime. Modules are singletons created before any runtime exists, and events are first-class. JavaScript goes through Expo's binding, not a new JSI layer. |
 | Expo Modules 2.0 | The form of the Spec and of the implementation: an annotated `Module` class, `@Event` properties, `suspend` and `async` for asynchronous members, `@Record`, `@Union` and `Enumerable` types, `SharedRef<T>`, coded errors, Expo's binary format, Expo's registration. | The annotated class is generated, not written. Members are callable from any thread and from Rust. |
-| Rexc today | The runtime: one instance for three callers, one codec, `rexc::Result` and `rexc::AsyncCall`, `rexc::Bound`, drift checks at bind, mocks, `RexcBuffer`, `SharedRef` ownership rules, per-activity state, the Node half. Types declared in Rust already generate Kotlin and Swift. | The direction of generation is reversed for members and events, and both platforms are generated from one declaration instead of being compared after the fact. |
+| Rexc before this spec (class-first) | The runtime: one instance for three callers, one codec, `rexc::Result` and `rexc::AsyncCall`, `rexc::Bound`, drift checks at bind, mocks, `RexcBuffer`, `SharedRef` ownership rules, per-activity state, the Node half. Types declared in Rust already generate Kotlin and Swift. | The direction of generation is reversed for members and events, and both platforms are generated from one declaration instead of being compared after the fact. |
 
 ## 4. One module, end to end
 
@@ -122,7 +122,7 @@ pub trait Counter {
 }
 ```
 
-### 4.2 Calling it (hand-written Rust, unchanged from today)
+### 4.2 Calling it (hand-written Rust, unchanged from class-first)
 
 ```rust
 fn run() -> rexc::Result<()> {
@@ -394,8 +394,7 @@ Every type that crosses implements `rexc::Wire`, either built in or by a derive.
   whose single value is optional, two cases JavaScript can't distinguish, a case holding another union) is generated
   as `@RexcUnion`. Every member and event whose signature reaches such a union must be `#[rexc(rs)]`;
   otherwise the declaration is an error (`REXC0210`) that names the union, the case and the two fixes: mark the member
-  `rs`, or change the cases. Today this is a comment in generated Kotlin and a Kotlin compile error later.
-- **Aliases and generics.** A signature names its types directly: a type alias, a generic parameter or a type from a
+  `rs`, or change the cases. - **Aliases and generics.** A signature names its types directly: a type alias, a generic parameter or a type from a
   crate that is not a Rexc crate is an error at the declaration (`REXC0202`).
 
 #### Constants
@@ -519,7 +518,7 @@ A member that concerns one Android activity takes a `rexc::ActivityId`. The impl
 Swift Spec too (as the same number), so one declaration serves both platforms; Apple implementations ignore it or
 use it as a scene key.
 
-### 5.8 Errors (stage S6)
+### 5.8 Errors
 
 Declare the codes and any data an error carries on a Rust enum.
 
@@ -591,7 +590,7 @@ pub trait Media {
 
 ### 6.1 Rust: expanded in place, nothing checked in
 
-`#[rexc::module]` replaces the trait with what `rexc-codegen` writes into a generated file today:
+`#[rexc::module]` replaces the trait with what `rexc-codegen` wrote into a generated file before S1:
 
 - a struct with the trait's name, with `get()`, `try_get()`, and on Android `bind(&host)`, `bind_as(&host, name)`
   and `raw()`;
@@ -601,7 +600,7 @@ pub trait Media {
 - `<Module>Mock`, `<Module>::mock(fake)` and `emit_<event>` (section 11).
 
 `#[derive(rexc::Record)]`, `rexc::Enum`, `rexc::Union` and `rexc::ErrorCodes` implement `rexc::Wire`, `rexc::Encode` and
-`rexc::Decode` for the type. The codec file a build script writes today (`types_rexc.rs`) no longer exists, nor does a
+`rexc::Decode` for the type. The codec file a build script wrote before S1 (`types_rexc.rs`) no longer exists, nor does a
 generated bindings file, nor the build script that kept them fresh.
 
 The expansion needs no knowledge of the rest of the crate. A member's transport is decided by the syntax of its
@@ -618,7 +617,6 @@ Everything Rexc writes for other languages lives in one folder per crate, commit
   src/rexc.rs                    the crate's modules
   src/…                         the rest of the crate
   generated/
-    .gitattributes              * linguist-generated=true
     rexc.json                    the module manifest (section 6.7)
     android/kotlin/<package path>/   <Module>Spec.kt, Types.kt, Callbacks.kt, <Crate>Modules.kt, buffer views (named by `kotlin-file`)
     ios/swift/                       <Module>Spec.swift, <Crate>Types.swift, <Crate>Modules.swift, buffer views (named by `swift-file`)
@@ -631,8 +629,8 @@ Everything Rexc writes for other languages lives in one folder per crate, commit
   directory order.
 - The defaults follow the layout of Nitro Modules (nitrogen's `nitrogen/generated/<platform>/<language>/`): Kotlin goes
   in `generated/android/kotlin/<package path>/`, Swift in `generated/ios/swift/`, with plain file names (`CounterSpec.kt`,
-  `Types.kt`, `<Crate>Types.swift`). Nitro generates no TypeScript, so TypeScript (`generated/typescript/`), `web/`,
-  `rexc.json` and `.gitattributes` keep their places. The crate's `.gitattributes` marks everything below `generated/`.
+  `Types.kt`, `<Crate>Types.swift`). Nitro generates no TypeScript, so TypeScript (`generated/typescript/`), `web/` and
+  `rexc.json` keep their places unless `manifest-dir` / `manifest-file` move the manifest. Rexc does not generate `.gitattributes` files.
 - Where a build system needs the files elsewhere (a Gradle source set, a SwiftPM target's directory), each language's
   output directory can be set in `[package.metadata.rexc]` of the crate's `Cargo.toml`: `kotlin-dir`, `swift-dir` and
   `typescript-dir`, relative to the crate. When a configured native output path has no `generated` component, Rexc
@@ -664,9 +662,11 @@ Everything Rexc writes for other languages lives in one folder per crate, commit
   kotlin-file = "-{name}.kt"
   swift-dir = "../ios"                        # the hand-written Swift source root
   swift-file = "-{name}.swift"
+  manifest-dir = "."
+  manifest-file = "-rexc.json"
   ```
 
-  and gets `-CounterSpec.kt` and `-CounterSpec.swift` beside the hand-written Kotlin and Swift.
+  and gets `-CounterSpec.kt` and `-CounterSpec.swift` beside the hand-written Kotlin and Swift, and `-rexc.json` beside `Cargo.toml` (with no `generated/` folder when nothing else lands there).
 
   The buffer-view generator (`rexc_buffer::codegen`) places `RexcBufferViews.kt` and `RexcBufferViews.swift` the same way
   (`kotlin_path`, `swift_path`) and takes the same templates.
@@ -677,8 +677,9 @@ Everything Rexc writes for other languages lives in one folder per crate, commit
   `typescript-file = "-{name}.ts"` to write `-Counter.ts`, `-Counter.web.ts` and `-types.ts` beside the crate's
   `Cargo.toml`. Cleanup searches a configured TypeScript directory only at its top level, so `.` does not reach into
   the crate's other folders.
+- `manifest-dir` and `manifest-file` place and name the manifest (`generated/` and `rexc.json` by default). `manifest-file` is a `.json` file name (`-rexc.json` writes `-rexc.json`, not a `{name}` template); when `manifest-dir` is set outside `<crate>/generated/`, Rexc refuses (`REXC0404`) to overwrite an existing file it did not generate, searches that directory only at its top level for cleanup, and creates no `generated/` folder if no other generated file lands inside `<crate>/generated/`.
 - `[workspace.metadata.rexc]` in the workspace's `Cargo.toml` sets `kotlin-dir`, `kotlin-file`, `swift-dir`, `swift-file`,
-  `typescript-dir` and `typescript-file` for every crate of the workspace, each directory still relative to each crate; a crate's own
+  `typescript-dir`, `typescript-file`, `manifest-dir` and `manifest-file` for every crate of the workspace, each directory still relative to each crate; a crate's own
   `[package.metadata.rexc]` overrides them.
 - A record, enum or union is emitted on a native platform when a member or event on that platform reaches it,
   including through other types or closures. A crate without modules exports all its types to the configured
@@ -805,7 +806,6 @@ listener closure types in event maps (implemented on native only).
 | `#[rexc::listener]` objects (`Box<dyn Listener>` / `Arc<dyn Listener>`) | Still use the native JSI listener table only. |
 | `SharedRef`, `Activity` | Platform shared memory and activity scoping are native-only. |
 | `mainActor` / blocking native calls | Browser wasm is single-threaded; UI threading does not match Apple/Android actors. |
-| Async pure-Rust `#[rexc::module] impl` members | Buffer dispatch table is synchronous only until async thunks are registered. |
 | `#[rexc(installed)]` closures | Rust-only native Spec storage (`ERR_REXC_UNSUPPORTED_PLATFORM` on web); web Specs omit them. |
 
 Constants that exist only on Kotlin or Swift remain unavailable on web unless duplicated in the `web=` TypeScript Spec.
@@ -899,14 +899,16 @@ rexc-codegen check    [--manifest-path <Cargo.toml>]... [--package <name>] [--de
 rexc-codegen explain  REXC0210                                                                print an error's full description
 ```
 
-- **Several crates in one run.** Each `--manifest-path` is generated or checked in turn, every crate that fails is
-  reported, and `cargo metadata` runs once per workspace rather than once per crate. With `--declared-only` a crate
+- **Several crates in one run.** The crates of a run are read and rendered in parallel, each crate once, and written in
+  the order given (SYN.md); every crate that fails is reported, and `cargo metadata` runs once per workspace rather than
+  once per crate. With `--declared-only` a crate
   with no library, or with nothing declared in it, is passed over quietly and gets no `generated/` folder:
   `rexc generate --all` uses it for the crates it finds in the app's Cargo workspace (docs/AUTOLINKING.md).
 
 - **Finding declarations.** The generator asks `cargo metadata` for the package's library target and walks its
   module tree from the root file, following Rust's path rules for inline modules, module files and `#[path]`. It skips `#[cfg(test)]` modules and collects every
-  `#[rexc::module]` and `#[rexc::object]` trait, every type with a Rexc derive, and every buffer layout. It reads
+  `#[rexc::module]` trait and impl, every `#[rexc::object]` impl and `#[rexc::listener]`, every type with a Rexc derive
+  (`ErrorCodes` included), every constant, service, provider and start hook, and every buffer layout. It reads
   source text with `syn`; it does not compile the crate, so it works on a crate that does not build yet.
 - **One reader.** The macros and the generator parse a declaration with the same crate (`rexc-decl`: the parser, the
   model, the checks and the canonical text). A declaration cannot mean one thing to `rustc` and another to the
@@ -921,16 +923,15 @@ rexc-codegen explain  REXC0210                                                  
   macros detect this case when they can and report `REXC0106`: a proc macro's output carries its call's span, so a
   declaration whose name or `trait`/`struct`/`enum` keyword does not read as itself in the source came from one. A
   `macro_rules!` template is text in a file and passes, and so does a span with no source text (an IDE's expansion).
-- **Where it runs.** By hand; from Rexc's Gradle plugin (`generateRexc` before Kotlin compilation, `checkRexc` in
-  `check`); from a SwiftPM or Xcode build step; and in CI as `rexc-codegen check`. None of these needs the other
-  platform's toolchain. Budget: 100 ms for a crate of 20 modules on a laptop, so it can run on every build.
+- **Where it runs.** By hand (`rexc generate`, `rexc-codegen generate`) and in CI (`rexc check`, `rexc-codegen check`);
+  no Gradle, SwiftPM or Xcode build step runs it. Neither needs either platform's toolchain. Budget: 100 ms for a crate of 20 modules on a laptop, so it can run on every build.
 - **Staleness is one command.** `check` compares every file byte for byte and lists the files that differ and the
   declarations that changed them (`REXC0402`): the modules, members and types named on a line that differs.
 - **`--package`** picks a member of the workspace `--manifest-path` names; without it, the manifest is the crate's.
 - **`[package.metadata.rexc]`** holds `kotlin-package`, `kotlin-dir`, `kotlin-file`, `swift-dir`, `swift-file`,
-  `typescript-dir` and `typescript-file`, each a string; **`[workspace.metadata.rexc]`** holds the same but
-  `kotlin-package`, as defaults. Another key, a value that is not a string, or a `typescript-file`, `kotlin-file` or
-  `swift-file` that is not a `{name}` template ending in `.ts`, `.kt` or `.swift` (and naming a file, not a path)
+  `typescript-dir`, `typescript-file`, `manifest-dir` and `manifest-file`, each a string; **`[workspace.metadata.rexc]`** holds the same but
+  `kotlin-package`, as defaults. Another key, a value that is not a string, a `typescript-file`, `kotlin-file` or
+  `swift-file` that is not a `{name}` template ending in `.ts`, `.kt` or `.swift` (and naming a file, not a path), or a `manifest-file` that is not a `.json` file name (and naming a file, not a path or template)
   is an error (`REXC0403`).
 
 ## 8. Diagnostics
@@ -1015,10 +1016,11 @@ error[REXC0203]: `Counter::greet`: a parameter takes `String` borrowed
   are removed, among them `ERR_REXC_NO_MEMBER` for a forgotten annotation and the closure-arity failure.
 
 Names are checked at the declaration too: the reserved names of the generated API (`get`, `try_get`, `bind`,
-`bind_as`, `raw`, `mock`), two members that would share a generated name (`REXC0302`), an event and a member with one
-JavaScript name, the event-emitter names a module object has on Bun and Node (`ERR_REXC_RESERVED_NAME` today), and
-the hard keywords of each language the module is implemented in (`REXC0303`), for which the fix is `#[rexc(name = "…")]`.
-Modifier and contextual keywords (`open`, `data`, `value`, `override`, `final`, `get`, `set`, …) are legal names.
+`bind_as`, `raw`, `mock`, `subscribe_all`, `signatures`), two members that would share a generated name (`REXC0302`),
+an event and a member with one JavaScript name, and the hard keywords of each language the module is implemented in (`REXC0303`), for which the fix is `#[rexc(name = "…")]`.
+Modifier and contextual keywords (`open`, `data`, `value`, `override`, `final`, `get`, `set`, …) are legal names. The
+event-emitter names a module object has on Bun and Node are checked only when the library loads
+(`ERR_REXC_RESERVED_NAME`).
 Generated record and union fields use backticks where Kotlin or Swift needs them. A keyword in another language
 does not affect those declarations.
 
@@ -1140,8 +1142,8 @@ hand in the form of Appendix A, and take the generator's output as soon as S0 em
 the equivalent `#[rexc::module]` trait and type derives, since that generator already knew every member. The class
 then extends its Spec, its members gain `override` and lose their annotations, and its events move to the Spec. The
 compiler lists what is left. Modules are converted in one pass, not kept running on the old shape meanwhile. The tool
-is not part of Rexc's shipped surface: it was `rexc-convert` in `crates/rexc-codegen`, and S5 removed it with the manifest
-generator, so a module still class-first is converted with `cargo run -p rexc-codegen --bin rexc-convert` at revision
+is not part of Rexc's shipped surface: it was `rex-convert` in `rust/rex-codegen`, and S5 removed it with the manifest
+generator, so a module still class-first is converted with `cargo run -p rex-codegen --bin rex-convert` at revision
 `f5ac3ccf`, the last that has it.
 
 ## 14. Risks and open questions
@@ -1171,7 +1173,7 @@ generator, so a module still class-first is converted with `cargo run -p rexc-co
 
 ## 15. Before and after
 
-| | Rexc today | Rexc after this spec | Nitro Modules | Expo Modules 2.0 |
+| | Rexc before this spec (class-first) | Rexc after this spec | Nitro Modules | Expo Modules 2.0 |
 | --- | --- | --- | --- | --- |
 | Source of a module's shape | the Kotlin or Swift class | a Rust trait | a TypeScript spec | the Kotlin or Swift class |
 | What the implementer writes | an annotated class | overrides of a generated Spec | a class extending a generated Spec | an annotated class |
@@ -1236,13 +1238,14 @@ A thrown `Error` with `code` and `message`. `E: rexc::ErrorCodes` gives the decl
 
 ### Runtime
 
-Enable `rexc`'s `js` feature in the app. On Android, call `rexc::js::register` after loading
-`libexpo-modules-v2.so` and before the first module lookup. On Apple, `RexcCore` compiles `rexc-jsi`
-and `RexcExpoJSI` statically into the app and installs the bridge when Expo prepares `expo.modules`:
-call `rexc::js::register` from the static Rust entry point before React Native starts without loading
+In an autolinked app, the generated link crate enables `rexc`'s `js` feature and calls `rexc::js::register` from
+`rexc_autolink::start()` (section 17). Without autolinking, enable the feature yourself; on Android, call
+`rexc::js::register` after loading `libexpo-modules-v2.so` and before the first module lookup. On Apple, `RexcCore`
+compiles `rexc-jsi` and `RexcExpoJSI` statically into the app and installs the bridge when Expo prepares
+`expo.modules`: call `rexc::js::register` from the static Rust entry point before React Native starts without loading
 a separate dynamic library, and a Rust module cannot share a name with a Swift module. See the
-[RustCounter sample](rust/rexc-counter/src/rust_counter.rs) and the
-[Hermes harness](rust/rexc-js-tests/README.md).
+[RustCounter sample](crates/rexc-counter/src/rust_counter.rs) and the
+[Hermes harness](crates/rexc-js-tests/README.md).
 
 - One fixed C++ bridge, the same for every module, no generated C++ and no generated JavaScript that converts values.
 - Each module has a static C descriptor: size and version first, module name, fingerprint, and per member its name, arity, getter and async flags and an `extern "C"` function pointer.

@@ -41,6 +41,7 @@ impl Diagnostic {
     }
 
     /// The 1-based line and column the declaration starts at (outside a macro; inside one, the macro's own span).
+    #[cfg(feature = "codegen")]
     pub fn line_column(&self) -> (usize, usize) {
         let start = self.span.start();
         (start.line, start.column + 1)
@@ -56,6 +57,7 @@ impl Diagnostic {
     }
 
     /// `error[REXC0102]: message` and `  --> file:line:column`, as rustc writes an error.
+    #[cfg(feature = "codegen")]
     pub fn in_file(&self, file: &str) -> String {
         let (line, column) = self.line_column();
         let mut out = format!("error[{}]: {}\n  --> {file}:{line}:{column}", self.code, self.located());
@@ -71,11 +73,18 @@ impl Diagnostic {
     }
 }
 
-/// `line:column: [CODE] message`.
+/// `line:column: [CODE] message` (with `codegen` feature), or `[CODE] message`.
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (line, column) = self.line_column();
-        write!(f, "{line}:{column}: {}", self.text())
+        #[cfg(feature = "codegen")]
+        {
+            let (line, column) = self.line_column();
+            write!(f, "{line}:{column}: {}", self.text())
+        }
+        #[cfg(not(feature = "codegen"))]
+        {
+            f.write_str(&self.text())
+        }
     }
 }
 

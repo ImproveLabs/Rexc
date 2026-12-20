@@ -2,6 +2,36 @@
 
 package io.github.expo.modules.v2.converters
 
+import io.github.expo.kolibri.binary.BinaryBuffer
+
+/**
+ * A function called directly over the thread's [BinaryBuffer] (Stage S7: unboxed `fun interface`
+ * closures taking `@Record`s, strings, primitives, etc., with no `Any?` boxing and no `FunctionN`
+ * wrapper). Implemented by `dev.improve.rexc.RustFunction` on top of `@CriticalNative`.
+ */
+interface BufferedFunction {
+  /** Rewinds and returns this thread's shared [BinaryBuffer] for writing arguments. */
+  fun beginBuffered(): BinaryBuffer
+
+  /**
+   * Calls the closure with the bytes written to [buffer]. Returns the result's length on this
+   * thread's buffer, or throws on error.
+   */
+  fun invokeBuffered(buffer: BinaryBuffer): Int
+
+  /** This thread's shared [BinaryBuffer] rewound to `[0, written]` for reading the result. */
+  fun resultBuffer(written: Int): BinaryBuffer
+
+  /** Re-encodes overflowed arguments into a direct buffer and invokes the closure. */
+  fun invokeBufferedLarge(params: Array<TypeConverter<Any>>, args: Array<Any?>): Int
+
+  /** Where this thread's lent `SharedRef` handles end before arguments are written. */
+  fun markRefs(): Int
+
+  /** Deletes the `SharedRef` handles this call lent. */
+  fun releaseRefs(mark: Int)
+}
+
 /**
  * A function called with its arguments in eight 64-bit slots and returning one: the path of a primitive
  * `fun interface` parameter, whose method takes and returns only `Int`, `Long`, `Float`, `Double` and `Boolean` (or

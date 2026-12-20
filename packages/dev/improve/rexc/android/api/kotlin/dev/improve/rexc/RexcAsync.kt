@@ -67,14 +67,23 @@ object RexcCalls {
     pending.remove(id)
   }
 
+  private class SharedView(val buffer: BinaryBuffer) {
+    val capacity: Int = buffer.limit
+  }
+
+  private val sharedViews = ThreadLocal.withInitial { SharedView(BinaryBuffer.newSharedView()) }
+
   internal fun resolve(id: Long, value: Any?, type: TypeDescriptor) {
     pending.remove(id)
     // A platform object or a RexcBuffer in the result is lent (RexcRefs) until nativeComplete returns: Rust decodes the
     // result inside that call, taking references of its own, so nothing given is left for anyone to release.
     val mark = RexcRefs.mark()
     try {
+      val view = sharedViews.get()
+      view.buffer.limit = view.capacity
+      view.buffer.position = 0
       val length = try {
-        Trampoline.writeResultTo(BinaryBuffer.newSharedView(), value, type)
+        Trampoline.writeResultTo(view.buffer, value, type)
       } catch (throwable: Throwable) {
         reject(id, ThrowableHelper.codeOf(throwable), ThrowableHelper.messageOf(throwable))
         return
@@ -85,7 +94,9 @@ object RexcCalls {
       }
       RexcNatives.nativeComplete(id, true, length, null, null, null)
     } finally {
-      RexcRefs.releaseTo(mark)
+      if (RexcRefs.mark() != mark) {
+        RexcRefs.releaseTo(mark)
+      }
     }
   }
 

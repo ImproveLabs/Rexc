@@ -7,8 +7,14 @@ license = "MIT"
 repository = "https://github.com/ImproveLabs/Rex"
 homepage = "https://github.com/ImproveLabs/Rex"
 
-[dependencies]
-syn = { version = "3", features = ["full", "extra-traits"] }
-quote = "1"
+[features]
 # `span-locations`: a declaration's line and column outside a macro, so rexc-codegen's errors name them too.
-proc-macro2 = { version = "1", features = ["span-locations"] }
+codegen = ["proc-macro2/span-locations"]
+
+[dependencies]
+syn = { version = "3", features = ["full"] }
+quote = "1"
+proc-macro2 = "1"
+
+[dev-dependencies]
+rexc-decl = { path = ".", features = ["codegen"] }

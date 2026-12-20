@@ -1,8 +1,8 @@
 diff --git a/api/build.gradle.kts b/api/build.gradle.kts
-index 6a44280..653d10d 100644
+index 6a44280..08bcaa8 100644
 --- a/api/build.gradle.kts
 +++ b/api/build.gradle.kts
-@@ -17,6 +17,10 @@ publishing {
+@@ -17,6 +17,11 @@ publishing {
  }
  
  val cppDir = layout.projectDirectory.dir("src/main/cpp")
@@ -10,10 +10,11 @@ index 6a44280..653d10d 100644
 +val rexcJsiDir = layout.settingsDirectory.dir("rexc-apple/Sources/rexc-jsi")
 +val rexcCppDir = layout.settingsDirectory.dir("packages/dev/improve/rexc/android/api/cpp")
 +val rexcKotlinDir = layout.settingsDirectory.dir("packages/dev/improve/rexc/android/api/kotlin")
++val rexcDesktopDir = layout.settingsDirectory.dir("packages/dev/improve/rexc/android/api/desktop")
  val nativeBuildDir = layout.buildDirectory.dir("native")
  val nativeLibsDir = layout.buildDirectory.dir("native-libs")
  val nativeBuildType = providers.gradleProperty("nativeBuildType").orElse("Release")
-@@ -62,14 +66,21 @@ val kolibriCpp: Configuration by configurations.creating
+@@ -62,14 +67,21 @@ val kolibriCpp: Configuration by configurations.creating
  
  val kolibriCppDir = layout.buildDirectory.dir("kolibri-cpp")
  
@@ -33,11 +34,11 @@ index 6a44280..653d10d 100644
  sourceSets {
    main {
 -    java.setSrcDirs(listOf("src/main/kotlin", "src/desktop/kotlin"))
-+    java.setSrcDirs(listOf("src/main/kotlin", "src/desktop/kotlin", rexcKotlinDir))
++    java.setSrcDirs(listOf("src/main/kotlin", "src/desktop/kotlin", rexcKotlinDir, rexcDesktopDir))
      resources.setSrcDirs(listOf("src/main/resources"))
    }
    test {
-@@ -110,6 +121,8 @@ val configureNative by tasks.registering(Exec::class) {
+@@ -110,6 +122,8 @@ val configureNative by tasks.registering(Exec::class) {
    onlyIf { desktopNativeEnabled }
    dependsOn(unpackKolibriCpp, unpackHermesEnvJsi, unpackHermesEnvLibs)
    inputs.dir(cppDir)
@@ -46,7 +47,7 @@ index 6a44280..653d10d 100644
    inputs.dir(kolibriCppDir)
    inputs.dir(hermesEnvJsiDir)
    inputs.dir(hermesEnvLibsDir)
-@@ -126,6 +139,8 @@ val configureNative by tasks.registering(Exec::class) {
+@@ -126,6 +140,8 @@ val configureNative by tasks.registering(Exec::class) {
      "-DJSI_DIR=${hermesEnvJsiDir.get().asFile.path}",
      "-DHERMES_ENV_LIBS_DIR=${hermesEnvLibsDir.get().asFile.path}",
      "-DKOLIBRI_DIR=${kolibriCppDir.get().asFile.path}",
@@ -55,7 +56,7 @@ index 6a44280..653d10d 100644
      "-DJAVA_HOME=${System.getProperty("java.home")}",
    )
  }
-@@ -134,6 +149,8 @@ val buildNative by tasks.registering(Exec::class) {
+@@ -134,6 +150,8 @@ val buildNative by tasks.registering(Exec::class) {
    onlyIf { desktopNativeEnabled }
    dependsOn(configureNative, unpackKolibriCpp, unpackHermesEnvJsi, unpackHermesEnvLibs)
    inputs.dir(cppDir)
@@ -64,7 +65,7 @@ index 6a44280..653d10d 100644
    inputs.dir(kolibriCppDir)
    inputs.dir(hermesEnvJsiDir)
    inputs.dir(hermesEnvLibsDir)
-@@ -149,6 +166,8 @@ val copyNativeLibs by tasks.registering(Copy::class) {
+@@ -149,6 +167,8 @@ val copyNativeLibs by tasks.registering(Copy::class) {
    onlyIf { desktopNativeEnabled }
    dependsOn(buildNative)
    from(nativeBuildDir.map { it.file("libexpo-modules-v2$sharedLibrarySuffix") })
@@ -582,7 +583,7 @@ index fcd4bbc..2231de7 100644
     * A shared class's exports, followed by whether its instances are asked for their memory
     * pressure. A shared class constructs no other classes, so it has none to describe.
 diff --git a/api/src/main/kotlin/io/github/expo/modules/v2/converters/FunctionConverter.kt b/api/src/main/kotlin/io/github/expo/modules/v2/converters/FunctionConverter.kt
-index 1104817..2a696a8 100644
+index 1104817..6fabed0 100644
 --- a/api/src/main/kotlin/io/github/expo/modules/v2/converters/FunctionConverter.kt
 +++ b/api/src/main/kotlin/io/github/expo/modules/v2/converters/FunctionConverter.kt
 @@ -39,6 +39,8 @@ internal class FunctionConverter(
@@ -594,7 +595,7 @@ index 1104817..2a696a8 100644
    override val kind: CppType
      get() = CppType.FUNCTION
  
-@@ -52,7 +54,23 @@ internal class FunctionConverter(
+@@ -52,7 +54,31 @@ internal class FunctionConverter(
    override val isPassthrough: Boolean
      get() = false
  
@@ -602,10 +603,18 @@ index 1104817..2a696a8 100644
 +
 +  private val wrap = descriptor.wrap
 +
++  private val buffered = descriptor.buffered
++
++  private val lendsRefs = params.any { it is SharedRefConverter }
++
    override fun fromJni(value: Any?): Any? = handleNullable(value) { handle ->
 +    if (primitive != null) {
 +      // A primitive `fun interface`: a Rust closure calls with nothing boxed; a JavaScript function boxes, as always.
 +      return@handleNullable primitive.factory(handle as? SlotFunction ?: BoxedSlotFunction(lambdaOf(handle), primitive))
++    }
++    if (buffered != null && !lendsRefs && handle is BufferedFunction) {
++      // Stage S7: a sync `fun interface` backed by a Rust closure: unboxed, @CriticalNative, zero FunctionN wrapper.
++      return@handleNullable buffered.invoke(handle, params, returns, lendsRefs)
 +    }
 +    val lambda = lambdaOf(handle)
 +    wrap?.invoke(lambda) ?: lambda
@@ -618,7 +627,7 @@ index 1104817..2a696a8 100644
      handle as JavaScriptFunction
  
      val asyncContext = handle.asyncContext
-@@ -66,7 +84,7 @@ internal class FunctionConverter(
+@@ -66,7 +92,7 @@ internal class FunctionConverter(
        asyncContext
      )
  
@@ -708,15 +717,21 @@ index a5f1084..e6d4083 100644
    }
  }
 diff --git a/api/src/main/kotlin/io/github/expo/modules/v2/events/Event.kt b/api/src/main/kotlin/io/github/expo/modules/v2/events/Event.kt
-index b7b2acb..7b0be48 100644
+index b7b2acb..1a63df9 100644
 --- a/api/src/main/kotlin/io/github/expo/modules/v2/events/Event.kt
 +++ b/api/src/main/kotlin/io/github/expo/modules/v2/events/Event.kt
-@@ -60,7 +60,7 @@ class Event<T> internal constructor(
+@@ -59,8 +59,12 @@ class Event<T> internal constructor(
+     }
  
      for (context in targets) {
-       context.scheduler.postOrExecuteIfOnJsThread {
+-      context.scheduler.postOrExecuteIfOnJsThread {
 -        EventSupport.deliver(context, this, name, descriptor, useBuffer, payload)
++      if (context.scheduler.isOnJSThread) {
 +        context.deliverEvent(this, name, descriptor, useBuffer, payload)
++      } else {
++        context.scheduler.post {
++          context.deliverEvent(this, name, descriptor, useBuffer, payload)
++        }
        }
      }
    }
@@ -811,18 +826,20 @@ index 712fac2..aa37a7c 100644
      } catch (overflow: BufferOverflowException) {
        throw IllegalArgumentException(
 diff --git a/api/src/main/kotlin/io/github/expo/modules/v2/types/TypeDescriptor.kt b/api/src/main/kotlin/io/github/expo/modules/v2/types/TypeDescriptor.kt
-index 3bdaefa..8cf9c0d 100644
+index 3bdaefa..2f12d42 100644
 --- a/api/src/main/kotlin/io/github/expo/modules/v2/types/TypeDescriptor.kt
 +++ b/api/src/main/kotlin/io/github/expo/modules/v2/types/TypeDescriptor.kt
-@@ -5,6 +5,7 @@ import io.github.expo.modules.v2.converters.BooleanConverter
+@@ -4,7 +4,9 @@ import io.github.expo.modules.v2.converters.BooleanArrayConverter
+ import io.github.expo.modules.v2.converters.BooleanConverter
  import io.github.expo.modules.v2.converters.ByteArrayConverter
  import io.github.expo.modules.v2.converters.DoubleArrayConverter
++import io.github.expo.modules.v2.converters.BufferedFunction
  import io.github.expo.modules.v2.converters.DoubleConverter
 +import io.github.expo.modules.v2.converters.PrimitiveLambda
  import io.github.expo.modules.v2.converters.FloatArrayConverter
  import io.github.expo.modules.v2.converters.FloatConverter
  import io.github.expo.modules.v2.converters.FunctionConverter
-@@ -207,6 +208,16 @@ sealed interface TypeDescriptor {
+@@ -207,6 +209,21 @@ sealed interface TypeDescriptor {
      val returns: ObjectLike,
      val isSuspend: Boolean,
      val isNullable: Boolean,
@@ -836,9 +853,42 @@ index 3bdaefa..8cf9c0d 100644
 +     * lambda its method's types describe. Null for a lambda type.
 +     */
 +    val wrap: ((Any) -> Any)? = null,
++    /**
++     * Stage S7: for a non-primitive sync `fun interface` parameter, makes the interface's object calling
++     * [BufferedFunction] directly over the thread's binary buffer with no `Any?` boxing and no `FunctionN` wrapper.
++     */
++    val buffered: ((BufferedFunction, Array<TypeConverter<Any>>, TypeConverter<Any>, Boolean) -> Any)? = null,
    ) : ObjectLike {
      @Volatile
      private var resolved: TypeConverter<*>? = null
+diff --git a/api/src/test/kotlin/io/github/expo/modules/v2/modules/GeneratedModuleTest.kt b/api/src/test/kotlin/io/github/expo/modules/v2/modules/GeneratedModuleTest.kt
+index 00adeea..c7f3e9d 100644
+--- a/api/src/test/kotlin/io/github/expo/modules/v2/modules/GeneratedModuleTest.kt
++++ b/api/src/test/kotlin/io/github/expo/modules/v2/modules/GeneratedModuleTest.kt
+@@ -110,8 +110,8 @@ class GeneratedModuleTest {
+   fun `a String rides the buffer in both nullabilities`() {
+     assertContentEquals(
+       listOf(
+-        intArrayOf(CppType.STRING.code or buffered),
+-        intArrayOf(CppType.STRING.code or nullable or buffered),
++        intArrayOf(CppType.STRING.code),
++        intArrayOf(CppType.STRING.code or nullable),
+       ).map { it.toList() },
+       args("strings").map { it.toList() },
+     )
+@@ -255,9 +255,9 @@ class GeneratedModuleTest {
+     // trampoline reading the payload, the getter a plain forwarding method returning the slot.
+     val label = props.getValue("label")
+     assertEquals(CppType.STRING.code, label.getterType.codes.single())
+-    assertEquals(CppType.STRING.code or buffered, requireNotNull(label.setterType).codes.single())
+-    assertEquals("getLabel__trampoline\$ExpoModulesV2", label.getterName)
+-    assertEquals("setLabel__trampoline\$ExpoModulesV2", label.setterName)
++    assertEquals(CppType.STRING.code, requireNotNull(label.setterType).codes.single())
++    assertEquals("getLabel", label.getterName)
++    assertEquals("setLabel", label.setterName)
+ 
+     // An unboxed Int needs neither, so the Kotlin accessors are exported directly.
+     val count = props.getValue("count")
 diff --git a/build.gradle.kts b/build.gradle.kts
 index c37c597..85b843a 100644
 --- a/build.gradle.kts
@@ -2036,7 +2086,7 @@ index d3aa77c..3b4e31a 100644
      val builderEvent: IrSimpleFunctionSymbol by lazy {
        classes.moduleBuilder.functions.single { it.owner.name == Identifiers.Names.EVENT }
 diff --git a/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/TransportPolicy.kt b/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/TransportPolicy.kt
-index f071811..9669b0e 100644
+index f071811..94130ac 100644
 --- a/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/TransportPolicy.kt
 +++ b/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/TransportPolicy.kt
 @@ -187,12 +187,13 @@ internal class TransportPolicy(context: IrPluginContext, private val symbols: Sy
@@ -2055,6 +2105,15 @@ index f071811..9669b0e 100644
            owner?.hasAnnotation(Identifiers.Classes.RecordAnnotation) == true -> ValueKind.RECORD
            owner?.isSubclassOf(symbols.classes.typedArray.owner) == true -> ValueKind.TYPED_ARRAY
            owner?.isSubclassOf(symbols.classes.sharedObject.owner) == true -> ValueKind.SHARED_OBJECT
+@@ -268,7 +269,7 @@ internal class TransportPolicy(context: IrPluginContext, private val symbols: Sy
+   private fun prefersBuffer(kind: ValueKind, crossing: Crossing): Boolean =
+     when (kind) {
+       ValueKind.PRIMITIVE_ARRAY -> false
+-      ValueKind.STRING -> crossing != Crossing.RESULT
++      ValueKind.STRING -> false
+       else -> true
+     }
+ 
 @@ -411,7 +412,8 @@ internal class TransportPolicy(context: IrPluginContext, private val symbols: Sy
        ValueKind.INT_ENUM ->
          if (type.isMarkedNullable()) irBuiltIns.intType.makeNullable() else irBuiltIns.intType
@@ -2074,18 +2133,20 @@ index f071811..9669b0e 100644
  
    private fun unsupported(type: IrType): Nothing =
 diff --git a/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/TypeDescriptorPoet.kt b/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/TypeDescriptorPoet.kt
-index 7231f44..3c2b88f 100644
+index 7231f44..52c8095 100644
 --- a/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/TypeDescriptorPoet.kt
 +++ b/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/TypeDescriptorPoet.kt
-@@ -31,11 +31,25 @@ import org.jetbrains.kotlin.ir.util.defaultType
+@@ -31,11 +31,27 @@ import org.jetbrains.kotlin.ir.util.defaultType
  import org.jetbrains.kotlin.ir.util.hasAnnotation
  import org.jetbrains.kotlin.ir.util.isSubclassOf
  import org.jetbrains.kotlin.ir.util.kotlinFqName
 +import org.jetbrains.kotlin.descriptors.Modality
 +import org.jetbrains.kotlin.ir.builders.declarations.addValueParameter
++import org.jetbrains.kotlin.ir.builders.declarations.buildVariable
 +import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
 +import org.jetbrains.kotlin.ir.expressions.IrStatementOrigin
 +import org.jetbrains.kotlin.ir.expressions.IrTypeOperator
++import org.jetbrains.kotlin.ir.expressions.impl.IrCatchImpl
 +import org.jetbrains.kotlin.ir.expressions.impl.IrConstImpl
 +import org.jetbrains.kotlin.ir.types.makeNotNull
 +import org.jetbrains.kotlin.ir.types.makeNullable
@@ -2104,7 +2165,7 @@ index 7231f44..3c2b88f 100644
    private val symbols: SymbolFinder,
    moduleFragment: IrModuleFragment,
  ) {
-@@ -169,6 +183,10 @@ class TypeDescriptorPoet(
+@@ -169,6 +185,10 @@ class TypeDescriptorPoet(
  
      functionDescriptor(type, isNullable, fqName)?.let { return it }
  
@@ -2115,16 +2176,17 @@ index 7231f44..3c2b88f 100644
      containerDescriptor(type, isNullable, fqName)?.let { return it }
  
      return simpleDescriptor(type, isNullable)
-@@ -204,10 +222,194 @@ class TypeDescriptorPoet(
+@@ -204,10 +224,384 @@ class TypeDescriptorPoet(
          boxedDescriptorFor(arguments.last()),
          boolean(FunctionTypes.isSuspendFunction(fqName)),
          boolean(isNullable),
 +        IrSyntheticConstImpl.constNull(primitiveLambdaClass.owner.defaultType.makeNullable()),
 +        IrSyntheticConstImpl.constNull(irBuiltIns.functionN(1).typeWith(irBuiltIns.anyType, irBuiltIns.anyType).makeNullable()),
-       ),
-     )
-   }
- 
++        IrSyntheticConstImpl.constNull(bufferedLambdaType().makeNullable()),
++      ),
++    )
++  }
++
 +  // --- Primitive `fun interface`s ------------------------------------------------------------------
 +
 +  private val convertersPackage = FqName("io.github.expo.modules.v2.converters")
@@ -2138,6 +2200,52 @@ index 7231f44..3c2b88f 100644
 +  private val slotFunctionClass: IrClassSymbol by lazy {
 +    requireNotNull(context.referenceClass(ClassId(convertersPackage, Name.identifier("SlotFunction"))))
 +  }
++
++  private val bufferedFunctionClass: IrClassSymbol by lazy {
++    requireNotNull(context.referenceClass(ClassId(convertersPackage, Name.identifier("BufferedFunction"))))
++  }
++
++  private val typeConverterClass: IrClassSymbol by lazy {
++    requireNotNull(context.referenceClass(ClassId(convertersPackage, Name.identifier("TypeConverter"))))
++  }
++
++  private val binaryBufferClass: IrClassSymbol by lazy {
++    requireNotNull(context.referenceClass(ClassId(FqName("io.github.expo.kolibri.binary"), Name.identifier("BinaryBuffer"))))
++  }
++
++  private val bufferOverflowClass: IrClassSymbol by lazy {
++    requireNotNull(context.referenceClass(ClassId(FqName("java.nio"), Name.identifier("BufferOverflowException"))))
++  }
++
++  private val arrayGet: IrSimpleFunctionSymbol by lazy {
++    irBuiltIns.arrayClass.owner.declarations.filterIsInstance<IrSimpleFunction>().single { it.name.asString() == "get" }.symbol
++  }
++
++  private val converterType: IrType by lazy {
++    typeConverterClass.typeWith(irBuiltIns.anyType)
++  }
++
++  private val converterArrayType: IrType by lazy {
++    irBuiltIns.arrayClass.typeWith(converterType)
++  }
++
++  private fun bufferedLambdaType(): IrType =
++    irBuiltIns.functionN(4).typeWith(
++      bufferedFunctionClass.owner.defaultType,
++      converterArrayType,
++      converterType,
++      irBuiltIns.booleanType,
++      irBuiltIns.anyType,
++    )
++
++  private fun bufferedMethod(name: String): IrSimpleFunctionSymbol =
++    bufferedFunctionClass.owner.declarations.filterIsInstance<IrSimpleFunction>().single { it.name.asString() == name }.symbol
++
++  private fun binaryBufferMethod(name: String): IrSimpleFunctionSymbol =
++    binaryBufferClass.owner.declarations.filterIsInstance<IrSimpleFunction>().single { it.name.asString() == name }.symbol
++
++  private fun typeConverterMethod(name: String): IrSimpleFunctionSymbol =
++    typeConverterClass.owner.declarations.filterIsInstance<IrSimpleFunction>().single { it.name.asString() == name }.symbol
 +
 +  private val callSlots: IrSimpleFunctionSymbol by lazy {
 +    slotFunctionClass.owner.declarations.filterIsInstance<IrSimpleFunction>().single { it.name.asString() == "callSlots" }.symbol
@@ -2170,10 +2278,11 @@ index 7231f44..3c2b88f 100644
 +          listOf(string(sam.shape), primitiveFactory(type.makeNotNull(), sam)),
 +        ),
 +        IrSyntheticConstImpl.constNull(irBuiltIns.functionN(1).typeWith(irBuiltIns.anyType, irBuiltIns.anyType).makeNullable()),
-+      ),
-+    )
-+  }
-+
++        IrSyntheticConstImpl.constNull(bufferedLambdaType().makeNullable()),
+       ),
+     )
+   }
+ 
 +  /**
 +   * `TypeDescriptor.Function(params, returns, isSuspend, isNullable, null, wrap)` for any other closure `fun interface`
 +   * (FunctionTypes.sam), such as a generated Spec's: it crosses as the lambda type of its method, and [wrap] makes the
@@ -2192,8 +2301,150 @@ index 7231f44..3c2b88f 100644
 +        boolean(isNullable),
 +        IrSyntheticConstImpl.constNull(primitiveLambdaClass.owner.defaultType.makeNullable()),
 +        samFactory(type.makeNotNull(), sam),
++        if (!sam.isSuspend && sam.returns.classOrNull?.owner?.kotlinFqName?.asString() != "io.github.expo.modules.v2.async.Promise") {
++          bufferedFactory(type.makeNotNull(), sam)
++        } else {
++          IrSyntheticConstImpl.constNull(bufferedLambdaType().makeNullable())
++        },
 +      ),
 +    )
++  }
++
++  /**
++   * Stage S7: `{ fn: BufferedFunction, params, returns, _ -> Sam { p0, p1 -> ... } }`.
++   * Writes non-null primitive arguments directly with `buf.putX`, writes other arguments via `params[i].writeToBuffer`,
++   * invokes `@CriticalNative` `fn.invokeBuffered(buf)`, catches `BufferOverflowException` via `fn.invokeBufferedLarge`,
++   * and reads non-null primitive returns directly with `res.getX` (zero boxing, zero `FunctionN` wrapper).
++   */
++  private fun bufferedFactory(samType: IrType, sam: FunctionTypes.Sam): IrExpression {
++    val factory = context.irFactory
++    val bufferedType = bufferedFunctionClass.owner.defaultType
++    val bufferType = binaryBufferClass.owner.defaultType
++    val outer = factory.buildSyntheticFun {
++      name = SpecialNames.ANONYMOUS
++      returnType = irBuiltIns.anyType
++      visibility = DescriptorVisibilities.LOCAL
++      modality = Modality.FINAL
++      origin = IrDeclarationOrigin.LOCAL_FUNCTION_FOR_LAMBDA
++    }
++    val fn = outer.addValueParameter(Name.identifier("fn"), bufferedType, IrDeclarationOrigin.DEFINED)
++    val paramsArr = outer.addValueParameter(Name.identifier("params"), converterArrayType, IrDeclarationOrigin.DEFINED)
++    val returnsConv = outer.addValueParameter(Name.identifier("returns"), converterType, IrDeclarationOrigin.DEFINED)
++    outer.addValueParameter(Name.identifier("hasRefs"), irBuiltIns.booleanType, IrDeclarationOrigin.DEFINED)
++    val inner = factory.buildSyntheticFun {
++      name = SpecialNames.ANONYMOUS
++      returnType = sam.returns
++      visibility = DescriptorVisibilities.LOCAL
++      modality = Modality.FINAL
++      origin = IrDeclarationOrigin.LOCAL_FUNCTION_FOR_LAMBDA
++    }.apply { parent = outer }
++    val parameters = sam.parameters.map { inner.addValueParameter(Name.identifier("p"), it, IrDeclarationOrigin.DEFINED) }
++    val putNames = mapOf(
++      "kotlin.Boolean" to "putBoolean",
++      "kotlin.Int" to "putInt",
++      "kotlin.Long" to "putLong",
++      "kotlin.Float" to "putFloat",
++      "kotlin.Double" to "putDouble",
++    )
++    val getNames = mapOf(
++      "kotlin.Boolean" to "getBoolean",
++      "kotlin.Int" to "getInt",
++      "kotlin.Long" to "getLong",
++      "kotlin.Float" to "getFloat",
++      "kotlin.Double" to "getDouble",
++    )
++    val bufVar = buildVariable(
++      parent = inner,
++      startOffset = SYNTHETIC_OFFSET,
++      endOffset = SYNTHETIC_OFFSET,
++      origin = IrDeclarationOrigin.IR_TEMPORARY_VARIABLE,
++      name = Name.identifier("buf"),
++      type = bufferType,
++      isVar = false,
++      isConst = false,
++      isLateinit = false,
++    ).apply {
++      initializer = callOn(bufferedMethod("beginBuffered"), fn.get(), emptyList(), bufferType)
++    }
++    val tryBlock = IrSyntheticBlockImpl(irBuiltIns.intType)
++    val writeToBuffer = typeConverterMethod("writeToBuffer")
++    parameters.forEachIndexed { index, param ->
++      val fqName = param.type.classOrNull?.owner?.kotlinFqName?.asString()
++      val putName = if (!param.type.isMarkedNullable()) putNames[fqName] else null
++      if (putName != null) {
++        tryBlock.statements += callOn(binaryBufferMethod(putName), bufVar.get(), listOf(param.get()), irBuiltIns.unitType)
++      } else {
++        val idx = IrConstImpl.int(SYNTHETIC_OFFSET, SYNTHETIC_OFFSET, irBuiltIns.intType, index)
++        val conv = callOn(arrayGet, paramsArr.get(), listOf(idx), converterType)
++        tryBlock.statements += callOn(writeToBuffer, conv, listOf(bufVar.get(), param.get()), irBuiltIns.unitType)
++      }
++    }
++    tryBlock.statements += callOn(bufferedMethod("invokeBuffered"), fn.get(), listOf(bufVar.get()), irBuiltIns.intType)
++    val catchParam = buildVariable(
++      parent = inner,
++      startOffset = SYNTHETIC_OFFSET,
++      endOffset = SYNTHETIC_OFFSET,
++      origin = IrDeclarationOrigin.CATCH_PARAMETER,
++      name = Name.identifier("overflow"),
++      type = bufferOverflowClass.owner.defaultType,
++      isVar = false,
++      isConst = false,
++      isLateinit = false,
++    )
++    val argsArray = arrayOf(irBuiltIns.anyNType, parameters.map { it.get() })
++    val largeCall = callOn(
++      bufferedMethod("invokeBufferedLarge"),
++      fn.get(),
++      listOf(paramsArr.get(), argsArray),
++      irBuiltIns.intType,
++    )
++    val tryExpr = IrSyntheticTryImpl(irBuiltIns.intType).apply {
++      tryResult = tryBlock
++      catches += IrCatchImpl(SYNTHETIC_OFFSET, SYNTHETIC_OFFSET, catchParam, largeCall)
++    }
++    val writtenVar = buildVariable(
++      parent = inner,
++      startOffset = SYNTHETIC_OFFSET,
++      endOffset = SYNTHETIC_OFFSET,
++      origin = IrDeclarationOrigin.IR_TEMPORARY_VARIABLE,
++      name = Name.identifier("written"),
++      type = irBuiltIns.intType,
++      isVar = false,
++      isConst = false,
++      isLateinit = false,
++    ).apply {
++      initializer = tryExpr
++    }
++    inner.body = factory.createSyntheticBlockBody().apply {
++      statements += bufVar
++      statements += writtenVar
++      val retFq = sam.returns.classOrNull?.owner?.kotlinFqName?.asString()
++      if (retFq == "kotlin.Unit" && !sam.returns.isMarkedNullable()) {
++        statements += IrSyntheticReturnImpl(
++          irBuiltIns.nothingType, inner.symbol, IrSyntheticGetObjectValueImpl(irBuiltIns.unitType, irBuiltIns.unitClass),
++        )
++      } else {
++        val resBuf = callOn(bufferedMethod("resultBuffer"), fn.get(), listOf(writtenVar.get()), bufferType)
++        val getName = if (!sam.returns.isMarkedNullable()) getNames[retFq] else null
++        val retExpr = if (getName != null) {
++          callOn(binaryBufferMethod(getName), resBuf, emptyList(), sam.returns)
++        } else {
++          val decoded = callOn(typeConverterMethod("readFromBuffer"), returnsConv.get(), listOf(resBuf), irBuiltIns.anyNType)
++          IrSyntheticTypeOperatorCallImpl(sam.returns, IrTypeOperator.CAST, sam.returns, decoded)
++        }
++        statements += IrSyntheticReturnImpl(irBuiltIns.nothingType, inner.symbol, retExpr)
++      }
++    }
++    val lambda = IrSyntheticFunctionExpressionImpl(
++      irBuiltIns.functionN(parameters.size).typeWith(sam.parameters + sam.returns),
++      inner,
++      IrStatementOrigin.LAMBDA,
++    )
++    val converted = IrSyntheticTypeOperatorCallImpl(samType, IrTypeOperator.SAM_CONVERSION, samType, lambda)
++    outer.body = factory.createSyntheticBlockBody().apply {
++      statements += IrSyntheticReturnImpl(irBuiltIns.nothingType, outer.symbol, converted)
++    }
++    return IrSyntheticFunctionExpressionImpl(bufferedLambdaType(), outer, IrStatementOrigin.LAMBDA)
 +  }
 +
 +  /**
@@ -2310,7 +2561,7 @@ index 7231f44..3c2b88f 100644
    private fun containerDescriptor(
      type: IrSimpleType,
      isNullable: Boolean,
-@@ -352,7 +554,7 @@ class TypeDescriptorPoet(
+@@ -352,7 +746,7 @@ class TypeDescriptorPoet(
        owner.kind == ClassKind.ENUM_CLASS -> "EnumConverterFactory"
        // The annotation, not the `Union` supertype: a union's variants inherit that, and a variant
        // that is a record converts as the record.
@@ -2450,6 +2701,88 @@ index 8b91905..f66eac1 100644
 +    }
    }
  }
+diff --git a/compiler-plugin/testData/box/moduleAsync.kt b/compiler-plugin/testData/box/moduleAsync.kt
+index 0aeec59..4cd5c18 100644
+--- a/compiler-plugin/testData/box/moduleAsync.kt
++++ b/compiler-plugin/testData/box/moduleAsync.kt
+@@ -56,13 +56,13 @@ fun box(): String {
+             async()
+         }
+         function("greet") {
+-            args(buffered<String>())
++            args(slot<String>())
+             returns(slot<String>())
+             trampoline()
+             async()
+         }
+         function("repeat") {
+-            args(slot<Int>(), buffered<String>())
++            args(slot<Int>(), slot<String>())
+             returns(slot<String>())
+             trampoline()
+             async()
+@@ -82,11 +82,11 @@ fun box(): String {
+     if (scale.returnType != Void.TYPE) return "scale returns ${scale.returnType}"
+ 
+     // The buffered argument collapses into payloadLength, and the PromiseHandle follows it.
+-    val greet = clazz.getDeclaredMethod("greet$TRAMPOLINE", int, handle)
++    val greet = clazz.getDeclaredMethod("greet$TRAMPOLINE", String::class.java, handle)
+     if (greet.returnType != Void.TYPE) return "greet returns ${greet.returnType}"
+ 
+     // Slot argument, then payloadLength, then the PromiseHandle.
+-    clazz.getDeclaredMethod("repeat$TRAMPOLINE", int, int, handle)
++    clazz.getDeclaredMethod("repeat$TRAMPOLINE", int, String::class.java, handle)
+ 
+     val clear = clazz.getDeclaredMethod("clear$TRAMPOLINE", handle)
+     if (clear.returnType != Void.TYPE) return "clear returns ${clear.returnType}"
+diff --git a/compiler-plugin/testData/box/moduleCrossModule.kt b/compiler-plugin/testData/box/moduleCrossModule.kt
+index fa40429..28e4c84 100644
+--- a/compiler-plugin/testData/box/moduleCrossModule.kt
++++ b/compiler-plugin/testData/box/moduleCrossModule.kt
+@@ -68,9 +68,8 @@ fun box(): String {
+             trampoline()
+         }
+         function("name") {
+-            args(buffered<String>())
++            args(slot<String>())
+             returns(slot<String>())
+-            trampoline()
+         }
+         property("count", slot<Int>()) { mutable() }
+     }
+@@ -92,7 +91,7 @@ fun box(): String {
+     val producer = mapOf(
+         "bump$suffix" to "(I)I",
+         // a String result takes a slot: AUTO prefers one on the way out
+-        "name$suffix" to "(I)Ljava/lang/String;",
++        "name$suffix" to "<absent>",
+         "getCount" to "()I",
+         "setCount" to "(I)V",
+     )
+diff --git a/compiler-plugin/testData/box/moduleEdgeCases.kt b/compiler-plugin/testData/box/moduleEdgeCases.kt
+index bf653c5..6766ad1 100644
+--- a/compiler-plugin/testData/box/moduleEdgeCases.kt
++++ b/compiler-plugin/testData/box/moduleEdgeCases.kt
+@@ -99,9 +99,8 @@ fun box(): String {
+             returns(slot<Int>())
+         }
+         function("eightBuffered") {
+-            args(buffered<String>(), buffered<String>(), buffered<String>(), buffered<String>(), buffered<String>(), buffered<String>(), buffered<String>(), buffered<String>())
++            args(slot<String>(), slot<String>(), slot<String>(), slot<String>(), slot<String>(), slot<String>(), slot<String>(), slot<String>())
+             returns(slot<Int>())
+-            trampoline()
+         }
+     }
+     assertExports(Visibility) {
+@@ -141,7 +140,7 @@ fun box(): String {
+ 
+     // Eight buffered Strings collapse to one payloadLength parameter.
+     val eightBuffered = Arity::class.java
+-        .getDeclaredMethod("eightBuffered__trampoline\$ExpoModulesV2", Int::class.javaPrimitiveType)
++        .getDeclaredMethod("eightBuffered", String::class.java, String::class.java, String::class.java, String::class.java, String::class.java, String::class.java, String::class.java, String::class.java)
+     if (eightBuffered.returnType != Int::class.javaPrimitiveType) {
+         return "eightBuffered: expected an int return, got ${eightBuffered.returnType}"
+     }
 diff --git a/compiler-plugin/testData/box/moduleFunctions.kt b/compiler-plugin/testData/box/moduleFunctions.kt
 index e474bad..afb0561 100644
 --- a/compiler-plugin/testData/box/moduleFunctions.kt
@@ -2467,6 +2800,132 @@ index e474bad..afb0561 100644
      val int = Int::class.javaPrimitiveType
  
      fun trampoline(name: String) = clazz.declaredMethods.single { it.name == "$name$TRAMPOLINE" }
+diff --git a/compiler-plugin/testData/box/modulePromise.kt b/compiler-plugin/testData/box/modulePromise.kt
+index c6d13b2..95766c5 100644
+--- a/compiler-plugin/testData/box/modulePromise.kt
++++ b/compiler-plugin/testData/box/modulePromise.kt
+@@ -55,7 +55,7 @@ fun box(): String {
+             async()
+         }
+         function("greet") {
+-            args(buffered<String>())
++            args(slot<String>())
+             returns(slot<String>())
+             trampoline()
+             async()
+@@ -80,7 +80,7 @@ fun box(): String {
+     val scale = clazz.getDeclaredMethod("scale$TRAMPOLINE", int, handle)
+     if (scale.returnType != Void.TYPE) return "scale returns ${scale.returnType}"
+ 
+-    val greet = clazz.getDeclaredMethod("greet$TRAMPOLINE", int, handle)
++    val greet = clazz.getDeclaredMethod("greet$TRAMPOLINE", String::class.java, handle)
+     if (greet.returnType != Void.TYPE) return "greet returns ${greet.returnType}"
+ 
+     clazz.getDeclaredMethod("clear$TRAMPOLINE", handle)
+diff --git a/compiler-plugin/testData/box/moduleTrampolines.kt b/compiler-plugin/testData/box/moduleTrampolines.kt
+index 133d40b..2595373 100644
+--- a/compiler-plugin/testData/box/moduleTrampolines.kt
++++ b/compiler-plugin/testData/box/moduleTrampolines.kt
+@@ -99,9 +99,8 @@ fun box(): String {
+     }
+     assertExports(Buffered) {
+         function("greet") {
+-            args(buffered<String>())
++            args(slot<String>())
+             returns(slot<String>())
+-            trampoline()
+         }
+         function("sum") {
+             args(buffered<List<Int>>())
+@@ -109,9 +108,8 @@ fun box(): String {
+             trampoline()
+         }
+         function("describe") {
+-            args(buffered<String>(), slot<Int>())
++            args(slot<String>(), slot<Int>())
+             returns(slot<String>())
+-            trampoline()
+         }
+         function("makeNames") {
+             args(slot<Int>())
+@@ -123,8 +121,7 @@ fun box(): String {
+             returns(slot<Double>())
+         }
+         property("motto", slot<String>()) {
+-            trampoline()
+-            mutable(buffered<String>())
++            mutable(slot<String>())
+         }
+         property("isReady", slot<Boolean>()) { constant() }
+     }
+@@ -152,19 +149,19 @@ fun box(): String {
+     val expected = mapOf(
+         // the argument rides the payload; the String result takes a slot, which AUTO prefers on the
+         // way out - a jstring straight into jsi::String skips the buffer's fixed setup
+-        "greet$suffix" to "(I)Ljava/lang/String;",
++        "greet$suffix" to "<no method greet$suffix>",
+         // buffered argument, unboxed Int result
+         "sum$suffix" to "(I)I",
+         // count keeps its slot, prefix rides the payload, String result in a slot
+-        "describe$suffix" to "(II)Ljava/lang/String;",
++        "describe$suffix" to "<no method describe$suffix>",
+         // a List result is still buffered: only String changes direction
+         "makeNames$suffix" to "(I)I",
+         // a primitive array is faster in its own slot, so this needs no trampoline at all
+         "scale$suffix" to "<no method scale$suffix>",
+         // each accessor is planned on its own: a String is written in on the payload and read back
+         // out of a slot, so the getter is a plain forwarding method
+-        "getMotto$suffix" to "()Ljava/lang/String;",
+-        "setMotto$suffix" to "(I)V",
++        "getMotto$suffix" to "<no method getMotto$suffix>",
++        "setMotto$suffix" to "<no method setMotto$suffix>",
+     )
+     for ((name, want) in expected) {
+         val got = descriptorOf(Buffered::class.java, name)
+diff --git a/compiler-plugin/testData/box/sharedObject.kt b/compiler-plugin/testData/box/sharedObject.kt
+index 45f7e9a..432480e 100644
+--- a/compiler-plugin/testData/box/sharedObject.kt
++++ b/compiler-plugin/testData/box/sharedObject.kt
+@@ -111,15 +111,14 @@ fun box(): String {
+         }
+     }
+     assertExports(Owner()) {
+-        sharedClass("Nested", Owner.Nested::class, buffered<String>())
++        sharedClass("Nested", Owner.Nested::class, slot<String>())
+         sharedClass("Listed", Listed::class, slot<Int>())
+     }
+     assertExports(Player::class) {
+         function("play") { returns(slot<Int>()) }
+         function("rename") {
+-            args(buffered<String>())
++            args(slot<String>())
+             returns(slot<String>())
+-            trampoline()
+         }
+         property("volume", slot<Double>()) { mutable() }
+     }
+@@ -172,7 +171,7 @@ fun box(): String {
+         // A buffered String argument keeps its trampoline, even on a shared-object class. The
+         // String *result* still crosses in its slot - see TransportPolicy.prefersBuffer.
+         Player::class.java to mapOf(
+-            "rename$suffix" to "(I)Ljava/lang/String;",
++            "rename$suffix" to "<absent>",
+             "play$suffix" to "<absent>",
+         ),
+     )
+diff --git a/compiler-plugin/testData/box/viewProps.kt b/compiler-plugin/testData/box/viewProps.kt
+index a83a85a..15646fc 100644
+--- a/compiler-plugin/testData/box/viewProps.kt
++++ b/compiler-plugin/testData/box/viewProps.kt
+@@ -103,7 +103,7 @@ fun box(): String {
+ 
+     // Scalars cross raw, nullable or not; strings, enums, records and lists ride the buffer.
+     val buffered = decoder.props.filter { it.type.useBuffer }.map { it.name }
+-    val expectedBuffered = listOf("title", "subtitle", "tint", "shadow", "tags")
++    val expectedBuffered = listOf("tint", "shadow", "tags")
+     if (buffered != expectedBuffered) return "Fail: buffered props are $buffered"
+ 
+     val nullable = decoder.props.filter { it.type.isNullable }.map { it.name }
 diff --git a/compiler-plugin/testData/diagnostics/unionShapeErrors.kt b/compiler-plugin/testData/diagnostics/unionShapeErrors.kt
 index e8fce5c..d93a250 100644
 --- a/compiler-plugin/testData/diagnostics/unionShapeErrors.kt
@@ -2650,7 +3109,7 @@ index 74ecee2..8f9139b 100644
  
    private companion object {
 diff --git a/react/build.gradle.kts b/react/build.gradle.kts
-index 4931ec0..e472d03 100644
+index 4931ec0..a7f4689 100644
 --- a/react/build.gradle.kts
 +++ b/react/build.gradle.kts
 @@ -45,6 +45,10 @@ mavenPublishing {
@@ -2664,8 +3123,12 @@ index 4931ec0..e472d03 100644
  
  android {
    namespace = "io.github.expo.modules.v2.react"
-@@ -58,7 +62,7 @@ android {
-     minSdk = 24
+@@ -55,10 +59,10 @@ android {
+   ndkVersion = "27.1.12297006"
+ 
+   defaultConfig {
+-    minSdk = 24
++    minSdk = 29
  
      // Published in the AAR as `proguard.txt`, which AGP merges into a consuming app's R8 run.
 -    consumerProguardFiles("consumer-rules.pro")
@@ -2721,7 +3184,7 @@ index 4931ec0..e472d03 100644
      include("expo-modules-v2-react/**", "CMakeLists.txt")
    }
 diff --git a/react/src/main/cpp/CMakeLists.txt b/react/src/main/cpp/CMakeLists.txt
-index 50e38f9..b76b757 100644
+index 50e38f9..a6318be 100644
 --- a/react/src/main/cpp/CMakeLists.txt
 +++ b/react/src/main/cpp/CMakeLists.txt
 @@ -24,6 +24,26 @@ set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
@@ -2772,7 +3235,7 @@ index 50e38f9..b76b757 100644
  )
  list(REMOVE_ITEM EXPO_MODULES_V2_SOURCES "${EXPO_API_CPP_DIR}/expo-modules-v2/OnLoad.cpp")
  
-@@ -53,13 +83,58 @@ file(GLOB_RECURSE EXPO_MODULES_V2_REACT_SOURCES CONFIGURE_DEPENDS
+@@ -53,13 +83,65 @@ file(GLOB_RECURSE EXPO_MODULES_V2_REACT_SOURCES CONFIGURE_DEPENDS
          "${CMAKE_CURRENT_SOURCE_DIR}/expo-modules-v2-react/*.cpp"
  )
  
@@ -2807,16 +3270,23 @@ index 50e38f9..b76b757 100644
 +# Exported like the rest of kolibri (the archive is built with default visibility): the JSI bridge calls it here.
 +set_source_files_properties("${REXC_CPP_DIR}/kolibri-patches/kolibri/env.cpp" PROPERTIES COMPILE_OPTIONS "-fvisibility=default")
 +target_include_directories(rexc-core PRIVATE ${REXC_CPP_DIR})
-+target_compile_options(rexc-core PRIVATE ${EXPO_MODULES_V2_WARNINGS})
++target_compile_options(rexc-core PRIVATE
++        ${EXPO_MODULES_V2_WARNINGS}
++        $<$<NOT:$<CONFIG:Debug>>:-O3 -flto=thin>
++        -fno-exceptions -fno-rtti
++        $<$<BOOL:${ANDROID}>:-fno-emulated-tls>
++)
 +target_link_libraries(rexc-core PRIVATE log)
 +target_include_directories(rexc-core PRIVATE $<TARGET_PROPERTY:kolibri-android::kolibri,INTERFACE_INCLUDE_DIRECTORIES>)
 +target_compile_definitions(rexc-core PRIVATE $<TARGET_PROPERTY:kolibri-android::kolibri,INTERFACE_COMPILE_DEFINITIONS>)
 +target_link_options(rexc-core PRIVATE
 +        "LINKER:--whole-archive" "${REXC_KOLIBRI_ARCHIVE}" "LINKER:--no-whole-archive"
 +        -Wl,--pack-dyn-relocs=android
-+        # Release compiles with -flto above; the link must run the LTO linker too. Without it,
-+        # x86_64 RelWithDebInfo leaves thread_local in RexcCore.cpp as undefined __tls_get_addr.
-+        $<$<NOT:$<CONFIG:Debug>>:-flto>
++        -Wl,-Bsymbolic-functions
++        -Wl,--icf=all
++        -Wl,--gc-sections
++        # Release compiles with -flto=thin above; the link must run the LTO linker too.
++        $<$<NOT:$<CONFIG:Debug>>:-flto=thin>
 +)
 +
  add_library(expo-modules-v2 SHARED
@@ -2831,7 +3301,7 @@ index 50e38f9..b76b757 100644
          ${CMAKE_CURRENT_SOURCE_DIR}
  )
  
-@@ -87,7 +162,7 @@ target_link_options(expo-modules-v2 PRIVATE
+@@ -87,7 +169,7 @@ target_link_options(expo-modules-v2 PRIVATE
  # `log` is for __android_log_print, the only place ExpoModulesCore.nativeLog can write on Android.
  # jsi is not listed: expo-jsi links it PUBLIC.
  target_link_libraries(expo-modules-v2 PRIVATE

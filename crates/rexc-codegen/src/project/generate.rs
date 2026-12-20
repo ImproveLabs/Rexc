@@ -18,10 +18,12 @@ enum Scan<'a> {
 
 /// The file a path of [`files()`] is written to: in `generated/android/kotlin`, `generated/ios/swift` or
 /// `generated/typescript`, or in the directory `[package.metadata.rexc]` names (`kotlin-dir`, `swift-dir`,
-/// `typescript-dir`, relative to the crate), for a build system that needs them inside its own source folders.
-fn target(project: &Project, path: &str) -> PathBuf {
+/// `typescript-dir`, `manifest-dir`, relative to the crate).
+pub(super) fn target(project: &Project, path: &str) -> PathBuf {
     if let Some((language, file)) = path.split_once('/') {
         project.output_root(language).join(file)
+    } else if path == project.manifest_file {
+        project.manifest_root().join(path)
     } else {
         project.root.join("generated").join(path)
     }
@@ -39,6 +41,13 @@ pub fn generate_declared(manifest_path: &Path, check: bool) -> Result<Option<Vec
     plan_declared(manifest_path, check)?.map(|plan| plan.apply(&mut BTreeMap::new())).transpose()
 }
 
+struct Removal {
+    file: PathBuf,
+    directory: PathBuf,
+    deep: bool,
+    remove_root: bool,
+}
+
 /// What [`generate()`] does to one crate's files, worked out without writing anything: the part that reads and
 /// renders, which may run on any thread. [`Plan::apply()`] then writes, on one thread, in the crates' order.
 pub struct Plan {
@@ -47,7 +56,7 @@ pub struct Plan {
     writes: Vec<(PathBuf, String)>,
     /// The files Rex wrote before and writes no longer, each with the directory searched and whether deeply: the
     /// folders a removal empties inside a deep one are removed too. Empty with `check`.
-    removals: Vec<(PathBuf, PathBuf, bool)>,
+    removals: Vec<Removal>,
     /// Every file that differs (or would), relative to the crate.
     changed: Vec<String>,
 }
@@ -81,14 +90,18 @@ impl Plan {
             std::fs::write(target, text).map_err(|e| format!("{}: {e}", target.display()))?;
             written.insert(target.clone(), self.name.clone());
         }
-        for (stale, directory, deep) in &self.removals {
-            std::fs::remove_file(stale).map_err(|e| e.to_string())?;
-            // The folders the removal emptied inside the searched directory, such as an old `generated/kotlin`.
-            if *deep {
-                for parent in stale.ancestors().skip(1).take_while(|parent| parent != directory) {
+        for removal in &self.removals {
+            std::fs::remove_file(&removal.file).map_err(|e| e.to_string())?;
+            // The folders the removal emptied inside the searched directory, such as an old `generated/kotlin`, and
+            // `<crate>/generated` itself when all of its generated files have moved elsewhere.
+            if removal.deep {
+                for parent in removal.file.ancestors().skip(1).take_while(|parent| *parent != removal.directory) {
                     if std::fs::remove_dir(parent).is_err() {
                         break;
                     }
+                }
+                if removal.remove_root {
+                    let _ = std::fs::remove_dir(&removal.directory);
                 }
             }
         }
@@ -103,13 +116,22 @@ fn plan_project(project: &Project, manifest_path: &Path, check: bool) -> Result<
         let target = destination(&target(project, path));
         let old = std::fs::read_to_string(&target).ok();
         // A directory that holds hand-written files too: a file that is not Rexc's is theirs.
-        let language = path.split_once('/').map_or("", |(language, _)| language);
-        if old.is_some() && old.as_deref().and_then(generated_owner).is_none() && !project.owns(language) {
+        let (language, owns) = match path.split_once('/') {
+            Some((language, _)) => (language, project.owns(language)),
+            None if *path == project.manifest_file => ("", project.owns_manifest()),
+            None => ("", true),
+        };
+        if old.is_some() && old.as_deref().and_then(generated_owner).is_none() && !owns {
+            let help = if language.is_empty() {
+                "rename the file or choose a `manifest-file` that does not name it"
+            } else {
+                "rename the file or choose a `kotlin-file` / `swift-file` template that does not name it"
+            };
             return Err(coded(
                 OUTPUT_COLLISION,
                 &target.display().to_string(),
                 format!("`{path}` would overwrite a file that Rexc did not generate"),
-                "rename the file or choose a `kotlin-file` / `swift-file` template that does not name it",
+                help,
             ));
         }
         if let Some(owner) = old.as_deref().and_then(generated_owner).filter(|owner| *owner != project.name) {
@@ -137,8 +159,9 @@ fn plan_project(project: &Project, manifest_path: &Path, check: bool) -> Result<
     for (target, (_, text, old)) in &targets {
         if old.as_deref() != Some(text.as_str()) {
             changed.push(relative(&target));
-            stale_files.push((relative(&target), changed_declarations(project, old.as_deref().unwrap_or(""), text)));
-            if !check {
+            if check {
+                stale_files.push((relative(&target), changed_declarations(project, old.as_deref().unwrap_or(""), text)));
+            } else {
                 writes.push((target.clone(), text.to_string()));
             }
         }
@@ -168,6 +191,10 @@ fn plan_project(project: &Project, manifest_path: &Path, check: bool) -> Result<
             directories.extend(written.into_iter().map(|directory| (directory, Scan::Flat(Some(template)))));
         }
     }
+    if let Some(directory) = &project.manifest_dir {
+        directories.push((project.root.join(directory), Scan::Flat(None)));
+    }
+    let generated_dir = destination(&project.root.join("generated"));
     directories.push((project.root.join("generated"), Scan::Deep));
     let mut visited = BTreeSet::new();
     for (directory, scan) in directories.into_iter().map(|(p, scan)| (destination(&p), scan)) {
@@ -186,9 +213,17 @@ fn plan_project(project: &Project, manifest_path: &Path, check: bool) -> Result<
                 continue;
             }
             changed.push(relative(&stale));
-            stale_files.push((relative(&stale), changed_declarations(project, &old, "")));
+            if check {
+                stale_files.push((relative(&stale), changed_declarations(project, &old, "")));
+            }
             if !check {
-                removals.push((stale, directory.clone(), matches!(scan, Scan::Deep)));
+                let deep = matches!(scan, Scan::Deep);
+                removals.push(Removal {
+                    file: stale,
+                    remove_root: deep && directory == generated_dir,
+                    directory: directory.clone(),
+                    deep,
+                });
             }
         }
     }

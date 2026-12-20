@@ -28,12 +28,21 @@ type WasmGlue = {
   default: (input: { module_or_path: WasmInput }) => Promise<unknown>;
   rexc_web_invoke: (module: string, member: string, args: unknown) => unknown;
   rexc_web_invoke_async?: (module: string, member: string, args: unknown) => Promise<unknown>;
+  rexc_web_resolve?: (module: string, member: string) => number;
+  rexc_web_invoke_id?: (id: number, args: unknown) => unknown;
+  rexc_web_invoke_async_id?: (id: number, args: unknown) => Promise<unknown>;
+  rexc_web_invoke_id0?: (id: number) => unknown;
+  rexc_web_invoke_id1?: (id: number, a0: unknown) => unknown;
+  rexc_web_invoke_id2?: (id: number, a0: unknown, a1: unknown) => unknown;
+  rexc_web_invoke_id3?: (id: number, a0: unknown, a1: unknown, a2: unknown) => unknown;
+  rexc_web_invoke_id4?: (id: number, a0: unknown, a1: unknown, a2: unknown, a3: unknown) => unknown;
   rexc_web_call_rust_sync_closure?: (id: number, args: unknown) => unknown;
   rexc_web_retain_closure?: (callback: (...args: unknown[]) => unknown) => number;
   rexc_web_deliver_rust_event?: (module: string, event: string, payload: unknown) => void;
   rexc_web_dispose_object?: (typeName: string, handle: number) => void;
   rexc_web_start?: () => boolean;
   rexc_web_rust_sync_closure_count?: () => number;
+  [key: string]: unknown;
 };
 
 let readyPromise: Promise<void> | null = null;
@@ -82,6 +91,27 @@ async function load(options: RexcWebReadyOptions) {
     invokeAsync: glue.rexc_web_invoke_async
       ? (module, member, args) => glue.rexc_web_invoke_async!(module, member, args)
       : undefined,
+    resolve: glue.rexc_web_resolve
+      ? (module, member) => glue.rexc_web_resolve!(module, member)
+      : undefined,
+    invokeId: glue.rexc_web_invoke_id
+      ? (id, args) => glue.rexc_web_invoke_id!(id, args)
+      : undefined,
+    invokeAsyncId: glue.rexc_web_invoke_async_id
+      ? (id, args) => glue.rexc_web_invoke_async_id!(id, args)
+      : undefined,
+    invokeId0: glue.rexc_web_invoke_id0 ? (id) => glue.rexc_web_invoke_id0!(id) : undefined,
+    invokeId1: glue.rexc_web_invoke_id1 ? (id, a0) => glue.rexc_web_invoke_id1!(id, a0) : undefined,
+    invokeId2: glue.rexc_web_invoke_id2
+      ? (id, a0, a1) => glue.rexc_web_invoke_id2!(id, a0, a1)
+      : undefined,
+    invokeId3: glue.rexc_web_invoke_id3
+      ? (id, a0, a1, a2) => glue.rexc_web_invoke_id3!(id, a0, a1, a2)
+      : undefined,
+    invokeId4: glue.rexc_web_invoke_id4
+      ? (id, a0, a1, a2, a3) => glue.rexc_web_invoke_id4!(id, a0, a1, a2, a3)
+      : undefined,
+    glueExports: glue,
     disposeObject: glue.rexc_web_dispose_object
       ? (typeName, handle) => glue.rexc_web_dispose_object!(typeName, handle)
       : undefined,

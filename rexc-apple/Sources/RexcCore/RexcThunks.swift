@@ -13,11 +13,12 @@ public func _rexcFailDecoding(
   context: UnsafeMutableRawPointer?,
   complete: rexc_complete_fn
 ) -> UnsafeMutableRawPointer? {
-  var writer = RexcWriter()
-  _rexcEncodeError(error, into: &writer)
-  var out = rexc_buf(ptr: nil, len: 0, cap: 0)
-  writer.finish(into: &out)
-  complete(context, Int32(REXC_DECODE_ERROR), out.ptr, out.len)
-  free(out.ptr)
+  withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { scratch in
+    var writer = RexcWriter(stackScratch: scratch)
+    _rexcEncodeError(error, into: &writer)
+    writer.withBorrowedBytes { ptr, len in
+      complete(context, Int32(REXC_DECODE_ERROR), ptr, len)
+    }
+  }
   return nil
 }

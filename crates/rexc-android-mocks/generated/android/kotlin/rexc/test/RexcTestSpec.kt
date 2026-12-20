@@ -21,10 +21,10 @@ abstract class RexcTestSpec : Module() {
   @Rexc @RexcPin(fingerprint = "43343267ee12f90c", shape = "(J)Z")
   abstract fun isEven(n: Long): Boolean
 
-  @Rexc @RexcPin(fingerprint = "2123e67055ed68cf", shape = "(b)S")
+  @Rexc @RexcPin(fingerprint = "2123e67055ed68cf", shape = "(S)S")
   abstract fun greet(name: String): String
 
-  @Rexc @RexcPin(fingerprint = "92dec1841784dc19", shape = "(b)S")
+  @Rexc @RexcPin(fingerprint = "92dec1841784dc19", shape = "(S)S")
   abstract fun maybeGreet(name: String?): String?
 
   @Rexc @RexcPin(fingerprint = "a6b67014694cb71d", shape = "(b)b")
@@ -39,7 +39,7 @@ abstract class RexcTestSpec : Module() {
   @Rexc @RexcPin(fingerprint = "0f5887c00943a7ac", shape = "a(IJ)b")
   abstract suspend fun doubleLater(x: Int, delayMs: Long): Int
 
-  @Rexc @RexcPin(fingerprint = "64d62127b3a5e938", shape = "a(b)b")
+  @Rexc @RexcPin(fingerprint = "64d62127b3a5e938", shape = "a(S)b")
   abstract suspend fun fail(code: String): Int
 
   @Rexc @RexcPin(fingerprint = "28521a4eb0feaa81", shape = "a()b")
@@ -60,10 +60,10 @@ abstract class RexcTestSpec : Module() {
   @Rexc @RexcPin(fingerprint = "7cf9d0b3c0dfcf78", shape = "a(I)b")
   abstract suspend fun callAsyncHandler(x: Int): String
 
-  @Rexc @RexcPin(fingerprint = "8e625d20a1d0d7b0", shape = "a(fb)b")
+  @Rexc @RexcPin(fingerprint = "8e625d20a1d0d7b0", shape = "a(fS)b")
   abstract suspend fun awaitText(f: RexcAsyncCallback_String_To_String_2e6bf133a9119d19, text: String): Int
 
-  @Rexc @RexcPin(fingerprint = "428bee70ca56e2ed", shape = "(fb)I")
+  @Rexc @RexcPin(fingerprint = "428bee70ca56e2ed", shape = "(fS)I")
   abstract fun textLength(f: RexcCallback_String_To_Int_9f953492fb008f95, text: String): Int
 
   @Rexc @RexcPin(fingerprint = "fb9bcb7fc45a2368", shape = "(N)J")
@@ -81,7 +81,7 @@ abstract class RexcTestSpec : Module() {
   @Rexc @RexcPin(fingerprint = "ae84d6bae919dbc5", shape = "(O)I")
   abstract fun countTrue(values: BooleanArray): Int
 
-  @Rexc @RexcPin(fingerprint = "a28152640c7e1857", shape = "(bUI)S")
+  @Rexc @RexcPin(fingerprint = "a28152640c7e1857", shape = "(SUI)S")
   abstract fun scaleAll(label: String, values: DoubleArray, factor: Int): String
 
   @Rexc @RexcPin(fingerprint = "c8cab405413aad82", shape = "(I)V")
@@ -105,13 +105,13 @@ abstract class RexcTestSpec : Module() {
   @Rexc @RexcPin(fingerprint = "37b70b19204b498b", shape = "(b)I")
   abstract fun blobSize(blob: Blob): Int
 
-  @Rexc @RexcPin(fingerprint = "007f75c7cac16876", shape = "(bI)b")
+  @Rexc @RexcPin(fingerprint = "007f75c7cac16876", shape = "(SI)b")
   abstract fun makeBlob(name: String, size: Int): Blob
 
   @Rexc @RexcPin(fingerprint = "d0585c9df219f6c1", shape = "(b)b")
   abstract fun totals(scores: Map<String, List<Int>>): Map<String, Int>
 
-  @Rexc @RexcPin(fingerprint = "f55a419fd43c963a", shape = "(bb)S")
+  @Rexc @RexcPin(fingerprint = "f55a419fd43c963a", shape = "(bS)S")
   abstract fun pointCount(points: List<Point>, label: String): String
 
   @Rexc @RexcPin(fingerprint = "e17df390862cdf8e", shape = "(I)b")
@@ -165,31 +165,31 @@ abstract class RexcTestSpec : Module() {
   @Rexc @RexcPin(fingerprint = "f5dae356ee1c3b39", shape = "(Bf)B")
   abstract fun mapBytes(bytes: ByteArray, transform: RexcCallback_ByteArray_To_ByteArray_2cfb3f499524da99): ByteArray
 
-  @Rexc @RexcPin(fingerprint = "eff7853ee6a2b5e0", shape = "(b)I")
+  @Rexc @RexcPin(fingerprint = "eff7853ee6a2b5e0", shape = "(S)I")
   abstract fun failNow(code: String): Int
 
-  @Rexc @RexcPin(fingerprint = "eff7853ee6a2b5e0", shape = "(b)I")
+  @Rexc @RexcPin(fingerprint = "eff7853ee6a2b5e0", shape = "(S)I")
   abstract fun failPlain(message: String): Int
 
-  @Rexc @RexcPin(fingerprint = "8f25183eaf5bf7ef", shape = "(b)P")
+  @Rexc @RexcPin(fingerprint = "8f25183eaf5bf7ef", shape = "(S)P")
   abstract fun makeToken(name: String): SharedRef<rexc.test.Token>
 
-  @Rexc @RexcPin(fingerprint = "7ab284272ef4dcb7", shape = "a(b)b")
+  @Rexc @RexcPin(fingerprint = "7ab284272ef4dcb7", shape = "a(S)b")
   abstract suspend fun tokenLater(name: String): SharedRef<rexc.test.Token>
 
-  @Rexc @RexcPin(fingerprint = "a0e821151fb0233b", shape = "(b)P")
+  @Rexc @RexcPin(fingerprint = "a0e821151fb0233b", shape = "(S)P")
   abstract fun maybeToken(name: String?): SharedRef<rexc.test.Token>?
 
   @Rexc @RexcPin(fingerprint = "0ba371ebbb44c45a", shape = "(P)S")
   abstract fun tokenName(token: SharedRef<rexc.test.Token>?): String
 
-  @Rexc @RexcPin(fingerprint = "1218740a3c5faab5", shape = "(bf)S")
+  @Rexc @RexcPin(fingerprint = "1218740a3c5faab5", shape = "(Sf)S")
   abstract fun withToken(name: String, use: RexcCallback_SharedRefrexctestToken_To_String_3dfb66531007a9f3): String
 
   @Rexc @RexcPin(fingerprint = "93037f78617605fa", shape = "(f)S")
   abstract fun fromClosure(make: RexcCallback_Unit_To_SharedRefAny_b5f5436c70994dcc): String
 
-  @Rexc @RexcPin(fingerprint = "72cd3d4469fe65b1", shape = "(b)V")
+  @Rexc @RexcPin(fingerprint = "72cd3d4469fe65b1", shape = "(S)V")
   abstract fun emitToken(name: String)
 
   @Rexc @RexcPin(fingerprint = "d476bee3c4eade04", shape = "(P)V")
@@ -246,7 +246,7 @@ abstract class RexcTestSpec : Module() {
   @Rexc @RexcPin(fingerprint = "1dc38455397a9071", shape = "()Z")
   abstract fun hasProfiles(): Boolean
 
-  @Rexc @RexcPin(fingerprint = "46c8ba15a15a0b54", shape = "(Ib)Z")
+  @Rexc @RexcPin(fingerprint = "46c8ba15a15a0b54", shape = "(IS)Z")
   abstract fun createProfile(code: Int, name: String): Boolean
 
   @Rexc @RexcPin(fingerprint = "321f7c4288706a27", shape = "(J)V")

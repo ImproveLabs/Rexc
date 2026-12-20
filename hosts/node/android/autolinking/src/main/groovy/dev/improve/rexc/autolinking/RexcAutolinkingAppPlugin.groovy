@@ -98,7 +98,7 @@ class RexcAutolinkingAppPlugin implements Plugin<Project> {
     task.outputs.upToDateWhen { false }
     for (String crateDir : crateDirs) {
       task.crateSources.from(project.fileTree(crateDir) { tree ->
-        tree.include("src/**", "Cargo.toml", "Cargo.lock", "build.rs", "generated/rexc.json")
+        tree.include("src/**", "Cargo.toml", "Cargo.lock", "build.rs", "generated/rexc.json", "*rexc.json")
       })
     }
   }

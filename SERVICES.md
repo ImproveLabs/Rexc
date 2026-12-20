@@ -1,7 +1,8 @@
 # Rexc services: a plan
 
-**Status: approved by Leon on 2026-12-16 (decisions in section 10). Phases 1 and 3 (Rexc's part) are built (section
-11 lists where the build differs from this plan); REXC.md section 17 is the reference.** It covers a way for one Rust crate to use something
+**Status: approved by Leon on 2026-12-16 (decisions in section 10). Phases 0 to 3 are done, in Rexc and in VRCode.
+Phase 4 is built in Rexc and mostly done in VRCode (section 9). Sections 11 to 13 list where the build differs from
+this plan; REXC.md section 17 is the reference.** It covers a way for one Rust crate to use something
 another crate provides when Cargo will not let it depend on that crate, and what VRCode would do with it. VRCode paths
 are relative to `packages/dev/improve/vrcode/` in that repository, read at `371e2a4fbd`. Rexc paths are relative to
 this one, read at `e4f36b34`.
@@ -17,8 +18,8 @@ this one, read at `e4f36b34`.
   duplicate one before the app runs, and `linkme` does not support wasm.
 - Services are Rust to Rust. Kotlin and Swift do not get a service registry: Rexc modules can already look each other up.
 - The closures Kotlin holds (`lateinit`, `bindX`) are a separate, smaller change: let the generated Spec store them,
-  as it already owns events. Letting Kotlin call a Rust service directly would change "calls go down", so that is a
-  decision for Leon (section 6).
+  as it already owns events. Letting Kotlin call a Rust service directly (option C) would change "calls go down";
+  Leon chose the Spec storing the closures instead (option B, section 10), and it is built.
 - **About half of VRCode's slots need no service.** Of 46 write-once slots, 22 break a real crate cycle, 17 could be a
   direct dependency today, and 7 are filled from inside their own crate. VRCode can start on those before Rexc changes.
 
@@ -281,8 +282,8 @@ module must call `Module::try_get()` each time and not store the `Bound`: `HostC
 
 Subscriptions and installed closures do belong to a host. Today `rexc_api` only reports the current host when asked
 (`current_host`), and start hooks run once per process, so after a restart nothing subscribes again. Services neither
-cause nor fix this. VRCode starts one host per process. Fixing it means a "host started" notification, which is an
-open question below.
+cause nor fix this. VRCode starts one host per process. Fixing it would mean a "host started" notification; decision 5
+(section 10) keeps one host per process as the supported shape instead.
 
 **Per-activity state.** A service method takes a `rexc::ActivityId`, and its provider keys state by it and drops it on
 `rexc::on_activity`'s `Destroyed`. There are no per-activity services. Slots that are set and cleared with an activity,
@@ -306,8 +307,8 @@ let _scene = rexc::mock::service::<dyn OpeningScene>(FakeScene { ready: true });
 ```
 
 It returns the existing `rexc::mock::Mocked` guard (`crates/rexc/src/mock.rs`): one process-wide lock, the earlier value
-restored on drop, and mixing with module mocks in one test. It would be available where mocks are today, so a device
-build keeps the plain load. This also improves on `OnceLock` slots, which one test sets for every later test.
+restored on drop, and mixing with module mocks in one test. Section 11 says where fakes are available as built. This
+also improves on `OnceLock` slots, which one test sets for every later test.
 
 ## 8. VRCode: the slots
 
@@ -413,7 +414,7 @@ I did not trace every `OnceLock` holding a plain struct, such as `PAINTER` in `m
 ### 8.6 What replaces `jni_boot.rs`
 
 By my count it makes 54 distinct calls into other crates and its own adapters, besides `rexc_autolink::start()` (the
-brief says about 78). VRCode has no `start` hook in any `expo-module.config.json` today.
+brief says about 78).
 
 | Now | Becomes |
 | --- | --- |
@@ -424,9 +425,9 @@ brief says about 78). VRCode has no `start` hook in any `expo-module.config.json
 | `native_libraries::boot(&vm)`, the timing log, QuickJS's `RegisterNatives` | stay, since they need the `JavaVM` |
 
 Two gaps in `start` need filling first. It is one path per npm module, so a crate in `link.crates` cannot have one. And
-hooks run in module order, which is alphabetical for local modules. I propose `#[rexc::start]` on a public function,
-recorded in `rexc.json`, run so that a crate starts after the crates it depends on, and `#[rexc::start(host)]`, skipped
-when the process has no host. The config key would go.
+hooks run in module order, which is alphabetical for local modules. Both are filled as proposed: `#[rexc::start]` on a public
+function, recorded in `rexc.json`, run so that a crate starts after the crates it depends on, and
+`#[rexc::start(host)]`, skipped when the process has no host. The `start` config key is gone (section 11).
 
 `ROOM_READY` shows why both halves matter: the service makes the missing provider an error, and the hook stops a new
 module from needing a line in `jni_boot.rs`.
@@ -437,16 +438,16 @@ Sizes are in files and lines because I have not prototyped the generator.
 
 | Phase | Work | Done when | Size |
 | --- | --- | --- | --- |
-| 0. Slots that need no service (VRCode) | Remove 8.4 and the "already reached" rows of 8.3, then the direct ones Leon agrees with. Trace the remaining `OnceLock` structs. | Those slots and their `jni_boot.rs` lines are gone, and each remaining slot is marked cycle or chosen. | 11 slots sure, up to 24; small edits |
+| 0. Slots that need no service (VRCode); **done** | Remove 8.4 and the "already reached" rows of 8.3, then the direct ones Leon agrees with. Trace the remaining `OnceLock` structs. | Those slots and their `jni_boot.rs` lines are gone, and each remaining slot is marked cycle or chosen. | 11 slots sure, up to 24; small edits |
 | 1. Rust services (Rexc), **built** | `#[rexc::service]`, `#[rexc::provide]`, `rexc::service`, `rexc::mock::service`, the manifest lists, the link crate lines, the checks, docs. | Fixture apps show each error in 3.3. Two crates that need each other work through a service on Android, Apple, web and Node. An app with no service gets the same link crate as before. | about 10 files, 800 to 1,200 lines with tests |
-| 2. Convert the cycles (VRCode) | `startup` first, then `frame/core`, `xr-app`, `terminal`, `connection` and `desktop`, `lib/*`, and `menu` last, since its `LINKS` has several providers. | Section 8.2 is empty. Deleting any provider makes `rexc generate --all` fail and name it. | 22 slots, about 20 crates |
+| 2. Convert the cycles (VRCode); **done** | `startup` first, then `frame/core`, `xr-app`, `terminal`, `connection` and `desktop`, `lib/*`, and `menu` last, since its `LINKS` has several providers. | Section 8.2 is empty. Deleting any provider makes `rexc generate --all` fail and name it. | 22 slots, about 20 crates |
 | 3. Start hooks (Rexc, then VRCode); **built in both** | `#[rexc::start]`, its order and the host condition. Convert `boot()`s. | `jni_boot.rs` has only the calls that need the `JavaVM`, and the Quest log shows the same modules started. | Rexc: about 5 files. VRCode: about 35 functions |
-| 4. Installed closures (Rexc, then VRCode); **Rexc part built** | `#[rexc(installed)]` in the generator, the Kotlin Spec/runtime and the Swift macro/runtime. Convert `FrameModule.kt` last. | No `lateinit` callback and no `override fun bindX` that only stores closures. Call cost is unchanged (verified on JVM, ART, and Apple). | Rexc: done (Kotlin compiler plugin needed no changes). VRCode: 33 Kotlin files |
+| 4. Installed closures (Rexc, then VRCode); **Rexc part built, VRCode mostly done** | `#[rexc(installed)]` in the generator, the Kotlin Spec/runtime and the Swift macro/runtime. Convert `FrameModule.kt` last. | No `lateinit` callback and no `override fun bindX` that only stores closures. Call cost is unchanged (verified on JVM, ART, and Apple). | Rexc: done (Kotlin compiler plugin needed no changes). VRCode: 33 Kotlin files |
 
 Phases 0 and 1 are independent. Phase 2 needs 1. Phase 3 is easier after 2, when order no longer matters. Phase 4 needs
 none of the others. In phase 2 a half-converted `jni_boot.rs` is fine, because `start()` already runs first there.
 
-A provider or service crate must depend on `rexc`. Some do not yet, such as `modules/frame/lifecycle`.
+A provider or service crate must depend on `rexc`.
 
 ## 10. Decisions (Leon, 2026-12-16)
 
@@ -525,7 +526,9 @@ Rexc commits `e2c1a2e4` (macros, runtime, manifest), `f72c6c2f` (link crate, che
   - Desktop JVM: `installed cached` 8.3 ns / 0.00 B/call, `installed getter` 9.0 ns / 0.00 B/call (vs stored `onPrimitive` 8.3 ns, `onInt` 8.6 ns, 0.00 B/call).
   - Android ART emulator (`vrcode-shared`, API 36): `installed cached` 15.3 ns / 0.0 B/call, `installed getter` 15.8 ns / 0.0 B/call (vs stored `onInt`/`onPrimitive` 15.3 ns / 0.0 B/call).
   - Apple release (`rexc-apple-fixture`): `installed cached` 13.9 ns median / 0 allocs per 100k calls (vs `iterate` 14.3 ns); `installed per-call lookup` 59.1 ns / 0 allocs per 100k calls. Swift 5 language mode passes with zero warnings (`check-swift5.mjs`).
-- **Phase 4 in VRCode** (converting the 33 Kotlin files) is not started; VRCode is untouched.
+- **Phase 4 in VRCode** is mostly done: 113 `#[rexc(installed)]` members in 30 files. Left: 8 `lateinit var …:
+  RexcCallback_…` (`FrameGestures.kt`, `PhoneScreenModule.kt`) and 4 `override fun bind…` that only store closures
+  (`FrameModule.kt`), so its done-when is not met yet.
 
 ## 13. As built (phase 3 in VRCode, 2026-12-16)
 

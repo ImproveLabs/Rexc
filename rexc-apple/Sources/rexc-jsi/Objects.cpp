@@ -7,7 +7,7 @@ std::shared_ptr<State> stateOf(Runtime& rt, const Value& v) {
   if (!v.isObject()) return {};
   auto obj = v.getObject(rt);
   if (!obj.hasNativeState(rt)) return {};
-  return std::dynamic_pointer_cast<State>(obj.getNativeState(rt));
+  return std::static_pointer_cast<State>(obj.getNativeState(rt));
 }
 void getter(Runtime& rt, const Object& proto, const std::string& name, Function fn) {
   Object descriptor(rt);
@@ -94,12 +94,27 @@ Object& Scope::prototype(const RexcJsModule* type) {
   }
   return prototypes.try_emplace(type, std::move(proto)).first->second;
 }
+Function& Scope::constructor(const RexcJsModule* type) {
+  auto found = constructors.find(type);
+  if (found != constructors.end()) return found->second;
+  auto& proto = prototype(type);
+  auto fn = rt.global()
+                .getPropertyAsFunction(rt, "Function")
+                .callAsConstructor(rt, String::createFromAscii(rt, "return function RexcObject() {}"))
+                .asObject(rt)
+                .asFunction(rt)
+                .call(rt)
+                .asObject(rt)
+                .asFunction(rt);
+  fn.setProperty(rt, "prototype", Value(rt, proto));
+  return constructors.try_emplace(type, std::move(fn)).first->second;
+}
 RexcJsHandle wrap(RexcJsCall* c, const RexcJsModule* type, RexcJsOwned data) {
   auto owned = take(data);
   auto& rt = c->rt;
   auto& s = c->scope;
   auto& map = s.wrappers;
-  auto& proto = s.prototype(type);
+  auto& ctor = s.constructor(type);
   if (auto it = map.find(data.data); it != map.end()) {
     auto value = it->second.weak.lock(rt);
     auto state = it->second.state.lock();
@@ -109,8 +124,7 @@ RexcJsHandle wrap(RexcJsCall* c, const RexcJsModule* type, RexcJsOwned data) {
     std::erase_if(map, [](auto& item) { return item.second.state.expired(); });
     s.sweepAt = map.size() * 2 + 64;
   }
-  Object result(rt);
-  result.setPrototype(rt, Value(rt, proto));
+  Object result = ctor.callAsConstructor(rt).getObject(rt);
   auto state = std::make_shared<State>(type, std::move(owned));
   result.setNativeState(rt, state);
   map.insert_or_assign(data.data, Wrapper{WeakObject(rt, result), state});

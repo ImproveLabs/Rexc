@@ -20,6 +20,107 @@ pub fn rexc_web_invoke(
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
+pub fn rexc_web_resolve(module: &str, member: &str) -> u32 {
+    #[cfg(feature = "js")]
+    {
+        return super::buffer_module::resolve_buffer_id(module, member);
+    }
+    #[cfg(not(feature = "js"))]
+    {
+        let _ = (module, member);
+        u32::MAX
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn rexc_web_invoke_id(id: u32, args: JsValue) -> std::result::Result<JsValue, JsValue> {
+    #[cfg(feature = "js")]
+    {
+        return super::buffer_module::invoke_buffer_id(id, args).map_err(super::js_error::error_to_js);
+    }
+    #[cfg(not(feature = "js"))]
+    {
+        let _ = (id, args);
+        Err(super::js_error::error_to_js(crate::Error::new("ERR_REXC_NO_MODULE", "no Rust web modules enabled")))
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn rexc_web_invoke_async_id(id: u32, args: JsValue) -> js_sys::Promise {
+    wasm_bindgen_futures::future_to_promise(async move {
+        #[cfg(feature = "js")]
+        {
+            return super::buffer_module::invoke_buffer_id_async(id, args)
+                .await
+                .map_err(super::js_error::error_to_js);
+        }
+        #[cfg(not(feature = "js"))]
+        {
+            let _ = (id, args);
+            Err(super::js_error::error_to_js(crate::Error::new("ERR_REXC_NO_MODULE", "no Rust web modules enabled")))
+        }
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn rexc_web_invoke_id0(id: u32) -> std::result::Result<JsValue, JsValue> {
+    rexc_web_invoke_id(id, Array::new().into())
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn rexc_web_invoke_id1(id: u32, a0: JsValue) -> std::result::Result<JsValue, JsValue> {
+    let arr = Array::new_with_length(1);
+    arr.set(0, a0);
+    rexc_web_invoke_id(id, arr.into())
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn rexc_web_invoke_id2(id: u32, a0: JsValue, a1: JsValue) -> std::result::Result<JsValue, JsValue> {
+    let arr = Array::new_with_length(2);
+    arr.set(0, a0);
+    arr.set(1, a1);
+    rexc_web_invoke_id(id, arr.into())
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn rexc_web_invoke_id3(
+    id: u32,
+    a0: JsValue,
+    a1: JsValue,
+    a2: JsValue,
+) -> std::result::Result<JsValue, JsValue> {
+    let arr = Array::new_with_length(3);
+    arr.set(0, a0);
+    arr.set(1, a1);
+    arr.set(2, a2);
+    rexc_web_invoke_id(id, arr.into())
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn rexc_web_invoke_id4(
+    id: u32,
+    a0: JsValue,
+    a1: JsValue,
+    a2: JsValue,
+    a3: JsValue,
+) -> std::result::Result<JsValue, JsValue> {
+    let arr = Array::new_with_length(4);
+    arr.set(0, a0);
+    arr.set(1, a1);
+    arr.set(2, a2);
+    arr.set(3, a3);
+    rexc_web_invoke_id(id, arr.into())
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
 pub fn rexc_web_invoke_async(module: &str, member: &str, args: JsValue) -> js_sys::Promise {
     let module = module.to_string();
     let member = member.to_string();

@@ -35,22 +35,73 @@ public final class RexcRustFunction: RexcDecodable, @unchecked Sendable {
   @inlinable
   public func call<each A: RexcEncodable, R: RexcDecodable>(_ arguments: repeat each A) throws -> R {
     // A platform object among the arguments is lent for the call; one in the result is given (DESIGN.md).
-    var writer = RexcWriter(handles: .lent)
-    for argument in repeat each arguments {
-      argument.rexcEncode(into: &writer)
-    }
-    var input = rexc_buf(ptr: nil, len: 0, cap: 0)
-    writer.finish(into: &input)
-    defer { free(input.ptr) }
     var out = rexc_buf(ptr: nil, len: 0, cap: 0)
     let call = unsafeBitCast(function, to: rexc_closure_call_fn.self)
-    let status = call(context, input.ptr, input.len, &out)
+    let status: Int32 = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { scratch in
+      var writer = RexcWriter(stackScratch: scratch, handles: .lent)
+      for argument in repeat each arguments {
+        argument.rexcEncode(into: &writer)
+      }
+      return writer.withBorrowedBytes { ptr, len in
+        call(context, ptr, len, &out)
+      }
+    }
     defer { free(out.ptr) }
     var reader = RexcReader(out.ptr, out.len, handles: .given)
     guard status == Int32(REXC_OK) else {
       throw RexcRustError(status: status, reader: &reader)
     }
     return try R(rexcFrom: &reader)
+  }
+
+  @usableFromInline
+  func _invokeSlots(_ slots: rexc_closure_slots_fn, _ input: inout (Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)) throws -> Int64 {
+    var result: Int64 = 0
+    var error = rexc_buf(ptr: nil, len: 0, cap: 0)
+    let status = withUnsafeBytes(of: &input) { raw in
+      slots(context, raw.baseAddress!.assumingMemoryBound(to: Int64.self), &result, &error)
+    }
+    guard status == Int32(REXC_OK) else {
+      defer { free(error.ptr) }
+      var reader = RexcReader(error.ptr, error.len, handles: .given)
+      throw RexcRustError(status: status, reader: &reader)
+    }
+    return result
+  }
+
+  @inlinable
+  public func callSlots<R: RexcSlot>() throws -> R {
+    guard let slots else { return try call() }
+    var input: (Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64) = (0, 0, 0, 0, 0, 0, 0, 0)
+    return R(rexcSlot: try _invokeSlots(slots, &input))
+  }
+
+  @inlinable
+  public func callSlots<A0: RexcSlot, R: RexcSlot>(_ a0: A0) throws -> R {
+    guard let slots else { return try call(a0) }
+    var input: (Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64) = (a0.rexcSlot, 0, 0, 0, 0, 0, 0, 0)
+    return R(rexcSlot: try _invokeSlots(slots, &input))
+  }
+
+  @inlinable
+  public func callSlots<A0: RexcSlot, A1: RexcSlot, R: RexcSlot>(_ a0: A0, _ a1: A1) throws -> R {
+    guard let slots else { return try call(a0, a1) }
+    var input: (Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64) = (a0.rexcSlot, a1.rexcSlot, 0, 0, 0, 0, 0, 0)
+    return R(rexcSlot: try _invokeSlots(slots, &input))
+  }
+
+  @inlinable
+  public func callSlots<A0: RexcSlot, A1: RexcSlot, A2: RexcSlot, R: RexcSlot>(_ a0: A0, _ a1: A1, _ a2: A2) throws -> R {
+    guard let slots else { return try call(a0, a1, a2) }
+    var input: (Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64) = (a0.rexcSlot, a1.rexcSlot, a2.rexcSlot, 0, 0, 0, 0, 0)
+    return R(rexcSlot: try _invokeSlots(slots, &input))
+  }
+
+  @inlinable
+  public func callSlots<A0: RexcSlot, A1: RexcSlot, A2: RexcSlot, A3: RexcSlot, R: RexcSlot>(_ a0: A0, _ a1: A1, _ a2: A2, _ a3: A3) throws -> R {
+    guard let slots else { return try call(a0, a1, a2, a3) }
+    var input: (Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64) = (a0.rexcSlot, a1.rexcSlot, a2.rexcSlot, a3.rexcSlot, 0, 0, 0, 0)
+    return R(rexcSlot: try _invokeSlots(slots, &input))
   }
 
   /// Calls a sync Rust closure whose arguments and result are all primitives (`RexcSlot`): each crosses as a 64-bit
@@ -67,46 +118,26 @@ public final class RexcRustFunction: RexcDecodable, @unchecked Sendable {
         index += 1
       }
     }
-    var result: Int64 = 0
-    var error = rexc_buf(ptr: nil, len: 0, cap: 0)
-    let status = withUnsafeBytes(of: &input) { raw in
-      slots(context, raw.baseAddress!.assumingMemoryBound(to: Int64.self), &result, &error)
-    }
-    guard status == Int32(REXC_OK) else {
-      defer { free(error.ptr) }
-      var reader = RexcReader(error.ptr, error.len, handles: .given)
-      throw RexcRustError(status: status, reader: &reader)
-    }
-    return R(rexcSlot: result)
+    return R(rexcSlot: try _invokeSlots(slots, &input))
   }
 
   /// Calls an async Rust closure: Rust runs its future, and the call resumes when it completes. Cancelling the Swift
   /// task doesn't cancel the Rust future: the call still waits for it.
   public func callAsync<each A: RexcEncodable, R: RexcDecodable & Sendable>(_ arguments: repeat each A) async throws -> R {
-    var writer = RexcWriter()
-    for argument in repeat each arguments {
-      argument.rexcEncode(into: &writer)
-    }
-    var input = rexc_buf(ptr: nil, len: 0, cap: 0)
-    writer.finish(into: &input)
-    defer { free(input.ptr) }
     let call = unsafeBitCast(function, to: rexc_closure_async_fn.self)
     let context = self.context
-    let bytes = input
     // The completion keeps `self` alive until Rust completes: Rust's closure must outlive its future.
-    return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<R, any Error>) in
-        let box = RexcClosureCompletion { [self] status, reader in
-          withExtendedLifetime(self) {}
-          do {
-            guard status == Int32(REXC_OK) else {
-              throw RexcRustError(status: status, reader: &reader)
-            }
-            continuation.resume(returning: try R(rexcFrom: &reader))
-          } catch {
-            continuation.resume(throwing: error)
-          }
+    return try await withUnsafeThrowingContinuation { (continuation: UnsafeContinuation<R, any Error>) in
+      let box = _RexcAsyncClosureBox<R>(owner: self, continuation: continuation)
+      withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { scratch in
+        var writer = RexcWriter(stackScratch: scratch)
+        for argument in repeat each arguments {
+          argument.rexcEncode(into: &writer)
         }
-        call(context, bytes.ptr, bytes.len, Unmanaged.passRetained(box).toOpaque(), rexcClosureComplete)
+        writer.withBorrowedBytes { ptr, len in
+          call(context, ptr, len, Unmanaged.passRetained(box).toOpaque(), rexcClosureComplete)
+        }
+      }
     }
   }
 }
@@ -148,24 +179,76 @@ extension Double: RexcSlot {
   @inlinable public var rexcSlot: Int64 { Int64(bitPattern: bitPattern) }
 }
 
+extension Int8: RexcSlot {
+  @inlinable public init(rexcSlot: Int64) { self = Int8(truncatingIfNeeded: rexcSlot) }
+  @inlinable public var rexcSlot: Int64 { Int64(self) }
+}
+
+extension Int16: RexcSlot {
+  @inlinable public init(rexcSlot: Int64) { self = Int16(truncatingIfNeeded: rexcSlot) }
+  @inlinable public var rexcSlot: Int64 { Int64(self) }
+}
+
+extension UInt8: RexcSlot {
+  @inlinable public init(rexcSlot: Int64) { self = UInt8(truncatingIfNeeded: rexcSlot) }
+  @inlinable public var rexcSlot: Int64 { Int64(self) }
+}
+
+extension UInt16: RexcSlot {
+  @inlinable public init(rexcSlot: Int64) { self = UInt16(truncatingIfNeeded: rexcSlot) }
+  @inlinable public var rexcSlot: Int64 { Int64(self) }
+}
+
+extension UInt32: RexcSlot {
+  @inlinable public init(rexcSlot: Int64) { self = UInt32(truncatingIfNeeded: rexcSlot) }
+  @inlinable public var rexcSlot: Int64 { Int64(self) }
+}
+
+extension UInt64: RexcSlot {
+  @inlinable public init(rexcSlot: Int64) { self = UInt64(bitPattern: rexcSlot) }
+  @inlinable public var rexcSlot: Int64 { Int64(bitPattern: self) }
+}
+
+extension UInt: RexcSlot {
+  @inlinable public init(rexcSlot: Int64) { self = UInt(truncatingIfNeeded: rexcSlot) }
+  @inlinable public var rexcSlot: Int64 { Int64(bitPattern: UInt64(self)) }
+}
+
 extension RexcVoid: RexcSlot {
   @inlinable public init(rexcSlot: Int64) {}
   @inlinable public var rexcSlot: Int64 { 0 }
 }
 
-/// The completion of an async Rust closure, which Rust calls once.
-final class RexcClosureCompletion: @unchecked Sendable {
-  let body: (Int32, inout RexcReader) -> Void
+private class _RexcAsyncClosureBase: @unchecked Sendable {
+  func finish(_ status: Int32, _ reader: inout RexcReader) {}
+}
 
-  init(_ body: @escaping (Int32, inout RexcReader) -> Void) {
-    self.body = body
+private final class _RexcAsyncClosureBox<R: RexcDecodable & Sendable>: _RexcAsyncClosureBase, @unchecked Sendable {
+  let owner: RexcRustFunction
+  let continuation: UnsafeContinuation<R, any Error>
+
+  init(owner: RexcRustFunction, continuation: UnsafeContinuation<R, any Error>) {
+    self.owner = owner
+    self.continuation = continuation
+  }
+
+  override func finish(_ status: Int32, _ reader: inout RexcReader) {
+    do {
+      guard status == Int32(REXC_OK) else {
+        throw RexcRustError(status: status, reader: &reader)
+      }
+      continuation.resume(returning: try R(rexcFrom: &reader))
+    } catch {
+      continuation.resume(throwing: error)
+    }
+    withExtendedLifetime(owner) {}
   }
 }
 
 private let rexcClosureComplete: rexc_complete_fn = { context, status, pointer, count in
-  let completion = Unmanaged<RexcClosureCompletion>.fromOpaque(context!).takeRetainedValue()
+  let box = Unmanaged<_RexcAsyncClosureBase>.fromOpaque(context!).takeRetainedValue()
   var reader = RexcReader(pointer, count)
-  completion.body(status, &reader)
+  box.finish(status, &reader)
 }
 
 /// The error of a Rust closure: what it returned as an error, a panic (`ERR_REXC_PANIC`), or a closure that its Rust

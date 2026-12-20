@@ -57,6 +57,7 @@ fn the_tagged_union_is_exhaustive_under_strict_typescript() {
         .args([
             "--strict",
             "--exactOptionalPropertyTypes",
+            "--ignoreConfig",
             "--noEmit",
             "--target",
             "ES2022",

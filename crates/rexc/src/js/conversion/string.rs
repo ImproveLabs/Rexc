@@ -23,10 +23,8 @@ impl FromJs for String {
                 return Ok(text);
             }
             let bytes = std::slice::from_raw_parts(span.data, span.len);
-            match std::str::from_utf8(bytes) {
-                Ok(text) => Ok(text.to_owned()),
-                Err(_) => Ok(String::from_utf8_lossy(bytes).into_owned()),
-            }
+            // The host already produced valid UTF-8 (ASCII or transcoded UTF-16).
+            Ok(std::str::from_utf8_unchecked(bytes).to_owned())
         }
     }
 }

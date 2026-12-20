@@ -20,7 +20,7 @@ public final class RexcBuffer: @unchecked Sendable, RexcCodable, CustomStringCon
   public let baseAddress: UnsafeMutableRawPointer
   public let count: Int
   /// Snapshot commits so far (`RexcSnapshot`'s lost-update check).
-  @usableFromInline var commits = 0
+  @exclusivity(unchecked) @usableFromInline var commits = 0
 
   /// A new zeroed buffer of `count` bytes.
   public convenience init(count: Int) {
@@ -43,10 +43,10 @@ public final class RexcBuffer: @unchecked Sendable, RexcCodable, CustomStringCon
   /// Retires the buffer on every side: no new view, no hand-over. Views made before keep working; the memory
   /// stays until the last reference goes.
   public func close() { rexc_buffer_close(block) }
-  public var isClosed: Bool { rexc_buffer_is_closed(block) }
+  @inlinable public var isClosed: Bool { rexc_buffer_is_closed(block) }
   /// The references held now (Swift's and Rust's).
   public var holders: Int { Int(rexc_buffer_holders(block)) }
-  public var bytes: UnsafeMutableRawBufferPointer { UnsafeMutableRawBufferPointer(start: baseAddress, count: count) }
+  @inlinable public var bytes: UnsafeMutableRawBufferPointer { UnsafeMutableRawBufferPointer(start: baseAddress, count: count) }
   public var description: String { "RexcBuffer(\(count) bytes\(isClosed ? ", closed" : ""))" }
 
   /// Checks that the buffer can hold `layout` (canonical text, `bytes` long, `align`-aligned) at `offset`,
@@ -76,14 +76,14 @@ public final class RexcBuffer: @unchecked Sendable, RexcCodable, CustomStringCon
 
   // The codec: a buffer crosses as its block address, carrying one reference that the decoder adopts. A
   // closed buffer is refused where it is decoded, so no member receives one.
+  @inlinable
   public func rexcEncode(into writer: inout RexcWriter) {
     rexc_buffer_retain(block)
     writer.writeFixed(UInt64(UInt(bitPattern: block)))
   }
 
-  public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
-    let raw = try reader.readFixed(UInt64.self)
-    guard let block = OpaquePointer(bitPattern: UInt(raw)) else { throw RexcDecodeError.invalid("a null RexcBuffer") }
+  @inlinable
+  public init(rexcAdopting block: OpaquePointer) throws(RexcDecodeError) {
     self.block = block
     self.baseAddress = UnsafeMutableRawPointer(rexc_buffer_data(block))
     self.count = rexc_buffer_len(block)
@@ -91,6 +91,32 @@ public final class RexcBuffer: @unchecked Sendable, RexcCodable, CustomStringCon
       throw RexcDecodeError.coded(code: Self.errClosed, message: "the buffer passed is closed")
     }
   }
+
+  @inlinable
+  public convenience init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
+    let raw = try reader.readFixed(UInt64.self)
+    guard let block = OpaquePointer(bitPattern: UInt(raw)) else { throw RexcDecodeError.invalid("a null RexcBuffer") }
+    try self.init(rexcAdopting: block)
+  }
+
+  @inlinable
+  public func _rexcRetainRaw() -> UInt64 {
+    rexc_buffer_retain(block)
+    return UInt64(UInt(bitPattern: block))
+  }
+}
+
+@inlinable
+public func _rexcDirectBufferFromRaw(_ raw: UInt64) throws(RexcDecodeError) -> RexcBuffer {
+  guard let block = OpaquePointer(bitPattern: UInt(raw)) else {
+    throw RexcDecodeError.invalid("a null RexcBuffer")
+  }
+  return try RexcBuffer(rexcAdopting: block)
+}
+
+@inlinable
+public func _rexcDirectBufferToRaw(_ buffer: RexcBuffer) -> UInt64 {
+  buffer._rexcRetainRaw()
 }
 
 /// An error of a Rexc buffer, with the code JavaScript and Rust see.
@@ -200,15 +226,15 @@ public final class RexcSnapshot: @unchecked Sendable {
   @usableFromInline let bytes: Int
   /// The copy; 8-aligned, so every field is aligned as in the buffer.
   public let words: UnsafeMutableRawPointer
-  private let loaded: UnsafeMutableRawPointer?
-  private let layout: String
+  @usableFromInline let loaded: UnsafeMutableRawPointer?
+  @usableFromInline let layout: String
   /// (first word, word count) pairs.
-  private let commitRuns: [Int]
+  @usableFromInline let commitRuns: [Int]
   /// (first word, end word, name index) triples.
   private let outWords: [Int]
   private let outNames: [String]
   public let check: Bool
-  private var seen = -1
+  @exclusivity(unchecked) @usableFromInline var seen = -1
 
   public init(buffer: RexcBuffer, at source: UnsafeMutableRawPointer, bytes: Int, layout: String, commitRuns: [Int], outWords: [Int], outNames: [String], check: Bool = RexcSnapshot.checks) {
     self.buffer = buffer
@@ -236,9 +262,10 @@ public final class RexcSnapshot: @unchecked Sendable {
     loaded?.deallocate()
   }
 
-  private var name: String { RexcLayouts.name(layout) }
+  @usableFromInline var name: String { RexcLayouts.name(layout) }
 
   /// Copies the record in.
+  @inlinable
   public func load() throws(RexcBufferError) {
     if buffer.isClosed { throw RexcBufferError(code: RexcBuffer.errClosed, message: "the buffer behind this \(name) snapshot is closed") }
     words.copyMemory(from: source, byteCount: bytes)
@@ -249,6 +276,7 @@ public final class RexcSnapshot: @unchecked Sendable {
   }
 
   /// Copies the fields Swift writes back.
+  @inlinable
   public func commit() throws(RexcBufferError) {
     if buffer.isClosed { throw RexcBufferError(code: RexcBuffer.errClosed, message: "the buffer behind this \(name) snapshot is closed") }
     if let loaded { try verify(loaded) }
@@ -263,7 +291,8 @@ public final class RexcSnapshot: @unchecked Sendable {
     if loaded != nil { seen = buffer.commits }
   }
 
-  private func verify(_ loaded: UnsafeMutableRawPointer) throws(RexcBufferError) {
+  @usableFromInline
+  func verify(_ loaded: UnsafeMutableRawPointer) throws(RexcBufferError) {
     func phase(_ message: String) -> RexcBufferError { RexcBufferError(code: RexcBuffer.errPhase, message: message) }
     if seen < 0 { throw phase("commit() without load() on a snapshot of \(name)") }
     if buffer.commits != seen { throw phase("another snapshot committed to this \(name) buffer after this one loaded; load() again") }

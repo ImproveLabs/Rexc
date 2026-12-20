@@ -19,7 +19,11 @@ let package = Package(
     .library(name: "RexcNodeAPI", targets: ["RexcNodeAPI"]),
   ],
   targets: [
-    .target(name: "RexcCoreC", path: "RexcCoreC"),
+    .target(
+      name: "RexcCoreC",
+      path: "RexcCoreC",
+      cSettings: [.unsafeFlags(["-O3"], .when(configuration: .release))]
+    ),
     .target(name: "RexcCore", dependencies: ["RexcCoreC"], path: "RexcCore"),
     // Node-API's C headers, vendored from Node 26.15.0 (MIT). Node-API's functions are found in the process that
     // loads the add-on.

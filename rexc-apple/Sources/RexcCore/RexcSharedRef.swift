@@ -38,6 +38,7 @@ extension SharedRef: RexcEncodable where RefType: AnyObject {
 public struct _RexcRef<T: AnyObject>: RexcDecodable {
   public let value: SharedRef<T>
 
+  @inlinable
   public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
     value = SharedRef(try _rexcReadObject(&reader, as: T.self))
   }
@@ -47,6 +48,7 @@ public struct _RexcRef<T: AnyObject>: RexcDecodable {
 public struct _RexcOptionalRef<T: AnyObject>: RexcDecodable {
   public let value: SharedRef<T>?
 
+  @inlinable
   public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
     value = try reader.readFixed(UInt8.self) == 0 ? nil : SharedRef(try _rexcReadObject(&reader, as: T.self))
   }
@@ -55,7 +57,7 @@ public struct _RexcOptionalRef<T: AnyObject>: RexcDecodable {
 /// Reads an object pointer, takes Swift's own reference to it (adopting a given one), and checks its class: an object
 /// of another class fails with Expo's `ERR_ARGUMENT_CAST` before the member runs. A Core Foundation `T` can't be
 /// checked (Swift's cast to one always succeeds).
-@usableFromInline
+@inlinable
 func _rexcReadObject<T: AnyObject>(_ reader: inout RexcReader, as type: T.Type) throws(RexcDecodeError) -> T {
   let bits = try reader.readFixed(Int64.self)
   guard let pointer = UnsafeRawPointer(bitPattern: Int(bits)) else {
@@ -70,4 +72,41 @@ func _rexcReadObject<T: AnyObject>(_ reader: inout RexcReader, as type: T.Type) 
     )
   }
   return typed
+}
+
+@inlinable
+public func _rexcDirectSharedRef<T: AnyObject>(
+  _ raw: UnsafeMutableRawPointer?,
+  as _: T.Type
+) throws(RexcDecodeError) -> SharedRef<T> {
+  guard let raw else {
+    throw RexcDecodeError.invalid("a SharedRef pointer was null")
+  }
+  let object = Unmanaged<AnyObject>.fromOpaque(raw).takeUnretainedValue()
+  guard let typed = object as? T else {
+    throw RexcDecodeError.coded(
+      code: "ERR_ARGUMENT_CAST",
+      message: "Rexc: a SharedRef<\(T.self)> was given an object of class \(Swift.type(of: object))"
+    )
+  }
+  return SharedRef(typed)
+}
+
+@inlinable
+public func _rexcDirectOptSharedRef<T: AnyObject>(
+  _ raw: UnsafeMutableRawPointer?,
+  as _: T.Type
+) throws(RexcDecodeError) -> SharedRef<T>? {
+  guard let raw else { return nil }
+  return try _rexcDirectSharedRef(raw, as: T.self)
+}
+
+@inlinable
+public func _rexcDirectSharedRefToRaw<T: AnyObject>(_ ref: SharedRef<T>) -> UnsafeMutableRawPointer? {
+  Unmanaged.passRetained(ref.ref).toOpaque()
+}
+
+@inlinable
+public func _rexcDirectOptSharedRefToRaw<T: AnyObject>(_ ref: SharedRef<T>?) -> UnsafeMutableRawPointer? {
+  ref.map { Unmanaged.passRetained($0.ref).toOpaque() }
 }

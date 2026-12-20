@@ -103,6 +103,16 @@ pub(super) unsafe extern "C" fn notify(raw: Raw, handles: *const Handle, count: 
         },
         None => undefined(env),
     };
-    let args: Vec<napi_value> = (0..count).map(|index| value(*handles.add(index))).collect();
-    call(env, receiver, function, &args).map(handle).is_some()
+    let mut inline = [std::ptr::null_mut(); 8];
+    let heap;
+    let args: &[napi_value] = if count <= inline.len() {
+        for index in 0..count {
+            inline[index] = value(*handles.add(index));
+        }
+        &inline[..count]
+    } else {
+        heap = (0..count).map(|index| value(*handles.add(index))).collect::<Vec<napi_value>>();
+        &heap
+    };
+    call(env, receiver, function, args).map(handle).is_some()
 }

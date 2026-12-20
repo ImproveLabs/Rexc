@@ -28,6 +28,7 @@ fn stage_two_outputs_match_and_typecheck_with_using_and_abort_signal() {
     let run = Command::new(std::env::var_os("TSC").unwrap_or_else(|| "tsc".into()))
         .current_dir(fixture())
         .args([
+            "--ignoreConfig",
             "--strict",
             "--exactOptionalPropertyTypes",
             "--noEmit",
@@ -47,6 +48,7 @@ fn stage_two_outputs_match_and_typecheck_with_using_and_abort_signal() {
     let run = Command::new(std::env::var_os("TSC").unwrap_or_else(|| "tsc".into()))
         .current_dir(&old)
         .args([
+            "--ignoreConfig",
             "--strict",
             "--noEmit",
             "--target",

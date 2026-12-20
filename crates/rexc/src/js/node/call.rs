@@ -13,7 +13,10 @@ pub(super) struct NodeCall {
     pub method: u32,
     pub args: *const napi_value,
     pub count: usize,
-    /// Output spans of `string` borrow this until the next table operation.
+    pub started: bool,
+    /// Inline buffer for short strings (< 511 bytes) to avoid heap allocation.
+    pub inline_scratch: [u8; 512],
+    /// Output spans of `string` borrow this for longer strings.
     pub scratch: Vec<u8>,
 }
 
@@ -27,6 +30,8 @@ impl NodeCall {
             method: 0,
             args: args.as_ptr(),
             count: args.len(),
+            started: false,
+            inline_scratch: [0; 512],
             scratch: Vec::new(),
         }
     }

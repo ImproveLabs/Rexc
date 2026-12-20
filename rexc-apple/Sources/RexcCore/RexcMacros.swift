@@ -70,6 +70,8 @@ public macro Rexc(_ arguments: Any...) = #externalMacro(module: "RexcMacros", ty
   named(_PropNames),
   named(decode),
   named(encode),
+  named(_rexcContiguousStride),
+  named(_rexcContiguousDecodeStride),
   named(rexcEncode)
 )
 @attached(extension, conformances: Record, RexcEncodable, RexcDecodable, Sendable)
@@ -122,7 +124,13 @@ public macro RexcModule() = #externalMacro(module: "RexcMacros", type: "RexcModu
 @attached(peer)
 public macro Rexc(_ arguments: Any...) = #externalMacro(module: "RexcMacros", type: "RexcMemberMacro")
 
-@attached(member, names: named(init), named(rexcEncode))
+@attached(
+  member,
+  names: named(init),
+  named(_rexcContiguousStride),
+  named(_rexcContiguousDecodeStride),
+  named(rexcEncode)
+)
 // spike/node-host: the implementation adds the Node half's conformance (RexcNodeMacros.swift).
 @attached(
   extension,

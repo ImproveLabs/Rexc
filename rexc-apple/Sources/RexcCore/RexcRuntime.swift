@@ -141,6 +141,7 @@ public final class RexcVTable: @unchecked Sendable {
   /// One member of the table.
   public struct Member {
     public let name: String
+    @usableFromInline let staticName: StaticString?
     public let fingerprint: UInt64
     public let entry: UnsafeRawPointer?
     public let kind: Int32
@@ -148,16 +149,36 @@ public final class RexcVTable: @unchecked Sendable {
 
     public init(_ name: String, fingerprint: UInt64, entry: UnsafeRawPointer?, kind: Int32, abi: Int32) {
       self.name = name
+      self.staticName = nil
       self.fingerprint = fingerprint
       self.entry = entry
       self.kind = kind
       self.abi = abi
     }
 
+    public init(_ name: StaticString, fingerprint: UInt64, entry: UnsafeRawPointer?, kind: Int32, abi: Int32) {
+      self.name = "\(name)"
+      self.staticName = name
+      self.fingerprint = fingerprint
+      self.entry = entry
+      self.kind = kind
+      self.abi = abi
+    }
+
+    public static func function(_ name: StaticString, _ fingerprint: UInt64, _ abi: Int32, _ entry: UnsafeRawPointer) -> Member {
+      Member(name, fingerprint: fingerprint, entry: entry, kind: Int32(REXC_MEMBER_FUNCTION), abi: abi)
+    }
+
+    @_disfavoredOverload
     public static func function(_ name: String, _ fingerprint: UInt64, _ abi: Int32, _ entry: UnsafeRawPointer) -> Member {
       Member(name, fingerprint: fingerprint, entry: entry, kind: Int32(REXC_MEMBER_FUNCTION), abi: abi)
     }
 
+    public static func getter(_ name: StaticString, _ fingerprint: UInt64, _ abi: Int32, _ entry: UnsafeRawPointer) -> Member {
+      Member(name, fingerprint: fingerprint, entry: entry, kind: Int32(REXC_MEMBER_GETTER), abi: abi)
+    }
+
+    @_disfavoredOverload
     public static func getter(_ name: String, _ fingerprint: UInt64, _ abi: Int32, _ entry: UnsafeRawPointer) -> Member {
       Member(name, fingerprint: fingerprint, entry: entry, kind: Int32(REXC_MEMBER_GETTER), abi: abi)
     }
@@ -166,6 +187,11 @@ public final class RexcVTable: @unchecked Sendable {
       Member("set:" + name, fingerprint: fingerprint, entry: entry, kind: Int32(REXC_MEMBER_SETTER), abi: abi)
     }
 
+    public static func event(_ name: StaticString, _ fingerprint: UInt64) -> Member {
+      Member(name, fingerprint: fingerprint, entry: nil, kind: Int32(REXC_MEMBER_EVENT), abi: 0)
+    }
+
+    @_disfavoredOverload
     public static func event(_ name: String, _ fingerprint: UInt64) -> Member {
       Member(name, fingerprint: fingerprint, entry: nil, kind: Int32(REXC_MEMBER_EVENT), abi: 0)
     }
@@ -181,9 +207,15 @@ public final class RexcVTable: @unchecked Sendable {
     self.members = members
     let storage = UnsafeMutablePointer<rexc_member>.allocate(capacity: Swift.max(members.count, 1))
     for (index, member) in members.enumerated() {
+      let cName: UnsafePointer<CChar>
+      if let staticName = member.staticName, staticName.hasPointerRepresentation {
+        cName = UnsafeRawPointer(staticName.utf8Start).assumingMemoryBound(to: CChar.self)
+      } else {
+        cName = UnsafePointer(strdup(member.name)!)
+      }
       storage.advanced(by: index).initialize(
         to: rexc_member(
-          name: UnsafePointer(strdup(member.name)!),
+          name: cName,
           fingerprint: member.fingerprint,
           entry: member.entry,
           kind: UInt32(member.kind),
@@ -219,9 +251,14 @@ public func _rexcInstancePointer<M: RexcModule>(_ type: M.Type) -> UnsafeRawPoin
   UnsafeRawPointer(Unmanaged.passUnretained(RexcRegistry.shared.instance(of: type)).toOpaque())
 }
 
-@inlinable
+@inlinable @inline(__always)
 public func _rexcSelf<M: RexcModule>(_ pointer: UnsafeRawPointer, as type: M.Type) -> M {
   Unmanaged<M>.fromOpaque(pointer).takeUnretainedValue()
+}
+
+@inlinable @inline(__always)
+public func _rexcWithSelf<M: RexcModule, R>(_ pointer: UnsafeRawPointer, as _: M.Type, _ body: (M) throws -> R) rethrows -> R {
+  try Unmanaged<M>.fromOpaque(pointer)._withUnsafeGuaranteedRef(body)
 }
 
 // MARK: - Errors
@@ -301,6 +338,9 @@ extension UInt32: _RexcDirectValue { @inlinable public static var _rexcZero: UIn
 extension UInt64: _RexcDirectValue { @inlinable public static var _rexcZero: UInt64 { 0 } }
 extension Float: _RexcDirectValue { @inlinable public static var _rexcZero: Float { 0 } }
 extension Double: _RexcDirectValue { @inlinable public static var _rexcZero: Double { 0 } }
+extension Optional: _RexcDirectValue where Wrapped == UnsafeMutableRawPointer {
+  @inlinable public static var _rexcZero: UnsafeMutableRawPointer? { nil }
+}
 
 /// The body of a direct thunk: the result, or on failure zero with the error written into `error` (REXC.md, Appendix B).
 @inlinable @inline(__always)
@@ -329,11 +369,17 @@ public func _rexcDirectFailed(_ error: any Error, into out: UnsafeMutablePointer
   var writer = RexcWriter()
   _rexcEncodeError(error, into: &writer)
   writer.finish(into: out)
+  if error is RexcDecodeError {
+    out.pointee.cap = Int.max
+  }
 }
 
 /// The handle of a running async call, which Rust cancels when it drops the future.
 public final class RexcTaskHandle: @unchecked Sendable {
-  let task: Task<Void, Never>
+  @exclusivity(unchecked) var task: Task<Void, Never>?
+  let state = Atomic<UInt8>(0)
+
+  init() {}
 
   init(task: Task<Void, Never>) {
     self.task = task
@@ -342,31 +388,30 @@ public final class RexcTaskHandle: @unchecked Sendable {
 
 /// Starts an async call. The completion runs exactly once, on the thread that finishes the task,
 /// with REXC_OK and the encoded result, REXC_ERROR and the encoded error, or REXC_CANCELLED. Returns a
-/// retained handle for `rexc_apple_task_cancel` and `rexc_apple_task_release`.
+/// retained handle for `rexc_apple_task_cancel` and `rexc_apple_task_release`, or `nil` if the task completed inline.
 public func _rexcStartAsync<R: RexcEncodable & Sendable>(
   context: UnsafeMutableRawPointer?,
   complete: rexc_complete_fn,
   _ body: @escaping @Sendable () async throws -> R
-) -> UnsafeMutableRawPointer {
+) -> UnsafeMutableRawPointer? {
   let completion = RexcCompletion(context: context, complete: complete)
-  let task = Task {
-    var writer = RexcWriter()
-    let status: Int32
-    do {
-      let result = try await body()
-      try Task.checkCancellation()
-      result.rexcEncode(into: &writer)
-      status = Int32(REXC_OK)
-    } catch {
-      _rexcEncodeError(error, into: &writer)
-      status = Task.isCancelled || error is CancellationError ? Int32(REXC_CANCELLED) : Int32(REXC_ERROR)
+  if #available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *) {
+    let handle = RexcTaskHandle()
+    let task = Task.immediate {
+      await _rexcFinish(completion, body)
+      handle.state.store(1, ordering: .releasing)
     }
-    var out = rexc_buf(ptr: nil, len: 0, cap: 0)
-    writer.finish(into: &out)
-    completion.complete(completion.context, status, out.ptr, out.len)
-    free(out.ptr)
+    if handle.state.exchange(2, ordering: .acquiringAndReleasing) == 1 {
+      return nil
+    }
+    handle.task = task
+    return Unmanaged.passRetained(handle).toOpaque()
+  } else {
+    let task = Task {
+      await _rexcFinish(completion, body)
+    }
+    return Unmanaged.passRetained(RexcTaskHandle(task: task)).toOpaque()
   }
-  return Unmanaged.passRetained(RexcTaskHandle(task: task)).toOpaque()
 }
 
 /// `_rexcStartAsync` for a member isolated to the main actor: the task starts on the main actor, with no job on the
@@ -376,44 +421,91 @@ public func _rexcStartAsyncOnMain<R: RexcEncodable & Sendable>(
   context: UnsafeMutableRawPointer?,
   complete: rexc_complete_fn,
   _ body: @escaping @MainActor @Sendable () async throws -> R
-) -> UnsafeMutableRawPointer {
+) -> UnsafeMutableRawPointer? {
   let completion = RexcCompletion(context: context, complete: complete)
-  let task: Task<Void, Never>
-  if #available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *) {
-    task = Task.immediate { @MainActor in await _rexcFinish(completion, body) }
+  if #available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *), pthread_main_np() != 0 {
+    let handle = RexcTaskHandle()
+    let task = Task.immediate { @MainActor in
+      await _rexcFinishMain(completion, body)
+      handle.state.store(1, ordering: .releasing)
+    }
+    if handle.state.exchange(2, ordering: .acquiringAndReleasing) == 1 {
+      return nil
+    }
+    handle.task = task
+    return Unmanaged.passRetained(handle).toOpaque()
   } else {
-    task = Task { @MainActor in await _rexcFinish(completion, body) }
+    let task = Task { @MainActor in
+      await _rexcFinishMain(completion, body)
+    }
+    return Unmanaged.passRetained(RexcTaskHandle(task: task)).toOpaque()
   }
-  return Unmanaged.passRetained(RexcTaskHandle(task: task)).toOpaque()
 }
 
-@MainActor
 private func _rexcFinish<R: RexcEncodable & Sendable>(
-  _ completion: RexcCompletion, _ body: @MainActor @Sendable () async throws -> R
+  _ completion: RexcCompletion, _ body: @Sendable () async throws -> R
 ) async {
-  var writer = RexcWriter()
+  var resultValue: R?
+  var caughtError: (any Error)?
   let status: Int32
   do {
     let result = try await body()
     try Task.checkCancellation()
-    result.rexcEncode(into: &writer)
+    resultValue = result
     status = Int32(REXC_OK)
   } catch {
-    _rexcEncodeError(error, into: &writer)
+    caughtError = error
     status = Task.isCancelled || error is CancellationError ? Int32(REXC_CANCELLED) : Int32(REXC_ERROR)
   }
-  var out = rexc_buf(ptr: nil, len: 0, cap: 0)
-  writer.finish(into: &out)
-  completion.complete(completion.context, status, out.ptr, out.len)
-  free(out.ptr)
+  withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { scratch in
+    var writer = RexcWriter(stackScratch: scratch)
+    if let resultValue {
+      resultValue.rexcEncode(into: &writer)
+    } else if let caughtError {
+      _rexcEncodeError(caughtError, into: &writer)
+    }
+    writer.withBorrowedBytes { ptr, len in
+      completion.complete(completion.context, status, ptr, len)
+    }
+  }
+}
+
+@MainActor
+private func _rexcFinishMain<R: RexcEncodable & Sendable>(
+  _ completion: RexcCompletion, _ body: @MainActor @Sendable () async throws -> R
+) async {
+  var resultValue: R?
+  var caughtError: (any Error)?
+  let status: Int32
+  do {
+    let result = try await body()
+    try Task.checkCancellation()
+    resultValue = result
+    status = Int32(REXC_OK)
+  } catch {
+    caughtError = error
+    status = Task.isCancelled || error is CancellationError ? Int32(REXC_CANCELLED) : Int32(REXC_ERROR)
+  }
+  withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { scratch in
+    var writer = RexcWriter(stackScratch: scratch)
+    if let resultValue {
+      resultValue.rexcEncode(into: &writer)
+    } else if let caughtError {
+      _rexcEncodeError(caughtError, into: &writer)
+    }
+    writer.withBorrowedBytes { ptr, len in
+      completion.complete(completion.context, status, ptr, len)
+    }
+  }
 }
 
 /// A synchronous member isolated to the main actor, called from Rust or JavaScript: it runs at once when the
 /// caller is on the main thread (Bun and Node call from it), and otherwise fails naming the member, since a
 /// blocking hop to the main thread could deadlock. Its async form, which Rust's generated API offers too, works
 /// from any thread.
+@inlinable @inline(__always)
 public func _rexcOnMain<R>(_ member: StaticString, _ body: @MainActor () throws -> R) throws -> R {
-  guard Thread.isMainThread else {
+  guard pthread_main_np() != 0 else {
     throw RexcMainThreadError(member: "\(member)")
   }
   // `MainActor.assumeIsolated`, without its `Sendable` bound on the result: the result stays on this (the main) thread.
@@ -446,6 +538,7 @@ extension _RexcUnchecked: RexcEncodable where Value: RexcEncodable {
 /// See `_rexcOnMain`.
 public struct RexcMainThreadError: CodedError, Sendable {
   public let member: String
+  @usableFromInline init(member: String) { self.member = member }
   public var code: String { "ERR_REXC_NOT_MAIN_THREAD" }
   public var description: String {
     "'\(member)' is @MainActor and synchronous, so it runs only when called from the main thread; await its async form instead"
@@ -456,50 +549,151 @@ public struct RexcMainThreadError: CodedError, Sendable {
 public struct RexcNotInstalledError: CodedError, Sendable {
   public let module: String
   public let member: String
+  @usableFromInline init(module: String, member: String) {
+    self.module = module
+    self.member = member
+  }
   public var code: String { "ERR_REXC_NOT_INSTALLED" }
   public var description: String {
     "'\(module).\(member)' is not installed: Rust has not installed its closures yet"
   }
 }
 
-private protocol _RexcInstalledBox: AnyObject, Sendable {}
+@usableFromInline
+final class _RexcInstalledSlot<T: Sendable>: @unchecked Sendable {
+  @usableFromInline let value: T
+  @usableFromInline init(_ value: T) { self.value = value }
+}
 
-private final class _RexcInstalledSlot<T: Sendable>: _RexcInstalledBox {
-  let value: T
-  init(_ value: T) { self.value = value }
+@usableFromInline
+final class _RexcOverflowSlots: @unchecked Sendable {
+  @usableFromInline let count: Int
+  @usableFromInline let buffer: UnsafeMutablePointer<Atomic<UnsafeMutableRawPointer?>>
+
+  init(count: Int) {
+    self.count = count
+    self.buffer = .allocate(capacity: count)
+    for i in 0..<count {
+      self.buffer.advanced(by: i).initialize(to: Atomic<UnsafeMutableRawPointer?>(nil))
+    }
+  }
+
+  deinit {
+    buffer.deinitialize(count: count)
+    buffer.deallocate()
+  }
 }
 
 /// Stores closures Rust installs into a module's Spec (`#[rexc(installed)]`).
-public final class RexcInstalledClosures: Sendable {
+public final class RexcInstalledClosures: @unchecked Sendable {
   public let module: String
-  private let slots = Mutex<[(any _RexcInstalledBox)?]>([])
+  @usableFromInline static var inlineCapacity: Int { 32 }
+  @usableFromInline let inlineSlots: UnsafeMutablePointer<Atomic<UnsafeMutableRawPointer?>>
+  @usableFromInline let overflowSlots = Atomic<UnsafeMutableRawPointer?>(nil)
+  @usableFromInline let activeReaders = Atomic<Int>(0)
+  private let lock = NSLock()
 
   public init(module: String) {
     self.module = module
+    let cap = Self.inlineCapacity
+    self.inlineSlots = .allocate(capacity: cap)
+    for i in 0..<cap {
+      self.inlineSlots.advanced(by: i).initialize(to: Atomic<UnsafeMutableRawPointer?>(nil))
+    }
+  }
+
+  deinit {
+    for i in 0..<Self.inlineCapacity {
+      if let ptr = inlineSlots[i].load(ordering: .relaxed) {
+        Unmanaged<AnyObject>.fromOpaque(ptr).release()
+      }
+      inlineSlots.advanced(by: i).deinitialize(count: 1)
+    }
+    inlineSlots.deallocate()
+    if let overflowPtr = overflowSlots.load(ordering: .relaxed) {
+      let table = Unmanaged<_RexcOverflowSlots>.fromOpaque(overflowPtr).takeRetainedValue()
+      for i in 0..<table.count {
+        if let ptr = table.buffer[i].load(ordering: .relaxed) {
+          Unmanaged<AnyObject>.fromOpaque(ptr).release()
+        }
+      }
+    }
+  }
+
+  private func drainReaders() {
+    while activeReaders.load(ordering: .acquiring) > 0 {
+      sched_yield()
+    }
   }
 
   public func set<T: Sendable>(_ index: Int, _ value: T) {
-    let box: any _RexcInstalledBox = _RexcInstalledSlot(value)
-    // Release any replaced box outside the lock so a Rust `Drop` cannot deadlock on this mutex.
-    let previous: (any _RexcInstalledBox)? = slots.withLock { slots in
-      if slots.count <= index {
-        slots.append(contentsOf: repeatElement(nil, count: index - slots.count + 1))
+    let slot = _RexcInstalledSlot(value)
+    let raw = Unmanaged.passRetained(slot).toOpaque()
+    var toRelease: AnyObject? = nil
+    lock.lock()
+    if index < Self.inlineCapacity {
+      if let oldPtr = inlineSlots[index].exchange(raw, ordering: .releasing) {
+        drainReaders()
+        toRelease = Unmanaged<AnyObject>.fromOpaque(oldPtr).takeRetainedValue()
       }
-      let old = slots[index]
-      slots[index] = box
-      return old
+      lock.unlock()
+      _ = toRelease
+      return
     }
-    _ = previous
+    let overflowIndex = index - Self.inlineCapacity
+    let currentPtr = overflowSlots.load(ordering: .relaxed)
+    let currentTable = currentPtr.map { Unmanaged<_RexcOverflowSlots>.fromOpaque($0).takeUnretainedValue() }
+    if let currentTable, overflowIndex < currentTable.count {
+      if let oldPtr = currentTable.buffer[overflowIndex].exchange(raw, ordering: .releasing) {
+        drainReaders()
+        toRelease = Unmanaged<AnyObject>.fromOpaque(oldPtr).takeRetainedValue()
+      }
+      lock.unlock()
+      _ = toRelease
+      return
+    }
+    let newCount = Swift.max((currentTable?.count ?? 16) * 2, overflowIndex + 1)
+    let newTable = _RexcOverflowSlots(count: newCount)
+    if let currentTable {
+      for i in 0..<currentTable.count {
+        newTable.buffer[i].store(currentTable.buffer[i].load(ordering: .relaxed), ordering: .relaxed)
+      }
+    }
+    newTable.buffer[overflowIndex].store(raw, ordering: .relaxed)
+    overflowSlots.store(Unmanaged.passRetained(newTable).toOpaque(), ordering: .releasing)
+    if let currentPtr {
+      drainReaders()
+      toRelease = Unmanaged<_RexcOverflowSlots>.fromOpaque(currentPtr).takeRetainedValue()
+    }
+    lock.unlock()
+    _ = toRelease
   }
 
+  @usableFromInline
+  func _getOverflow(_ index: Int) -> UnsafeMutableRawPointer? {
+    guard let overflowPtr = overflowSlots.load(ordering: .acquiring) else { return nil }
+    let overflowIndex = index - Self.inlineCapacity
+    return Unmanaged<_RexcOverflowSlots>.fromOpaque(overflowPtr)._withUnsafeGuaranteedRef { table in
+      guard overflowIndex < table.count else { return nil }
+      return table.buffer[overflowIndex].load(ordering: .acquiring)
+    }
+  }
+
+  @inlinable @inline(__always)
   public func get<T: Sendable>(_ index: Int, as type: T.Type = T.self) -> T? {
-    let box = slots.withLock { slots -> (any _RexcInstalledBox)? in
-      guard index < slots.count else { return nil }
-      return slots[index]
+    activeReaders.wrappingAdd(1, ordering: .acquiring)
+    defer { activeReaders.wrappingSubtract(1, ordering: .releasing) }
+    let ptr: UnsafeMutableRawPointer?
+    if index < Self.inlineCapacity {
+      ptr = inlineSlots[index].load(ordering: .acquiring)
+    } else {
+      ptr = _getOverflow(index)
     }
-    return (box as? _RexcInstalledSlot<T>)?.value
+    guard let ptr else { return nil }
+    return Unmanaged<_RexcInstalledSlot<T>>.fromOpaque(ptr)._withUnsafeGuaranteedRef { $0.value }
   }
 
+  @inlinable @inline(__always)
   public func require<T: Sendable>(_ index: Int, member: String, as type: T.Type = T.self) throws -> T {
     if let value: T = get(index, as: type) {
       return value
@@ -510,7 +704,7 @@ public final class RexcInstalledClosures: Sendable {
 
 @c(rexc_apple_task_cancel)
 public func rexc_apple_task_cancel(_ handle: UnsafeMutableRawPointer) {
-  Unmanaged<RexcTaskHandle>.fromOpaque(handle).takeUnretainedValue().task.cancel()
+  Unmanaged<RexcTaskHandle>.fromOpaque(handle).takeUnretainedValue().task?.cancel()
 }
 
 @c(rexc_apple_task_release)
@@ -535,18 +729,17 @@ public func rexc_apple_buf_free(_ pointer: UnsafeMutablePointer<UInt8>?) {
 /// Expo never calls the module's hooks directly.
 public final class RexcEventDispatcher: @unchecked Sendable {
   /// A Rust listener. Delivery runs outside the dispatcher's lock (a listener may subscribe, unsubscribe or emit),
-  /// so a delivery on one thread can overlap `unsubscribe` on another. The listener's own lock decides the order: no
-  /// delivery starts once `unsubscribe` has marked it removed, and its context is dropped only when no delivery is
-  /// running any more, by whichever of the two finishes last. Dropping it under a running delivery would free the
-  /// Rust closure that delivery is calling.
+  /// so a delivery on one thread can overlap `unsubscribe` on another. An atomic state word decides the order:
+  /// bit 0 = removed, bits 1..63 = active deliveries. No delivery starts once `unsubscribe` has marked it removed,
+  /// and its context is dropped only when no delivery is running any more, by whichever of the two finishes last.
+  @usableFromInline
   final class Subscriber: @unchecked Sendable {
     let token: UInt64
     let context: UnsafeMutableRawPointer?
     let callback: rexc_event_fn
     let drop: rexc_drop_fn?
-    private let state = NSLock()
-    private var running = 0
-    private var removed = false
+    /// bit 0: removed, bits 1..63: active_deliveries (+2 per delivery).
+    private let state = Atomic<UInt64>(0)
 
     init(token: UInt64, context: UnsafeMutableRawPointer?, callback: rexc_event_fn, drop: rexc_drop_fn?) {
       self.token = token
@@ -555,28 +748,39 @@ public final class RexcEventDispatcher: @unchecked Sendable {
       self.drop = drop
     }
 
+    @usableFromInline
     func deliver(_ bytes: UnsafeMutablePointer<UInt8>?, _ count: Int) {
-      let starts = state.withLock { () -> Bool in
-        if removed { return false }
-        running += 1
-        return true
+      var prev = state.load(ordering: .acquiring)
+      while true {
+        if prev & 1 != 0 { return }
+        let (exchanged, original) = state.compareExchange(
+          expected: prev,
+          desired: prev &+ 2,
+          ordering: .acquiring
+        )
+        if exchanged { break }
+        prev = original
       }
-      guard starts else { return }
       callback(context, bytes, count)
-      let dropsNow = state.withLock { () -> Bool in
-        running -= 1
-        return removed && running == 0
-      }
-      if dropsNow { drop?(context) }
+      let old = state.subtract(2, ordering: .releasing).oldValue
+      if old == 3 { drop?(context) }
     }
 
     /// Marks the listener removed; drops its context now, or after the deliveries running now end.
     func remove() {
-      let dropsNow = state.withLock { () -> Bool in
-        removed = true
-        return running == 0
-      }
-      if dropsNow { drop?(context) }
+      let old = state.bitwiseOr(1, ordering: .acquiringAndReleasing).oldValue
+      if old == 0 { drop?(context) }
+    }
+  }
+
+  @usableFromInline
+  final class _Snapshot: @unchecked Sendable {
+    @usableFromInline let byName: [String: [Subscriber]]
+    @usableFromInline let bySlot: [[Subscriber]]
+
+    init(byName: [String: [Subscriber]], bySlot: [[Subscriber]]) {
+      self.byName = byName
+      self.bySlot = bySlot
     }
   }
 
@@ -598,9 +802,15 @@ public final class RexcEventDispatcher: @unchecked Sendable {
   private var counts: [String: Counts] = [:]
   private var nextToken: UInt64 = 1
   private weak var owner: (any RexcModule)?
+  @usableFromInline let hasRustSubscribers = Atomic<Int>(0)
+  @usableFromInline let snapshotPtr = Atomic<UnsafeMutableRawPointer?>(nil)
+  private var retiredSnapshots: [_Snapshot] = []
+  private var eventSlots: [String: Int] = [:]
+  private var slotNames: [String] = []
 
   #if canImport(ExpoModulesCore)
   /// The dispatcher of the Expo adapter that is bound to the current JavaScript runtime, if any.
+  @usableFromInline let hasJavaScriptSink = Atomic<Bool>(false)
   var javaScriptSink: AnyObject?
   let javaScriptSinkLock = NSLock()
   #endif
@@ -609,8 +819,34 @@ public final class RexcEventDispatcher: @unchecked Sendable {
     self.module = module
   }
 
+  deinit {
+    if let ptr = snapshotPtr.load(ordering: .relaxed) {
+      Unmanaged<_Snapshot>.fromOpaque(ptr).release()
+    }
+  }
+
   func attach(owner: any RexcModule) {
-    lock.withLock { self.owner = owner }
+    lock.withLock {
+      self.owner = owner
+      for member in type(of: owner)._rexcVTable.members where member.kind == Int32(REXC_MEMBER_EVENT) {
+        if eventSlots[member.name] == nil {
+          eventSlots[member.name] = slotNames.count
+          slotNames.append(member.name)
+        }
+      }
+      if hasRustSubscribers.load(ordering: .relaxed) > 0 {
+        publishSnapshot()
+      }
+    }
+  }
+
+  private func publishSnapshot() {
+    let bySlot = slotNames.map { subscribers[$0] ?? [] }
+    let snapshot = _Snapshot(byName: subscribers, bySlot: bySlot)
+    let raw = Unmanaged.passRetained(snapshot).toOpaque()
+    if let oldPtr = snapshotPtr.exchange(raw, ordering: .releasing) {
+      retiredSnapshots.append(Unmanaged<_Snapshot>.fromOpaque(oldPtr).takeRetainedValue())
+    }
   }
 
   /// Adds a Rust listener. Returns its token for `unsubscribe`.
@@ -626,6 +862,8 @@ public final class RexcEventDispatcher: @unchecked Sendable {
       subscribers[event, default: []].append(
         Subscriber(token: token, context: context, callback: callback, drop: drop)
       )
+      hasRustSubscribers.add(1, ordering: .releasing)
+      publishSnapshot()
       change(event: event) { $0.rust += 1 }
       return token
     }
@@ -636,6 +874,8 @@ public final class RexcEventDispatcher: @unchecked Sendable {
       for (event, list) in subscribers {
         guard let index = list.firstIndex(where: { $0.token == token }) else { continue }
         let removed = subscribers[event]!.remove(at: index)
+        hasRustSubscribers.subtract(1, ordering: .releasing)
+        publishSnapshot()
         change(event: event) { $0.rust -= 1 }
         removed.remove()
         return
@@ -678,43 +918,57 @@ public final class RexcEventDispatcher: @unchecked Sendable {
   }
 
   /// Sends an encoded event to the Rust listeners, on the calling thread.
-  func deliverToRust(_ event: String, encode: (inout RexcWriter) -> Void) {
-    let targets = lock.withLock { subscribers[event] ?? [] }
+  @inlinable
+  func deliverToRust(_ event: String, slot: Int = -1, encode: (inout RexcWriter) -> Void) {
+    guard hasRustSubscribers.load(ordering: .acquiring) > 0,
+          let snapRaw = snapshotPtr.load(ordering: .acquiring) else { return }
+    let targets = Unmanaged<_Snapshot>.fromOpaque(snapRaw)._withUnsafeGuaranteedRef { snap -> [Subscriber] in
+      if slot >= 0, slot < snap.bySlot.count {
+        return snap.bySlot[slot]
+      }
+      return snap.byName[event] ?? []
+    }
     guard !targets.isEmpty else { return }
     // A platform object in the payload is lent: the caller holds it until every listener has run.
-    var writer = RexcWriter(handles: .lent)
-    encode(&writer)
-    var out = rexc_buf(ptr: nil, len: 0, cap: 0)
-    writer.finish(into: &out)
-    for subscriber in targets {
-      subscriber.deliver(out.ptr, out.len)
+    withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { scratch in
+      var writer = RexcWriter(stackScratch: scratch, handles: .lent)
+      encode(&writer)
+      writer.withBorrowedBytes { ptr, len in
+        let mutPtr = UnsafeMutablePointer(mutating: ptr)
+        for subscriber in targets {
+          subscriber.deliver(mutPtr, len)
+        }
+      }
     }
-    free(out.ptr)
   }
 
   // The emit functions of a Spec's events (`@RexcSpec`) call these.
 
   /// Sends an event without a payload to Rust and JavaScript.
-  public func _emit(_ event: String) {
-    deliverToRust(event) { _ in }
+  @inlinable
+  public func _emit(_ event: String, slot: Int = -1) {
+    deliverToRust(event, slot: slot) { _ in }
     _dispatchToJavaScript(event)
   }
 
   /// Sends an event to Rust and JavaScript. The payload is the emit function's argument, which JavaScript's dispatcher
   /// takes over: the caller handed it to the event.
-  public func _emit<Payload: RexcEncodable & _RexcJavaScriptPayload>(_ event: String, _ payload: Payload) {
-    deliverToRust(event) { payload.rexcEncode(into: &$0) }
+  @inlinable
+  public func _emit<Payload: RexcEncodable & _RexcJavaScriptPayload>(_ event: String, slot: Int = -1, _ payload: Payload) {
+    deliverToRust(event, slot: slot) { payload.rexcEncode(into: &$0) }
     _dispatchToJavaScript(event, _RexcUnchecked(payload).take())
   }
 
   /// Sends a Rust-only event (`rs`) without a payload.
-  public func _emitToRust(_ event: String) {
-    deliverToRust(event) { _ in }
+  @inlinable
+  public func _emitToRust(_ event: String, slot: Int = -1) {
+    deliverToRust(event, slot: slot) { _ in }
   }
 
   /// Sends a Rust-only event (`rs`).
-  public func _emitToRust<Payload: RexcEncodable>(_ event: String, _ payload: Payload) {
-    deliverToRust(event) { payload.rexcEncode(into: &$0) }
+  @inlinable
+  public func _emitToRust<Payload: RexcEncodable>(_ event: String, slot: Int = -1, _ payload: Payload) {
+    deliverToRust(event, slot: slot) { payload.rexcEncode(into: &$0) }
   }
 
 }
