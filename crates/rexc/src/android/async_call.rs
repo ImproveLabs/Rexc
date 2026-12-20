@@ -32,29 +32,33 @@ pub(super) unsafe extern "C" fn complete<T: Decode>(
     code: *const c_char,
     message: *const c_char,
 ) {
-    let shared = Arc::from_raw(ctx as *const Shared<T>);
-    let outcome = if ok != 0 {
-        let bytes: &[u8] = if len == 0 { &[] } else { std::slice::from_raw_parts(data, len) };
-        T::decode(&mut Reader::new(bytes))
-    } else {
-        Err(Error::new(
-            CStr::from_ptr(code).to_string_lossy().into_owned(),
-            CStr::from_ptr(message).to_string_lossy().into_owned(),
-        )
-        .with_fields(super::error_fields(data, len)))
-    };
-    let waker = {
-        let mut state = shared.state.lock().unwrap();
-        state.outcome = Some(outcome);
-        state.waker.take()
-    };
-    if let Some(waker) = waker {
-        waker.wake();
-    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let shared = Arc::from_raw(ctx as *const Shared<T>);
+        let outcome = if ok != 0 {
+            let bytes: &[u8] = if len == 0 { &[] } else { std::slice::from_raw_parts(data, len) };
+            T::decode(&mut Reader::new(bytes))
+        } else {
+            Err(Error::new(
+                CStr::from_ptr(code).to_string_lossy().into_owned(),
+                CStr::from_ptr(message).to_string_lossy().into_owned(),
+            )
+            .with_fields(super::error_fields(data, len)))
+        };
+        let waker = {
+            let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.outcome = Some(outcome);
+            state.waker.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }));
 }
 
 pub(super) unsafe extern "C" fn release<T>(ctx: *mut c_void) {
-    drop(Arc::from_raw(ctx as *const Shared<T>));
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        drop(Arc::from_raw(ctx as *const Shared<T>));
+    }));
 }
 
 /// A started async call. Await it for the result; drop it to cancel the Kotlin coroutine.

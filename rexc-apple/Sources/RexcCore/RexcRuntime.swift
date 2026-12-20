@@ -377,7 +377,7 @@ public func _rexcDirectFailed(_ error: any Error, into out: UnsafeMutablePointer
 /// The handle of a running async call, which Rust cancels when it drops the future.
 public final class RexcTaskHandle: @unchecked Sendable {
   @exclusivity(unchecked) var task: Task<Void, Never>?
-  let state = Atomic<UInt8>(0)
+  let state = Synchronization.Atomic<UInt8>(0)
 
   init() {}
 
@@ -568,13 +568,13 @@ final class _RexcInstalledSlot<T: Sendable>: @unchecked Sendable {
 @usableFromInline
 final class _RexcOverflowSlots: @unchecked Sendable {
   @usableFromInline let count: Int
-  @usableFromInline let buffer: UnsafeMutablePointer<Atomic<UnsafeMutableRawPointer?>>
+  @usableFromInline let buffer: UnsafeMutablePointer<Synchronization.Atomic<UnsafeMutableRawPointer?>>
 
   init(count: Int) {
     self.count = count
     self.buffer = .allocate(capacity: count)
     for i in 0..<count {
-      self.buffer.advanced(by: i).initialize(to: Atomic<UnsafeMutableRawPointer?>(nil))
+      self.buffer.advanced(by: i).initialize(to: Synchronization.Atomic<UnsafeMutableRawPointer?>(nil))
     }
   }
 
@@ -588,9 +588,9 @@ final class _RexcOverflowSlots: @unchecked Sendable {
 public final class RexcInstalledClosures: @unchecked Sendable {
   public let module: String
   @usableFromInline static var inlineCapacity: Int { 32 }
-  @usableFromInline let inlineSlots: UnsafeMutablePointer<Atomic<UnsafeMutableRawPointer?>>
-  @usableFromInline let overflowSlots = Atomic<UnsafeMutableRawPointer?>(nil)
-  @usableFromInline let activeReaders = Atomic<Int>(0)
+  @usableFromInline let inlineSlots: UnsafeMutablePointer<Synchronization.Atomic<UnsafeMutableRawPointer?>>
+  @usableFromInline let overflowSlots = Synchronization.Atomic<UnsafeMutableRawPointer?>(nil)
+  @usableFromInline let activeReaders = Synchronization.Atomic<Int>(0)
   private let lock = NSLock()
 
   public init(module: String) {
@@ -598,7 +598,7 @@ public final class RexcInstalledClosures: @unchecked Sendable {
     let cap = Self.inlineCapacity
     self.inlineSlots = .allocate(capacity: cap)
     for i in 0..<cap {
-      self.inlineSlots.advanced(by: i).initialize(to: Atomic<UnsafeMutableRawPointer?>(nil))
+      self.inlineSlots.advanced(by: i).initialize(to: Synchronization.Atomic<UnsafeMutableRawPointer?>(nil))
     }
   }
 
@@ -739,7 +739,7 @@ public final class RexcEventDispatcher: @unchecked Sendable {
     let callback: rexc_event_fn
     let drop: rexc_drop_fn?
     /// bit 0: removed, bits 1..63: active_deliveries (+2 per delivery).
-    private let state = Atomic<UInt64>(0)
+    private let state = Synchronization.Atomic<UInt64>(0)
 
     init(token: UInt64, context: UnsafeMutableRawPointer?, callback: rexc_event_fn, drop: rexc_drop_fn?) {
       self.token = token
@@ -802,15 +802,15 @@ public final class RexcEventDispatcher: @unchecked Sendable {
   private var counts: [String: Counts] = [:]
   private var nextToken: UInt64 = 1
   private weak var owner: (any RexcModule)?
-  @usableFromInline let hasRustSubscribers = Atomic<Int>(0)
-  @usableFromInline let snapshotPtr = Atomic<UnsafeMutableRawPointer?>(nil)
+  @usableFromInline let hasRustSubscribers = Synchronization.Atomic<Int>(0)
+  @usableFromInline let snapshotPtr = Synchronization.Atomic<UnsafeMutableRawPointer?>(nil)
   private var retiredSnapshots: [_Snapshot] = []
   private var eventSlots: [String: Int] = [:]
   private var slotNames: [String] = []
 
   #if canImport(ExpoModulesCore)
   /// The dispatcher of the Expo adapter that is bound to the current JavaScript runtime, if any.
-  @usableFromInline let hasJavaScriptSink = Atomic<Bool>(false)
+  @usableFromInline let hasJavaScriptSink = Synchronization.Atomic<Bool>(false)
   var javaScriptSink: AnyObject?
   let javaScriptSinkLock = NSLock()
   #endif

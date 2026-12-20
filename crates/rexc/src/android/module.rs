@@ -77,12 +77,16 @@ impl Module {
             data: *const u8,
             len: usize,
         ) {
-            let handler = &*(ctx as *const F);
-            let bytes = if len == 0 { &[][..] } else { std::slice::from_raw_parts(data, len) };
-            handler(T::decode(&mut Reader::new(bytes)));
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let handler = &*(ctx as *const F);
+                let bytes = if len == 0 { &[][..] } else { std::slice::from_raw_parts(data, len) };
+                handler(T::decode(&mut Reader::new(bytes)));
+            }));
         }
         unsafe extern "C" fn on_drop<F>(ctx: *mut c_void) {
-            drop(Box::from_raw(ctx as *mut F));
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                drop(Box::from_raw(ctx as *mut F));
+            }));
         }
         let ctx = Box::into_raw(Box::new(handler)) as *mut c_void;
 
