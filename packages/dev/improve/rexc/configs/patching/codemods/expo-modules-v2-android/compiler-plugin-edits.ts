@@ -1330,9 +1330,33 @@ export const COMPILER_PLUGIN_EDITS: AnchoredEdits = {
   ],
   "compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/TransportPolicy.kt": [
     {
+      kind: "class_declaration",
+      startsWith: "internal enum class ValueKind {",
+      replacements: [
+        {
+          from: "  FUNCTION,\n",
+          to:
+            "  FUNCTION,\n" +
+            "\n" +
+            "  /** Rexc: `JsOption<T>`, `OrderedMap<V>`, and `JsonValue` (buffered binary codec). */\n" +
+            "  JS_OPTION,\n" +
+            "  ORDERED_MAP,\n" +
+            "  JSON_VALUE,\n",
+        },
+      ],
+    },
+    {
       kind: "function_declaration",
       startsWith: "fun kindOf(type: IrType): ValueKind {",
       replacements: [
+        {
+          from: '      "kotlin.Pair", "kotlin.Triple" -> ValueKind.TUPLE\n',
+          to:
+            '      "kotlin.Pair", "kotlin.Triple" -> ValueKind.TUPLE\n' +
+            '      "dev.improve.rexc.JsOption" -> ValueKind.JS_OPTION\n' +
+            '      "dev.improve.rexc.OrderedMap" -> ValueKind.ORDERED_MAP\n' +
+            '      "dev.improve.rexc.JsonValue" -> ValueKind.JSON_VALUE\n',
+        },
         {
           from: "        if (FunctionTypes.isFunction(fqName)) {\n",
           to:
@@ -1342,6 +1366,32 @@ export const COMPILER_PLUGIN_EDITS: AnchoredEdits = {
         {
           from: "          owner?.hasAnnotation(Identifiers.Classes.UnionAnnotation) == true -> ValueKind.UNION\n",
           to: "          owner?.isUnionDeclaration() == true -> ValueKind.UNION\n",
+        },
+      ],
+    },
+    {
+      kind: "function_declaration",
+      startsWith: "private fun isPassthrough(kind: ValueKind, type: IrType): Boolean =",
+      replacements: [
+        {
+          from: "      ValueKind.FUNCTION,\n",
+          to:
+            "      ValueKind.FUNCTION,\n" +
+            "      ValueKind.JS_OPTION, ValueKind.ORDERED_MAP, ValueKind.JSON_VALUE,\n",
+        },
+      ],
+    },
+    {
+      kind: "function_declaration",
+      startsWith: "fun canBuffer(kind: ValueKind, type: IrType, allowDynamic: Boolean = false): Boolean =",
+      replacements: [
+        {
+          from: "      ValueKind.ENUM,\n",
+          to: "      ValueKind.ENUM, ValueKind.JSON_VALUE,\n",
+        },
+        {
+          from: "      ValueKind.RECORD,\n",
+          to: "      ValueKind.RECORD, ValueKind.JS_OPTION, ValueKind.ORDERED_MAP,\n",
         },
       ],
     },
@@ -1359,6 +1409,12 @@ export const COMPILER_PLUGIN_EDITS: AnchoredEdits = {
       kind: "function_declaration",
       startsWith: "private fun jniType(kind: ValueKind, type: IrType): IrType =",
       replacements: [
+        {
+          from: "      ValueKind.SHARED_OBJECT,\n",
+          to:
+            "      ValueKind.SHARED_OBJECT,\n" +
+            "      ValueKind.JS_OPTION, ValueKind.ORDERED_MAP, ValueKind.JSON_VALUE,\n",
+        },
         {
           from: "      ValueKind.FUNCTION -> symbols.classes.javaScriptFunction.owner.defaultType.makeNullable()\n",
           to:
@@ -1812,8 +1868,27 @@ export const COMPILER_PLUGIN_EDITS: AnchoredEdits = {
             "\n",
         },
         {
+          from: "      \"kotlin.Pair\" -> (type.classOrNull ?: unsupported(type)) to \"PairConverterFactory\"\n",
+          to:
+            "      \"kotlin.Pair\" -> (type.classOrNull ?: unsupported(type)) to \"PairConverterFactory\"\n" +
+            "      \"dev.improve.rexc.JsOption\" -> (type.classOrNull ?: unsupported(type)) to \"JsOptionConverterFactory\"\n" +
+            "      \"dev.improve.rexc.OrderedMap\" -> (type.classOrNull ?: unsupported(type)) to \"OrderedMapConverterFactory\"\n",
+        },
+        {
           from: '      owner.hasAnnotation(Identifiers.FqNames.UNION_ANNOTATION) -> "UnionConverterFactory"\n',
           to: '      owner.isUnionDeclaration() -> "UnionConverterFactory"\n',
+        },
+      ],
+    },
+    {
+      kind: "property_declaration",
+      startsWith: "private val LEAF_CONVERTERS: Map<String, String> = mapOf(",
+      replacements: [
+        {
+          from: '  "io.github.expo.modules.v2.jsi.JavaScriptObject" to "jsObjectConverter",\n',
+          to:
+            '  "io.github.expo.modules.v2.jsi.JavaScriptObject" to "jsObjectConverter",\n' +
+            '  "dev.improve.rexc.JsonValue" to "jsonValueConverter",\n',
         },
       ],
     },

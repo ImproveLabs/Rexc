@@ -953,6 +953,57 @@ export const API_EDITS: AnchoredEdits = {
       ],
     },
   ],
+  "api/src/main/kotlin/io/github/expo/modules/v2/types/TypeConverterRegistry.kt": [
+    {
+      replacements: [
+        {
+          from: "import io.github.expo.modules.v2.SharedObject\n",
+          to:
+            "import dev.improve.rexc.JsOption\n" +
+            "import dev.improve.rexc.JsonValue\n" +
+            "import dev.improve.rexc.OrderedMap\n" +
+            "import io.github.expo.modules.v2.SharedObject\n",
+        },
+        {
+          from: "import io.github.expo.modules.v2.converters.ListConverterFactory\n",
+          to:
+            "import io.github.expo.modules.v2.converters.JsOptionConverterFactory\n" +
+            "import io.github.expo.modules.v2.converters.ListConverterFactory\n",
+        },
+        {
+          from: "import io.github.expo.modules.v2.converters.MapConverterFactory\n",
+          to:
+            "import io.github.expo.modules.v2.converters.MapConverterFactory\n" +
+            "import io.github.expo.modules.v2.converters.OrderedMapConverterFactory\n",
+        },
+        {
+          from: "import io.github.expo.modules.v2.converters.jsValueConverter\n",
+          to:
+            "import io.github.expo.modules.v2.converters.jsValueConverter\n" +
+            "import io.github.expo.modules.v2.converters.jsonValueConverter\n",
+        },
+      ],
+    },
+    {
+      kind: "object_declaration",
+      startsWith: "object TypeConverterRegistry {",
+      replacements: [
+        {
+          from: "      put(JavaScriptObject::class.java, leaf(jsObjectConverter(false), jsObjectConverter(true)))\n",
+          to:
+            "      put(JavaScriptObject::class.java, leaf(jsObjectConverter(false), jsObjectConverter(true)))\n" +
+            "      put(JsonValue::class.java, leaf(jsonValueConverter(false), jsonValueConverter(true)))\n",
+        },
+        {
+          from: "    List::class.java.isAssignableFrom(jClass) -> ListConverterFactory\n",
+          to:
+            "    JsOption::class.java.isAssignableFrom(jClass) -> JsOptionConverterFactory\n" +
+            "    OrderedMap::class.java.isAssignableFrom(jClass) -> OrderedMapConverterFactory\n" +
+            "    List::class.java.isAssignableFrom(jClass) -> ListConverterFactory\n",
+        },
+      ],
+    },
+  ],
   "api/src/test/kotlin/io/github/expo/modules/v2/modules/GeneratedModuleTest.kt": [
     {
       kind: "function_declaration",

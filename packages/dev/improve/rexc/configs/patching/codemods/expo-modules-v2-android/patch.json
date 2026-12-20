@@ -98,6 +98,10 @@
       "language": "kotlin"
     },
     {
+      "path": "api/src/main/kotlin/io/github/expo/modules/v2/types/TypeConverterRegistry.kt",
+      "language": "kotlin"
+    },
+    {
       "path": "api/src/main/kotlin/io/github/expo/modules/v2/types/TypeDescriptor.kt",
       "language": "kotlin"
     },

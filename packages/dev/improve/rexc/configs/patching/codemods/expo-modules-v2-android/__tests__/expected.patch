@@ -825,6 +825,54 @@ index 712fac2..aa37a7c 100644
        )
      } catch (overflow: BufferOverflowException) {
        throw IllegalArgumentException(
+diff --git a/api/src/main/kotlin/io/github/expo/modules/v2/types/TypeConverterRegistry.kt b/api/src/main/kotlin/io/github/expo/modules/v2/types/TypeConverterRegistry.kt
+index 8490c51..c5dfd44 100644
+--- a/api/src/main/kotlin/io/github/expo/modules/v2/types/TypeConverterRegistry.kt
++++ b/api/src/main/kotlin/io/github/expo/modules/v2/types/TypeConverterRegistry.kt
+@@ -1,13 +1,18 @@
+ package io.github.expo.modules.v2.types
+ 
++import dev.improve.rexc.JsOption
++import dev.improve.rexc.JsonValue
++import dev.improve.rexc.OrderedMap
+ import io.github.expo.modules.v2.SharedObject
+ import io.github.expo.modules.v2.SharedRef
+ import io.github.expo.modules.v2.TypedArray
+ import io.github.expo.modules.v2.converters.ArrayConverterFactory
+ import io.github.expo.modules.v2.converters.CollectionConverterFactory
+ import io.github.expo.modules.v2.converters.EnumConverterFactory
++import io.github.expo.modules.v2.converters.JsOptionConverterFactory
+ import io.github.expo.modules.v2.converters.ListConverterFactory
+ import io.github.expo.modules.v2.converters.MapConverterFactory
++import io.github.expo.modules.v2.converters.OrderedMapConverterFactory
+ import io.github.expo.modules.v2.converters.PairConverterFactory
+ import io.github.expo.modules.v2.converters.RecordConverterFactory
+ import io.github.expo.modules.v2.converters.SetConverterFactory
+@@ -27,6 +32,7 @@ import io.github.expo.modules.v2.converters.dynamicConverter
+ import io.github.expo.modules.v2.converters.fileConverter
+ import io.github.expo.modules.v2.converters.jsObjectConverter
+ import io.github.expo.modules.v2.converters.jsValueConverter
++import io.github.expo.modules.v2.converters.jsonValueConverter
+ import io.github.expo.modules.v2.converters.kotlinUuidConverter
+ import io.github.expo.modules.v2.converters.pathConverter
+ import io.github.expo.modules.v2.converters.stringConverter
+@@ -77,6 +83,7 @@ object TypeConverterRegistry {
+       put(Any::class.java, leaf(dynamicConverter(false), dynamicConverter(true)))
+       put(JavaScriptValue::class.java, leaf(jsValueConverter(false), jsValueConverter(true)))
+       put(JavaScriptObject::class.java, leaf(jsObjectConverter(false), jsObjectConverter(true)))
++      put(JsonValue::class.java, leaf(jsonValueConverter(false), jsonValueConverter(true)))
+       put(Duration::class.java, leaf(durationConverter(false), durationConverter(true)))
+       put(File::class.java, leaf(fileConverter(false), fileConverter(true)))
+       put(URL::class.java, leaf(urlConverter(false), urlConverter(true)))
+@@ -144,6 +151,8 @@ object TypeConverterRegistry {
+ 
+   private fun parametrizedFactoryFor(jClass: Class<*>): ParametrizedConverterFactory = when {
+     SharedRef::class.java.isAssignableFrom(jClass) -> SharedRefConverterFactory
++    JsOption::class.java.isAssignableFrom(jClass) -> JsOptionConverterFactory
++    OrderedMap::class.java.isAssignableFrom(jClass) -> OrderedMapConverterFactory
+     List::class.java.isAssignableFrom(jClass) -> ListConverterFactory
+     Map::class.java.isAssignableFrom(jClass) -> MapConverterFactory
+     Set::class.java.isAssignableFrom(jClass) -> SetConverterFactory
 diff --git a/api/src/main/kotlin/io/github/expo/modules/v2/types/TypeDescriptor.kt b/api/src/main/kotlin/io/github/expo/modules/v2/types/TypeDescriptor.kt
 index 3bdaefa..2f12d42 100644
 --- a/api/src/main/kotlin/io/github/expo/modules/v2/types/TypeDescriptor.kt
@@ -2086,12 +2134,28 @@ index d3aa77c..3b4e31a 100644
      val builderEvent: IrSimpleFunctionSymbol by lazy {
        classes.moduleBuilder.functions.single { it.owner.name == Identifiers.Names.EVENT }
 diff --git a/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/TransportPolicy.kt b/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/TransportPolicy.kt
-index f071811..94130ac 100644
+index f071811..640488a 100644
 --- a/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/TransportPolicy.kt
 +++ b/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/TransportPolicy.kt
-@@ -187,12 +187,13 @@ internal class TransportPolicy(context: IrPluginContext, private val symbols: Sy
+@@ -90,6 +90,11 @@ internal enum class ValueKind {
+    * stands for. It only crosses inbound.
+    */
+   FUNCTION,
++
++  /** Rexc: `JsOption<T>`, `OrderedMap<V>`, and `JsonValue` (buffered binary codec). */
++  JS_OPTION,
++  ORDERED_MAP,
++  JSON_VALUE,
+ }
+ 
+ internal enum class Crossing {
+@@ -186,13 +191,17 @@ internal class TransportPolicy(context: IrPluginContext, private val symbols: Sy
+       "kotlin.collections.Collection", "kotlin.collections.MutableCollection" -> ValueKind.COLLECTION
        "kotlin.Array" -> ValueKind.ARRAY
        "kotlin.Pair", "kotlin.Triple" -> ValueKind.TUPLE
++      "dev.improve.rexc.JsOption" -> ValueKind.JS_OPTION
++      "dev.improve.rexc.OrderedMap" -> ValueKind.ORDERED_MAP
++      "dev.improve.rexc.JsonValue" -> ValueKind.JSON_VALUE
        else -> {
 -        if (FunctionTypes.isFunction(fqName)) {
 +        // A lambda type, or a closure `fun interface` (FunctionTypes.sam), which crosses as one.
@@ -2105,7 +2169,33 @@ index f071811..94130ac 100644
            owner?.hasAnnotation(Identifiers.Classes.RecordAnnotation) == true -> ValueKind.RECORD
            owner?.isSubclassOf(symbols.classes.typedArray.owner) == true -> ValueKind.TYPED_ARRAY
            owner?.isSubclassOf(symbols.classes.sharedObject.owner) == true -> ValueKind.SHARED_OBJECT
-@@ -268,7 +269,7 @@ internal class TransportPolicy(context: IrPluginContext, private val symbols: Sy
+@@ -227,6 +236,7 @@ internal class TransportPolicy(context: IrPluginContext, private val symbols: Sy
+       ValueKind.TYPED_ARRAY,
+       // The lambda wraps the JavaScript function it is handed.
+       ValueKind.FUNCTION,
++      ValueKind.JS_OPTION, ValueKind.ORDERED_MAP, ValueKind.JSON_VALUE,
+         -> false
+     }
+ 
+@@ -243,7 +253,7 @@ internal class TransportPolicy(context: IrPluginContext, private val symbols: Sy
+         -> false
+       ValueKind.CONVERTED_TO_DOUBLE, ValueKind.INT_ENUM -> type.isMarkedNullable()
+       ValueKind.BOXED_SCALAR, ValueKind.STRING, ValueKind.PRIMITIVE_ARRAY, ValueKind.CONVERTED_TO_STRING,
+-      ValueKind.ENUM,
++      ValueKind.ENUM, ValueKind.JSON_VALUE,
+         -> true
+       // An Int bridge rides a register-width slot unless it is nullable, like an Int-backed enum.
+       ValueKind.UNION ->
+@@ -253,7 +263,7 @@ internal class TransportPolicy(context: IrPluginContext, private val symbols: Sy
+           isBufferSafe(type, mutableSetOf(), allowDynamic)
+         }
+       ValueKind.LIST, ValueKind.MAP, ValueKind.SET, ValueKind.COLLECTION, ValueKind.ARRAY, ValueKind.TUPLE,
+-      ValueKind.RECORD,
++      ValueKind.RECORD, ValueKind.JS_OPTION, ValueKind.ORDERED_MAP,
+         ->
+         isBufferSafe(
+           type,
+@@ -268,7 +278,7 @@ internal class TransportPolicy(context: IrPluginContext, private val symbols: Sy
    private fun prefersBuffer(kind: ValueKind, crossing: Crossing): Boolean =
      when (kind) {
        ValueKind.PRIMITIVE_ARRAY -> false
@@ -2114,7 +2204,15 @@ index f071811..94130ac 100644
        else -> true
      }
  
-@@ -411,7 +412,8 @@ internal class TransportPolicy(context: IrPluginContext, private val symbols: Sy
+@@ -401,6 +411,7 @@ internal class TransportPolicy(context: IrPluginContext, private val symbols: Sy
+       ValueKind.UNBOXED_SCALAR, ValueKind.UNIT -> type
+       ValueKind.BOXED_SCALAR, ValueKind.STRING, ValueKind.PRIMITIVE_ARRAY, ValueKind.JS_HANDLE,
+       ValueKind.SHARED_OBJECT,
++      ValueKind.JS_OPTION, ValueKind.ORDERED_MAP, ValueKind.JSON_VALUE,
+         -> type.makeNullable()
+ 
+       ValueKind.DYNAMIC -> irBuiltIns.anyType.makeNullable()
+@@ -411,7 +422,8 @@ internal class TransportPolicy(context: IrPluginContext, private val symbols: Sy
        ValueKind.INT_ENUM ->
          if (type.isMarkedNullable()) irBuiltIns.intType.makeNullable() else irBuiltIns.intType
        ValueKind.TYPED_ARRAY -> symbols.classes.javaScriptObject.owner.defaultType.makeNullable()
@@ -2124,7 +2222,7 @@ index f071811..94130ac 100644
        ValueKind.LIST, ValueKind.SET, ValueKind.COLLECTION, ValueKind.ARRAY, ValueKind.TUPLE ->
          irBuiltIns.listClass.typeWith(irBuiltIns.anyType.makeNullable()).makeNullable()
  
-@@ -465,6 +467,7 @@ internal class TransportPolicy(context: IrPluginContext, private val symbols: Sy
+@@ -465,6 +477,7 @@ internal class TransportPolicy(context: IrPluginContext, private val symbols: Sy
    /** Whether [type] is a lambda type, or holds one anywhere among its type arguments. */
    fun containsFunction(type: IrType): Boolean =
      type.classOrNull?.owner?.kotlinFqName?.asString()?.let(FunctionTypes::isFunction) == true ||
@@ -2133,7 +2231,7 @@ index f071811..94130ac 100644
  
    private fun unsupported(type: IrType): Nothing =
 diff --git a/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/TypeDescriptorPoet.kt b/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/TypeDescriptorPoet.kt
-index 7231f44..52c8095 100644
+index 7231f44..e7f0c43 100644
 --- a/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/TypeDescriptorPoet.kt
 +++ b/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/TypeDescriptorPoet.kt
 @@ -31,11 +31,27 @@ import org.jetbrains.kotlin.ir.util.defaultType
@@ -2561,7 +2659,16 @@ index 7231f44..52c8095 100644
    private fun containerDescriptor(
      type: IrSimpleType,
      isNullable: Boolean,
-@@ -352,7 +746,7 @@ class TypeDescriptorPoet(
+@@ -226,6 +620,8 @@ class TypeDescriptorPoet(
+       "kotlin.collections.Map", "kotlin.collections.MutableMap" ->
+         irBuiltIns.mapClass to "MapConverterFactory"
+       "kotlin.Pair" -> (type.classOrNull ?: unsupported(type)) to "PairConverterFactory"
++      "dev.improve.rexc.JsOption" -> (type.classOrNull ?: unsupported(type)) to "JsOptionConverterFactory"
++      "dev.improve.rexc.OrderedMap" -> (type.classOrNull ?: unsupported(type)) to "OrderedMapConverterFactory"
+       "kotlin.Triple" -> (type.classOrNull ?: unsupported(type)) to "TripleConverterFactory"
+       // Only as what a lambda returns, where the runtime reads the type it resolves with.
+       Identifiers.FqNames.PROMISE.asString() ->
+@@ -352,7 +748,7 @@ class TypeDescriptorPoet(
        owner.kind == ClassKind.ENUM_CLASS -> "EnumConverterFactory"
        // The annotation, not the `Union` supertype: a union's variants inherit that, and a variant
        // that is a record converts as the record.
@@ -2570,6 +2677,14 @@ index 7231f44..52c8095 100644
        owner.isSubclassOf(symbols.classes.recordInterface.owner) -> "RecordConverterFactory"
        // The registry has nothing for it either. Saying so here keeps the registry - and with it
        // every converter - out of reach of generated code.
+@@ -410,6 +806,7 @@ private val LEAF_CONVERTERS: Map<String, String> = mapOf(
+   "android.net.Uri" to "androidUriConverter",
+   "io.github.expo.modules.v2.jsi.JavaScriptValue" to "jsValueConverter",
+   "io.github.expo.modules.v2.jsi.JavaScriptObject" to "jsObjectConverter",
++  "dev.improve.rexc.JsonValue" to "jsonValueConverter",
+ )
+ 
+ private fun IrType.mentionsTypeParameter(): Boolean {
 diff --git a/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/UnionCodecIrTransformer.kt b/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/UnionCodecIrTransformer.kt
 index 484081f..0b484fd 100644
 --- a/compiler-plugin/src/io/github/expo/modules/v2/compiler/ir/UnionCodecIrTransformer.kt
