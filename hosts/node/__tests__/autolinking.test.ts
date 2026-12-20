@@ -899,7 +899,11 @@ describe("codegen --all", () => {
       rmSync(log, { force: true });
       return lines.map((line) => {
         const [cwd, ...words] = line.split(" ");
-        return words.flatMap((word, i) => (words[i - 1] === "--manifest-path" ? [realpathSync(dirname(resolve(cwd!, word)))] : []));
+        return words.flatMap((word, i) =>
+          words[i - 1] === "--manifest-path" || words[i - 1] === "--declared-manifest"
+            ? [realpathSync(dirname(resolve(cwd!, word)))]
+            : [],
+        );
       });
     };
     const metadataRuns = () => {
@@ -917,11 +921,11 @@ describe("codegen --all", () => {
     metadataRuns();
     const clean = rexc("check", "--all", "--project", ".");
     expect(clean.status, clean.stderr).toBe(0);
-    // One rexc-codegen for the named crates and one for those found in the workspace; cargo metadata runs once to
-    // find them and once in each rexc-codegen, as every crate is in one workspace.
+    // One batched rexc-codegen for both named crates and those found in the workspace; cargo metadata runs once to
+    // find them and once in rexc-codegen, as every crate is in one workspace.
     const processes = runs();
-    expect(processes).toHaveLength(2);
-    expect(metadataRuns()).toBe(3);
+    expect(processes).toHaveLength(1);
+    expect(metadataRuns()).toBe(2);
     const checked = processes.flat();
     // The module crate is also in link.crates and in the workspace: it is checked once.
     expect(checked.filter((dir) => dir.endsWith("/alpha"))).toHaveLength(1);
