@@ -5,7 +5,9 @@
   "imports": {
     "#build-apple-job": "./build-apple-job.ts",
     "#build-codegen-job": "./build-codegen-job.ts",
+    "#publish-crates-job": "./publish-crates-job.ts",
     "#publish-job": "./publish-job.ts",
+    "#publish-maven-central-job": "./publish-maven-central-job.ts",
     "#stage-job": "./stage-job.ts",
     "#workspace-steps": "./workspace-steps.ts"
   },

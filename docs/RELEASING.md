@@ -1,44 +1,56 @@
 # Releasing
 
-Rexc publishes `@improvelabs/rexc` and its five platform packages (`@improvelabs/rexc-<os>-<cpu>`) to npm when the
-`production` branch is updated. The version is always the one in `hosts/node/package.json` on that commit.
+Rexc publishes to **npm**, **Maven Central**, and **crates.io** when the `production` branch is updated:
+
+- **npm**: `@improvelabs/rexc` and its five platform packages (`@improvelabs/rexc-<os>-<cpu>`), versioned from `hosts/node/package.json`.
+- **Maven Central**: `dev.improve.rexc` (`expo-modules-v2-gradle-plugin`, `expo-modules-v2-react` + `-cpp.zip`, and `expo-modules-v2-compiler-plugin` for every Kotlin version in `gradle/kotlin-versions.txt`), versioned from `repos.gen/expo-modules-v2-android/gradle/libs.versions.toml`.
+- **crates.io**: `rexc-decl`, `rexc-buffer`, `rexc-macros`, `rexc-codegen`, and `rexc` (published in dependency order), each versioned from `crates/<name>/Cargo.toml`.
+
+Versions already present on each registry are skipped, so bumping one registry does not re-publish the others.
 
 ## Ship a release
 
-1. On `main`, bump `hosts/node/package.json` (and lockfile if needed) and merge as usual.
+1. On `main`, bump the version(s) you are releasing (`hosts/node/package.json`, `crates/*/Cargo.toml`, and/or `packages/dev/improve/rexc/configs/patching/codemods/expo-modules-v2-android/build-edits.ts` + `expo-modules-core-59.patch` + `DEFAULT_MAVEN_VERSION` in `RexcAutolinkingSettingsPlugin.groovy`) and merge as usual.
 2. Push that commit to the release branch:
 
    ```sh
    git push origin main:production
    ```
 
-The [Release workflow](../.github/workflows/release.yml) builds native artifacts, stages packages, runs verification,
-publishes any package that is not already on npm at that version, then creates and pushes the git tag `v<version>` at
-the same commit (if the tag does not exist yet). A push that does not change the version publishes nothing and
-succeeds.
+The [Release workflow](../.github/workflows/release.yml) runs on `production`, skips anything already published,
+publishes any new versions, and tags `v<npm-version>` once npm is live.
 
 The workflow is generated: edit its TypeScript source,
 [`release.wac.ts`](../packages/dev/improve/rexc/configs/github/workflows/release.wac.ts) and its job modules, and
 `vp install` (or `vpx wac-fest generate`) writes `.github/workflows/release.yml`. Commit both. The steps it shares
 with other ImproveLabs repositories come from [wac-fest](https://github.com/ImproveLabs/wac-fest).
 
-To exercise the build and verification without publishing, run **Release** from the Actions tab with
+To exercise the npm build and verification without publishing, run **Release** from the Actions tab with
 **workflow_dispatch** (always a dry run).
 
 ## One-time setup
 
-- In GitHub, configure the **`npm`** environment on ImproveLabs/Rex so only the **`production`** branch can deploy to
-  it.
-- On npmjs.com, register trusted publishing for each package (OIDC), for example:
+### npm (environment: `npm`, restricted to `production`)
+- Register trusted publishing (OIDC, no `NPM_TOKEN`) for each package on npmjs.com:
 
   ```sh
-  npm trust github @improvelabs/rexc --repo ImproveLabs/Rex --file release.yml --env npm --allow-publish
-  npm trust github @improvelabs/rexc-darwin-arm64 --repo ImproveLabs/Rex --file release.yml --env npm --allow-publish
-  npm trust github @improvelabs/rexc-darwin-x64 --repo ImproveLabs/Rex --file release.yml --env npm --allow-publish
-  npm trust github @improvelabs/rexc-linux-arm64 --repo ImproveLabs/Rex --file release.yml --env npm --allow-publish
-  npm trust github @improvelabs/rexc-linux-x64 --repo ImproveLabs/Rex --file release.yml --env npm --allow-publish
-  npm trust github @improvelabs/rexc-win32-x64 --repo ImproveLabs/Rex --file release.yml --env npm --allow-publish
+  npm trust github @improvelabs/rexc --repo ImproveLabs/Rexc --file release.yml --env npm --allow-publish
+  npm trust github @improvelabs/rexc-darwin-arm64 --repo ImproveLabs/Rexc --file release.yml --env npm --allow-publish
+  npm trust github @improvelabs/rexc-darwin-x64 --repo ImproveLabs/Rexc --file release.yml --env npm --allow-publish
+  npm trust github @improvelabs/rexc-linux-arm64 --repo ImproveLabs/Rexc --file release.yml --env npm --allow-publish
+  npm trust github @improvelabs/rexc-linux-x64 --repo ImproveLabs/Rexc --file release.yml --env npm --allow-publish
+  npm trust github @improvelabs/rexc-win32-x64 --repo ImproveLabs/Rexc --file release.yml --env npm --allow-publish
   ```
 
-The workflow uses npm trusted publishing (no `NPM_TOKEN`). The publish job requires npm **11.5.1** or newer and refuses
-to run unless the `production` commit is an ancestor of `origin/main`.
+### Maven Central (environment: `maven-central`, restricted to `production`)
+- Environment secrets on `ImproveLabs/Rexc`:
+  - `SIGNING_KEY_ID`, `SIGNING_PASSWORD`, `GPG_KEY_CONTENTS` (the GPG signing key published to `keyserver.ubuntu.com`)
+  - `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD` (Sonatype Central Portal user token from Account → View Account → Generate User Token)
+
+### crates.io (environment: `crates-io`, restricted to `production`)
+- Register trusted publishing (OIDC via `rust-lang/crates-io-auth-action@v1`, no `CARGO_REGISTRY_TOKEN`) on crates.io
+  for each crate (`rexc-decl`, `rexc-buffer`, `rexc-macros`, `rexc-codegen`, `rexc`):
+  - Owner: `ImproveLabs`
+  - Repository: `Rexc`
+  - Workflow filename: `release.yml`
+  - Environment: `crates-io`

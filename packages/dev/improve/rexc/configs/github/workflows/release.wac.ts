@@ -1,7 +1,9 @@
 import { defineWorkflow } from "wac-fest";
 import { buildAppleJob } from "#build-apple-job";
 import { buildCodegenJob } from "#build-codegen-job";
+import { publishCratesJob } from "#publish-crates-job";
 import { publishJob } from "#publish-job";
+import { publishMavenCentralJob } from "#publish-maven-central-job";
 import { stageJob } from "#stage-job";
 
 /**
@@ -18,5 +20,7 @@ export const releaseWorkflow = defineWorkflow("release", {
     "build-apple": buildAppleJob,
     stage: stageJob,
     publish: publishJob,
+    "publish-maven-central": publishMavenCentralJob,
+    "publish-crates": publishCratesJob,
   },
 });

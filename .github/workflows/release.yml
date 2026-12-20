@@ -317,3 +317,238 @@ jobs:
             echo "::error::@improvelabs/rexc@${main_version} is not on npm after publish"
             exit 1
           fi
+  publish-maven-central:
+    name: Publish to Maven Central
+    if: github.event_name == 'push' && github.ref == 'refs/heads/production'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: maven-central
+    env:
+      GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false -Dkotlin.incremental=false'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+          fetch-depth: 0
+      - name: Set up Vite+
+        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28
+        with:
+          run-install: false
+      - name: Install the workspace and patch the upstream repositories
+        run: vp install --frozen-lockfile
+      - name: Require commit on main
+        run: |
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Release commit $GITHUB_SHA is not contained in origin/main."
+            exit 1
+          fi
+      - name: Check which artifacts are missing on Maven Central
+        id: check
+        run: |
+          set -euo pipefail
+          TOML="repos.gen/expo-modules-v2-android/gradle/libs.versions.toml"
+          KOTLIN_VERSIONS="repos.gen/expo-modules-v2-android/gradle/kotlin-versions.txt"
+          BASE="https://repo1.maven.org/maven2/dev/improve/rexc"
+
+          v2_ver="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["versions"]["expo-modules-v2"])' "$TOML")"
+          cp_ver="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["versions"]["compiler-plugin"])' "$TOML")"
+          if [ -z "$v2_ver" ] || [ -z "$cp_ver" ]; then
+            echo "::error::Could not read expo-modules-v2 or compiler-plugin version from $TOML"
+            exit 1
+          fi
+
+          exists_on_central() {
+            local code
+            code="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/$1")"
+            case "$code" in
+              200) return 0 ;;
+              404) return 1 ;;
+              *)
+                echo "::error::Unexpected HTTP $code checking $BASE/$1"
+                exit 1
+                ;;
+            esac
+          }
+
+          needs_universal=false
+          for p in \
+            "expo-modules-v2-gradle-plugin/$v2_ver/expo-modules-v2-gradle-plugin-$v2_ver.jar" \
+            "expo-modules-v2-react/$v2_ver/expo-modules-v2-react-$v2_ver.aar" \
+            "expo-modules-v2-react/$v2_ver/expo-modules-v2-react-$v2_ver-cpp.zip"; do
+            if ! exists_on_central "$p"; then
+              echo "Missing: $p"
+              needs_universal=true
+            fi
+          done
+
+          missing_kotlin=()
+          while IFS= read -r kv; do
+            [ -z "$kv" ] && continue
+            p="expo-modules-v2-compiler-plugin/$cp_ver-$kv/expo-modules-v2-compiler-plugin-$cp_ver-$kv.jar"
+            if ! exists_on_central "$p"; then
+              echo "Missing: $p"
+              missing_kotlin+=("$kv")
+            fi
+          done < "$KOTLIN_VERSIONS"
+
+          has_missing=false
+          if [ "$needs_universal" = true ] || [ "${#missing_kotlin[@]}" -gt 0 ]; then
+            has_missing=true
+          fi
+
+          {
+            echo "v2_ver=$v2_ver"
+            echo "cp_ver=$cp_ver"
+            echo "needs_universal=$needs_universal"
+            echo "missing_kotlin=$(IFS=' '; echo "${missing_kotlin[*]}")"
+            echo "has_missing=$has_missing"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$has_missing" = false ]; then
+            echo "All dev.improve.rexc artifacts ($v2_ver / compiler-plugin $cp_ver) are already on Maven Central."
+          fi
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: '17'
+        if: steps.check.outputs.has_missing == 'true'
+      - name: Setup Android SDK & NDK
+        if: steps.check.outputs.needs_universal == 'true'
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - name: Install NDK 27.1.12297006
+        if: steps.check.outputs.needs_universal == 'true'
+        run: sdkmanager "platforms;android-36" "ndk;27.1.12297006" "cmake;3.22.1"
+      - name: Build, sign, and stage missing artifacts
+        if: steps.check.outputs.has_missing == 'true'
+        env:
+          ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.SIGNING_KEY_ID }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.GPG_KEY_CONTENTS }}
+          NEEDS_UNIVERSAL: ${{ steps.check.outputs.needs_universal }}
+          MISSING_KOTLIN: ${{ steps.check.outputs.missing_kotlin }}
+        run: |
+          set -euo pipefail
+          BUNDLE="repos.gen/expo-modules-v2-android/build/central-bundle"
+          rm -rf "$BUNDLE"
+
+          if [ "$NEEDS_UNIVERSAL" = true ]; then
+            echo "=== Staging :gradle-plugin and :react ==="
+            ./gradlew -PskipHermesEnvBuild \
+              :gradle-plugin:publishAllPublicationsToCentralBundleRepository \
+              :react:publishAllPublicationsToCentralBundleRepository
+          fi
+
+          for kv in $MISSING_KOTLIN; do
+            echo "=== Staging :compiler-plugin for Kotlin $kv ==="
+            ./gradlew -PkotlinVersion="$kv" -PskipHermesEnvBuild -PskipDesktopNative -PskipReact \
+              :compiler-plugin:publishAllPublicationsToCentralBundleRepository
+          done
+
+          bad="$(find "$BUNDLE" -type f ! -path "$BUNDLE/dev/improve/rexc/*")"
+          if [ -n "$bad" ]; then
+            echo "::error::Unexpected files outside dev/improve/rexc in bundle:"
+            echo "$bad"
+            exit 1
+          fi
+      - name: Upload deployment to Maven Central
+        if: steps.check.outputs.has_missing == 'true'
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          V2_VER: ${{ steps.check.outputs.v2_ver }}
+        run: |
+          repos.gen/expo-modules-v2-android/scripts/publish-to-maven-central.sh \
+            repos.gen/expo-modules-v2-android/build/central-bundle \
+            "dev.improve.rexc-$V2_VER"
+  publish-crates:
+    name: Publish to crates.io
+    if: github.event_name == 'push' && github.ref == 'refs/heads/production'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Require commit on main
+        run: |
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Release commit $GITHUB_SHA is not contained in origin/main."
+            exit 1
+          fi
+      - name: Check which crates are missing on crates.io
+        id: check
+        run: |
+          set -euo pipefail
+          CRATES=(rexc-decl rexc-buffer rexc-macros rexc-codegen rexc)
+          missing=()
+
+          for crate in "${CRATES[@]}"; do
+            version="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["version"])' "crates/$crate/Cargo.toml")"
+            code="$(curl -s -o /dev/null -w '%{http_code}' -H "User-Agent: ImproveLabs-Rexc-Release" "https://crates.io/api/v1/crates/$crate/$version")"
+            case "$code" in
+              200) echo "Skip $crate@$version (already on crates.io)" ;;
+              404)
+                echo "Missing: $crate@$version"
+                missing+=("$crate:$version")
+                ;;
+              *)
+                echo "::error::Unexpected HTTP $code checking crates.io for $crate@$version"
+                exit 1
+                ;;
+            esac
+          done
+
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "has_missing=true" >> "$GITHUB_OUTPUT"
+            echo "missing=$(IFS=' '; echo "${missing[*]}")" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_missing=false" >> "$GITHUB_OUTPUT"
+            echo "All Rexc crates are already published on crates.io."
+          fi
+      - name: Set up Rust
+        if: steps.check.outputs.has_missing == 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - name: Authenticate with crates.io
+        if: steps.check.outputs.has_missing == 'true'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+      - name: Publish missing crates in dependency order
+        if: steps.check.outputs.has_missing == 'true'
+        working-directory: crates
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          MISSING: ${{ steps.check.outputs.missing }}
+        run: |
+          set -euo pipefail
+          wait_for_crate() {
+            local crate="$1" version="$2" attempt code
+            for attempt in $(seq 1 30); do
+              code="$(curl -s -o /dev/null -w '%{http_code}' -H "User-Agent: ImproveLabs-Rexc-Release" "https://crates.io/api/v1/crates/$crate/$version")"
+              if [ "$code" = 200 ]; then
+                return 0
+              fi
+              echo "Waiting for $crate@$version on crates.io ($attempt/30, HTTP $code)..."
+              sleep 10
+            done
+            echo "::error::$crate@$version did not appear on crates.io in time"
+            return 1
+          }
+
+          for entry in $MISSING; do
+            crate="${entry%%:*}"
+            version="${entry#*:}"
+            echo "=== Publishing $crate@$version ==="
+            cargo publish --locked -p "$crate"
+            wait_for_crate "$crate" "$version"
+          done
