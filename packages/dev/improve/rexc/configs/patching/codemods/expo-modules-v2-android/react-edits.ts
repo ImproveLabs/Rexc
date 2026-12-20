@@ -15,7 +15,33 @@ export const REACT_EDITS: AnchoredEdits = {
             "// Rexc: its own sources for :api and this module are in the Rexc checkout around this copy (`packages/dev/improve/rexc/android`).\n" +
             'val rexcJsiDir = layout.settingsDirectory.dir("rexc-apple/Sources/rexc-jsi")\n' +
             'val rexcApiCppDir = layout.settingsDirectory.dir("packages/dev/improve/rexc/android/api/cpp")\n' +
-            'val rexcKotlinDirs = listOf(layout.settingsDirectory.dir("packages/dev/improve/rexc/android/api/kotlin"), layout.settingsDirectory.dir("packages/dev/improve/rexc/android/react/kotlin"))\n',
+            'val rexcKotlinDirs = listOf(layout.settingsDirectory.dir("packages/dev/improve/rexc/android/api/kotlin"), layout.settingsDirectory.dir("packages/dev/improve/rexc/android/react/kotlin"))\n' +
+            "// Rexc: android.jar omits sun.misc.Unsafe at compile time; ART supplies the 2-arg intrinsics at runtime.\n" +
+            'val rexcUnsafeStubDir = layout.settingsDirectory.dir("packages/dev/improve/rexc/android/react/unsafe-stub")\n' +
+            'val rexcUnsafeStubOut = layout.buildDirectory.dir("rexc-unsafe-stub")\n' +
+            'val compileRexcUnsafeStub by tasks.registering(org.gradle.api.tasks.compile.JavaCompile::class) {\n' +
+            "  source(rexcUnsafeStubDir)\n" +
+            "  destinationDirectory.set(rexcUnsafeStubOut)\n" +
+            "  classpath = files()\n" +
+            "  options.release.set(8)\n" +
+            "}\n" +
+            'val rexcUnsafeStubJar by tasks.registering(org.gradle.api.tasks.bundling.Jar::class) {\n' +
+            "  from(compileRexcUnsafeStub)\n" +
+            '  archiveFileName.set("rexc-unsafe-stub.jar")\n' +
+            '  destinationDirectory.set(layout.buildDirectory.dir("rexc-unsafe-stub-jar"))\n' +
+            "}\n",
+        },
+      ],
+    },
+    {
+      kind: "call_expression",
+      startsWith: "dependencies {",
+      replacements: [
+        {
+          from: "  compileOnly(libs.androidx.annotation)\n",
+          to:
+            "  compileOnly(libs.androidx.annotation)\n" +
+            "  compileOnly(files(rexcUnsafeStubJar.map { it.archiveFile }))\n",
         },
       ],
     },

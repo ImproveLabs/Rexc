@@ -13,17 +13,20 @@ import java.nio.ByteBuffer
 @PublishedApi
 internal object RexcUnsafe {
   @JvmField
-  val instance: sun.misc.Unsafe? = try {
+  val instance: Any? = try {
+    val cls = Class.forName("sun.misc.Unsafe")
     val field = try {
-      sun.misc.Unsafe::class.java.getDeclaredField("theUnsafe")
+      cls.getDeclaredField("theUnsafe")
     } catch (_: NoSuchFieldException) {
-      sun.misc.Unsafe::class.java.getDeclaredField("THE_ONE")
+      cls.getDeclaredField("THE_ONE")
     }
     field.isAccessible = true
-    field.get(null) as? sun.misc.Unsafe
+    field.get(null)
   } catch (_: Throwable) {
     null
   }
+
+  private val unsafe: sun.misc.Unsafe? = instance as? sun.misc.Unsafe
 
   private val bufferAddressField = try {
     Buffer::class.java.getDeclaredField("address").apply { isAccessible = true }
@@ -40,6 +43,23 @@ internal object RexcUnsafe {
       0L
     }
   }
+
+  @JvmStatic fun getInt(addr: Long): Int = unsafe!!.getInt(null, addr)
+  @JvmStatic fun putInt(addr: Long, value: Int) { unsafe!!.putInt(null, addr, value) }
+  @JvmStatic fun getFloat(addr: Long): Float = unsafe!!.getFloat(null, addr)
+  @JvmStatic fun putFloat(addr: Long, value: Float) { unsafe!!.putFloat(null, addr, value) }
+  @JvmStatic fun getLong(addr: Long): Long = unsafe!!.getLong(null, addr)
+  @JvmStatic fun putLong(addr: Long, value: Long) { unsafe!!.putLong(null, addr, value) }
+  @JvmStatic fun getDouble(addr: Long): Double = unsafe!!.getDouble(null, addr)
+  @JvmStatic fun putDouble(addr: Long, value: Double) { unsafe!!.putDouble(null, addr, value) }
+  @JvmStatic fun getShort(addr: Long): Short = unsafe!!.getShort(null, addr)
+  @JvmStatic fun putShort(addr: Long, value: Short) { unsafe!!.putShort(null, addr, value) }
+  @JvmStatic fun getByte(addr: Long): Byte = unsafe!!.getByte(null, addr)
+  @JvmStatic fun putByte(addr: Long, value: Byte) { unsafe!!.putByte(null, addr, value) }
+  @JvmStatic fun getIntVolatile(addr: Long): Int = unsafe!!.getIntVolatile(null, addr)
+  @JvmStatic fun putOrderedInt(addr: Long, value: Int) { unsafe!!.putOrderedInt(null, addr, value) }
+  @JvmStatic fun getLongVolatile(addr: Long): Long = unsafe!!.getLongVolatile(null, addr)
+  @JvmStatic fun putOrderedLong(addr: Long, value: Long) { unsafe!!.putOrderedLong(null, addr, value) }
 }
 
 /**
@@ -73,64 +93,52 @@ abstract class RexcView protected constructor(
 
   // Scalar accessors using 2-arg Unsafe ART intrinsics when available, falling back to ByteBuffer.
   protected inline fun i32(at: Int): Int {
-    val u = RexcUnsafe.instance
     val addr = rawAddress
-    return if (u != null && addr != 0L) u.getInt(null, addr + at) else io.getInt(at)
+    return if (RexcUnsafe.instance != null && addr != 0L) RexcUnsafe.getInt(addr + at) else io.getInt(at)
   }
   protected inline fun setI32(at: Int, value: Int) {
-    val u = RexcUnsafe.instance
     val addr = rawAddress
-    if (u != null && addr != 0L) u.putInt(null, addr + at, value) else io.putInt(at, value)
+    if (RexcUnsafe.instance != null && addr != 0L) RexcUnsafe.putInt(addr + at, value) else io.putInt(at, value)
   }
   protected inline fun f32(at: Int): Float {
-    val u = RexcUnsafe.instance
     val addr = rawAddress
-    return if (u != null && addr != 0L) u.getFloat(null, addr + at) else io.getFloat(at)
+    return if (RexcUnsafe.instance != null && addr != 0L) RexcUnsafe.getFloat(addr + at) else io.getFloat(at)
   }
   protected inline fun setF32(at: Int, value: Float) {
-    val u = RexcUnsafe.instance
     val addr = rawAddress
-    if (u != null && addr != 0L) u.putFloat(null, addr + at, value) else io.putFloat(at, value)
+    if (RexcUnsafe.instance != null && addr != 0L) RexcUnsafe.putFloat(addr + at, value) else io.putFloat(at, value)
   }
   protected inline fun i64(at: Int): Long {
-    val u = RexcUnsafe.instance
     val addr = rawAddress
-    return if (u != null && addr != 0L) u.getLong(null, addr + at) else io.getLong(at)
+    return if (RexcUnsafe.instance != null && addr != 0L) RexcUnsafe.getLong(addr + at) else io.getLong(at)
   }
   protected inline fun setI64(at: Int, value: Long) {
-    val u = RexcUnsafe.instance
     val addr = rawAddress
-    if (u != null && addr != 0L) u.putLong(null, addr + at, value) else io.putLong(at, value)
+    if (RexcUnsafe.instance != null && addr != 0L) RexcUnsafe.putLong(addr + at, value) else io.putLong(at, value)
   }
   protected inline fun f64(at: Int): Double {
-    val u = RexcUnsafe.instance
     val addr = rawAddress
-    return if (u != null && addr != 0L) u.getDouble(null, addr + at) else io.getDouble(at)
+    return if (RexcUnsafe.instance != null && addr != 0L) RexcUnsafe.getDouble(addr + at) else io.getDouble(at)
   }
   protected inline fun setF64(at: Int, value: Double) {
-    val u = RexcUnsafe.instance
     val addr = rawAddress
-    if (u != null && addr != 0L) u.putDouble(null, addr + at, value) else io.putDouble(at, value)
+    if (RexcUnsafe.instance != null && addr != 0L) RexcUnsafe.putDouble(addr + at, value) else io.putDouble(at, value)
   }
   protected inline fun i16(at: Int): Short {
-    val u = RexcUnsafe.instance
     val addr = rawAddress
-    return if (u != null && addr != 0L) u.getShort(null, addr + at) else io.getShort(at)
+    return if (RexcUnsafe.instance != null && addr != 0L) RexcUnsafe.getShort(addr + at) else io.getShort(at)
   }
   protected inline fun setI16(at: Int, value: Short) {
-    val u = RexcUnsafe.instance
     val addr = rawAddress
-    if (u != null && addr != 0L) u.putShort(null, addr + at, value) else io.putShort(at, value)
+    if (RexcUnsafe.instance != null && addr != 0L) RexcUnsafe.putShort(addr + at, value) else io.putShort(at, value)
   }
   protected inline fun i8(at: Int): Byte {
-    val u = RexcUnsafe.instance
     val addr = rawAddress
-    return if (u != null && addr != 0L) u.getByte(null, addr + at) else io.get(at)
+    return if (RexcUnsafe.instance != null && addr != 0L) RexcUnsafe.getByte(addr + at) else io.get(at)
   }
   protected inline fun setI8(at: Int, value: Byte) {
-    val u = RexcUnsafe.instance
     val addr = rawAddress
-    if (u != null && addr != 0L) u.putByte(null, addr + at, value) else io.put(at, value)
+    if (RexcUnsafe.instance != null && addr != 0L) RexcUnsafe.putByte(addr + at, value) else io.put(at, value)
   }
   protected inline fun bool(at: Int): Boolean = i8(at) != 0.toByte()
   protected inline fun setBool(at: Int, value: Boolean) = setI8(at, if (value) 1 else 0)
@@ -138,36 +146,32 @@ abstract class RexcView protected constructor(
   // Acquire/Release for `sync` fields: 2-arg Unsafe volatile/ordered ART intrinsics (LDAR/STLR) when
   // available, falling back to aligned ByteBuffer access with VarHandle fences.
   protected inline fun acquireInt(at: Int): Int {
-    val u = RexcUnsafe.instance
     val addr = rawAddress
-    if (u != null && addr != 0L) return u.getIntVolatile(null, addr + at)
+    if (RexcUnsafe.instance != null && addr != 0L) return RexcUnsafe.getIntVolatile(addr + at)
     val value = io.getInt(at)
     VarHandle.acquireFence()
     return value
   }
   protected inline fun releaseInt(at: Int, value: Int) {
-    val u = RexcUnsafe.instance
     val addr = rawAddress
-    if (u != null && addr != 0L) {
-      u.putOrderedInt(null, addr + at, value)
+    if (RexcUnsafe.instance != null && addr != 0L) {
+      RexcUnsafe.putOrderedInt(addr + at, value)
     } else {
       VarHandle.releaseFence()
       io.putInt(at, value)
     }
   }
   protected inline fun acquireLong(at: Int): Long {
-    val u = RexcUnsafe.instance
     val addr = rawAddress
-    if (u != null && addr != 0L) return u.getLongVolatile(null, addr + at)
+    if (RexcUnsafe.instance != null && addr != 0L) return RexcUnsafe.getLongVolatile(addr + at)
     val value = io.getLong(at)
     VarHandle.acquireFence()
     return value
   }
   protected inline fun releaseLong(at: Int, value: Long) {
-    val u = RexcUnsafe.instance
     val addr = rawAddress
-    if (u != null && addr != 0L) {
-      u.putOrderedLong(null, addr + at, value)
+    if (RexcUnsafe.instance != null && addr != 0L) {
+      RexcUnsafe.putOrderedLong(addr + at, value)
     } else {
       VarHandle.releaseFence()
       io.putLong(at, value)

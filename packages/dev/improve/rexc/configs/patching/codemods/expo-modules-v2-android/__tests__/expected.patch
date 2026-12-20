@@ -3109,10 +3109,10 @@ index 74ecee2..8f9139b 100644
  
    private companion object {
 diff --git a/react/build.gradle.kts b/react/build.gradle.kts
-index 4931ec0..a7f4689 100644
+index 4931ec0..6d921ec 100644
 --- a/react/build.gradle.kts
 +++ b/react/build.gradle.kts
-@@ -45,6 +45,10 @@ mavenPublishing {
+@@ -45,6 +45,24 @@ mavenPublishing {
  // posting to the host's JS thread - live under this module's own src/main.
  val apiKotlinDir = rootProject.layout.projectDirectory.dir("api/src/main/kotlin")
  val apiCppDir = rootProject.layout.projectDirectory.dir("api/src/main/cpp")
@@ -3120,10 +3120,24 @@ index 4931ec0..a7f4689 100644
 +val rexcJsiDir = layout.settingsDirectory.dir("rexc-apple/Sources/rexc-jsi")
 +val rexcApiCppDir = layout.settingsDirectory.dir("packages/dev/improve/rexc/android/api/cpp")
 +val rexcKotlinDirs = listOf(layout.settingsDirectory.dir("packages/dev/improve/rexc/android/api/kotlin"), layout.settingsDirectory.dir("packages/dev/improve/rexc/android/react/kotlin"))
++// Rexc: android.jar omits sun.misc.Unsafe at compile time; ART supplies the 2-arg intrinsics at runtime.
++val rexcUnsafeStubDir = layout.settingsDirectory.dir("packages/dev/improve/rexc/android/react/unsafe-stub")
++val rexcUnsafeStubOut = layout.buildDirectory.dir("rexc-unsafe-stub")
++val compileRexcUnsafeStub by tasks.registering(org.gradle.api.tasks.compile.JavaCompile::class) {
++  source(rexcUnsafeStubDir)
++  destinationDirectory.set(rexcUnsafeStubOut)
++  classpath = files()
++  options.release.set(8)
++}
++val rexcUnsafeStubJar by tasks.registering(org.gradle.api.tasks.bundling.Jar::class) {
++  from(compileRexcUnsafeStub)
++  archiveFileName.set("rexc-unsafe-stub.jar")
++  destinationDirectory.set(layout.buildDirectory.dir("rexc-unsafe-stub-jar"))
++}
  
  android {
    namespace = "io.github.expo.modules.v2.react"
-@@ -55,10 +59,10 @@ android {
+@@ -55,10 +73,10 @@ android {
    ndkVersion = "27.1.12297006"
  
    defaultConfig {
@@ -3136,7 +3150,7 @@ index 4931ec0..a7f4689 100644
  
      ndk {
        abiFilters += listOf("arm64-v8a")
-@@ -70,9 +74,11 @@ android {
+@@ -70,9 +88,11 @@ android {
            // The STL kolibri-android's prefab metadata demands, and the one React Native uses.
            "-DANDROID_STL=c++_shared",
            "-DEXPO_API_CPP_DIR=${apiCppDir.asFile.path}",
@@ -3149,7 +3163,7 @@ index 4931ec0..a7f4689 100644
        }
      }
    }
-@@ -93,6 +99,7 @@ android {
+@@ -93,6 +113,7 @@ android {
      named("main") {
        // Added next to this module's own src/main/kotlin, which stays the default.
        kotlin.directories += apiKotlinDir.asFile.path
@@ -3157,7 +3171,7 @@ index 4931ec0..a7f4689 100644
      }
    }
  
-@@ -111,6 +118,11 @@ android {
+@@ -111,6 +132,11 @@ android {
          "**/libreactnative.so",
          "**/libfbjni.so",
        )
@@ -3169,7 +3183,15 @@ index 4931ec0..a7f4689 100644
      }
    }
  }
-@@ -148,6 +160,13 @@ val cppSourcesZip by tasks.registering(Zip::class) {
+@@ -128,6 +154,7 @@ dependencies {
+   api(libs.kolibri.runtime)
+   api(libs.kotlinx.coroutines.core)
+   compileOnly(libs.androidx.annotation)
++  compileOnly(files(rexcUnsafeStubJar.map { it.archiveFile }))
+ 
+   // React Native supplies both halves of the host: `libjsi.so` (through the `jsi` prefab this
+   // module's CMake links against) and the ReactContext the scheduler posts to. `compileOnly` is not
+@@ -148,6 +175,13 @@ val cppSourcesZip by tasks.registering(Zip::class) {
    from(apiCppDir) {
      include("expo-modules-v2/**", "expo-jsi/**")
    }

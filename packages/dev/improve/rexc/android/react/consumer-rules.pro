@@ -98,3 +98,6 @@
 -keep class io.github.expo.modules.v2.errors.ThrowableHelper {
   public static java.lang.String[] describe(java.lang.Throwable);
 }
+
+# RexcView: ART provides sun.misc.Unsafe at runtime; android.jar omits it at compile time.
+-dontwarn sun.misc.Unsafe
