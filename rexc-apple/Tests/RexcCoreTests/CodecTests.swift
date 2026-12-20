@@ -123,3 +123,52 @@ func encodeExpected() -> [UInt8] {
   #expect(try String(rexcFrom: &reader) == unicode)
   #expect(try Data(rexcFrom: &reader) == largeData)
 }
+
+@Test func jsOptionOrderedMapAndJsonValueRoundTrip() throws {
+  func roundTrip<T: RexcCodable & Equatable>(_ value: T) throws -> (T, [UInt8]) {
+    var writer = RexcWriter()
+    value.rexcEncode(into: &writer)
+    var buffer = rexc_buf()
+    writer.finish(into: &buffer)
+    defer { free(buffer.ptr) }
+    let encoded = Array(UnsafeBufferPointer(start: buffer.ptr, count: buffer.len))
+    var reader = RexcReader(buffer.ptr, buffer.len)
+    return (try T(rexcFrom: &reader), encoded)
+  }
+
+  let (u, uBytes) = try roundTrip(JsOption<Int32>.undefined)
+  let (n, nBytes) = try roundTrip(JsOption<Int32>.null)
+  let (v, vBytes) = try roundTrip(JsOption<Int32>.value(42))
+  #expect(u == .undefined && uBytes == [0])
+  #expect(n == .null && nBytes == [1])
+  #expect(v == .value(42) && vBytes == [2, 42, 0, 0, 0])
+
+  var badTag = false
+  [UInt8(9)].withUnsafeBytes { raw in
+    var reader = RexcReader(raw.baseAddress, raw.count)
+    do { _ = try JsOption<Int32>(rexcFrom: &reader) } catch { badTag = true }
+  }
+  #expect(badTag)
+
+  let ordered = OrderedMap<Int32>([
+    (key: "z", value: 1),
+    (key: "__proto__", value: 20),
+    (key: "0", value: 3),
+    (key: "a", value: 4),
+  ])
+  let (decodedMap, _) = try roundTrip(ordered)
+  #expect(decodedMap == ordered)
+  #expect(decodedMap.entries.map(\.key) == ["z", "__proto__", "0", "a"])
+
+  let json: JsonValue = .object(
+    OrderedMap([
+      (key: "u", value: .undefined),
+      (key: "n", value: .null),
+      (key: "__proto__", value: .bool(true)),
+      (key: "x", value: .number(1.5)),
+      (key: "s", value: .string("hi")),
+      (key: "arr", value: .array([.undefined, .null])),
+    ]))
+  let (decodedJson, _) = try roundTrip(json)
+  #expect(decodedJson == json)
+}

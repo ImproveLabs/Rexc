@@ -205,6 +205,9 @@ internal class RexcSurface(
       fqName in LIST_NAMES -> "List<" + canonical(argument(bare, 0), seen) + ">"
       fqName in SET_NAMES -> "Set<" + canonical(argument(bare, 0), seen) + ">"
       fqName in MAP_NAMES -> "Map<" + canonical(argument(bare, 0), seen) + "," + canonical(argument(bare, 1), seen) + ">"
+      fqName == "dev.improve.rexc.JsOption" -> "jsOption<" + canonical(argument(bare, 0), seen) + ">"
+      fqName == "dev.improve.rexc.OrderedMap" -> "{ordered:" + canonical(argument(bare, 0), seen) + "}"
+      fqName == "dev.improve.rexc.JsonValue" -> "json"
       fqName == "kotlin.Array" -> "Array<" + canonical(argument(bare, 0), seen) + ">"
       fqName == Identifiers.FqNames.PROMISE.asString() -> "Promise<" + canonical(argument(bare, 0), seen) + ">"
       // The carried class by its full name: changing it changes the fingerprint, so a stale binding fails at bind.

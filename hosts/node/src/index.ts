@@ -13,6 +13,15 @@ import { loadedRustModule } from "./rust.ts";
 
 export { loadRexcRustLibrary, type LoadRustOptions, type RexcRustLibrary, type RexcRustStats } from "./rust.ts";
 
+/** Three-state optional matching Rust's `rexc::JsOption<T>`. */
+export type JsOption<T> = T | null | undefined;
+
+/** Insertion-ordered string-keyed map matching Rust's `rexc::OrderedMap<T>`. */
+export type OrderedMap<T> = Record<string, T>;
+
+/** Arbitrary JSON value matching Rust's `rexc::JsonValue`. */
+export type JsonValue = boolean | number | string | null | undefined | JsonValue[] | { [key: string]: JsonValue };
+
 /** What an async member accepts after its declared parameters. */
 export interface RexcCallOptions {
   /** Aborting rejects the call at once with the signal's reason and cancels the Swift task. */

@@ -59,7 +59,7 @@ extension JsOption: RexcDecodable where T: RexcDecodable {
     case 2:
       self = .value(try T(rexcFrom: &reader))
     default:
-      throw RexcDecodeError(message: "invalid JsOption tag \(tag)")
+      throw RexcDecodeError.invalid("invalid JsOption tag \(tag)")
     }
   }
 }
@@ -120,7 +120,7 @@ extension OrderedMap: RexcDecodable where Value: RexcDecodable {
   public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
     let count = Int(try reader.readFixed(Int32.self))
     guard count >= 0 else {
-      throw RexcDecodeError(message: "negative OrderedMap count \(count)")
+      throw RexcDecodeError.invalid("negative OrderedMap count \(count)")
     }
     var decoded: [(key: String, value: Value)] = []
     decoded.reserveCapacity(min(count, 1024))
@@ -184,7 +184,7 @@ extension JsonValue: RexcDecodable {
 
   private static func decode(from reader: inout RexcReader, depth: Int) throws(RexcDecodeError) -> JsonValue {
     if depth > maxDepth {
-      throw RexcDecodeError(message: "JsonValue nesting exceeds maximum depth")
+      throw RexcDecodeError.invalid("JsonValue nesting exceeds maximum depth")
     }
     let tag = try reader.readFixed(UInt8.self)
     switch tag {
@@ -196,7 +196,7 @@ extension JsonValue: RexcDecodable {
     case 5:
       let count = Int(try reader.readFixed(Int32.self))
       guard count >= 0 else {
-        throw RexcDecodeError(message: "negative JsonValue array count \(count)")
+        throw RexcDecodeError.invalid("negative JsonValue array count \(count)")
       }
       var items: [JsonValue] = []
       items.reserveCapacity(min(count, 1024))
@@ -207,7 +207,7 @@ extension JsonValue: RexcDecodable {
     case 6:
       let count = Int(try reader.readFixed(Int32.self))
       guard count >= 0 else {
-        throw RexcDecodeError(message: "negative JsonValue object count \(count)")
+        throw RexcDecodeError.invalid("negative JsonValue object count \(count)")
       }
       var entries: [(key: String, value: JsonValue)] = []
       entries.reserveCapacity(min(count, 1024))
@@ -218,7 +218,7 @@ extension JsonValue: RexcDecodable {
       }
       return .object(OrderedMap(entries))
     default:
-      throw RexcDecodeError(message: "invalid JsonValue tag \(tag)")
+      throw RexcDecodeError.invalid("invalid JsonValue tag \(tag)")
     }
   }
 }
