@@ -1,5 +1,4 @@
 import { defineWorkflow } from "wac-fest";
-import { buildAndroidJob } from "#build-android-job";
 import { buildAppleJob } from "#build-apple-job";
 import { buildCodegenJob } from "#build-codegen-job";
 import { publishJob } from "#publish-job";
@@ -17,7 +16,6 @@ export const releaseWorkflow = defineWorkflow("release", {
   jobs: {
     "build-codegen": buildCodegenJob,
     "build-apple": buildAppleJob,
-    "build-android": buildAndroidJob,
     stage: stageJob,
     publish: publishJob,
   },

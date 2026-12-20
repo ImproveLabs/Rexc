@@ -131,13 +131,9 @@ writeFileSync(
 // Templates for `rexc new`.
 cpSync(join(nodeRoot, "templates"), join(distDir, "templates"), { recursive: true });
 
-// Expo's own host needs the same instance-sharing changes as the source examples. Its plugin is
-// an independent Gradle build, so resolve the app's installed Maven repository from that build too.
-const androidPatch = readFileSync(join(repoRoot, "packages/dev/improve/rexc/android/rexc-expo-app/expo-modules-core-59.patch"), "utf8")
-  .replace("app's rexc/maven by create-app.sh. This directory is <app>/node_modules/expo-modules-core/expo-module-gradle-plugin.",
-    "app's installed @improvelabs/rexc package.")
-  .replace('rootDir.resolve("../../../rexc/maven")',
-    `File(providers.exec { workingDir(gradle.startParameter.currentDir); commandLine("node", "-p", "require.resolve('@improvelabs/rexc/package.json')") }.standardOutput.asText.get().trim()).parentFile.resolve("android/maven")`);
+// Expo's own host needs the same instance-sharing changes as the source examples. Its dependencies
+// resolve `dev.improve.rexc` from Maven Central.
+const androidPatch = readFileSync(join(repoRoot, "packages/dev/improve/rexc/android/rexc-expo-app/expo-modules-core-59.patch"), "utf8");
 const applePatch = readFileSync(join(repoRoot, "rexc-apple/patches/expo-modules-core+59.0.3.patch"), "utf8");
 writeFileSync(join(distDir, "expo-modules-core+59.0.3.patch"), androidPatch + applePatch);
 

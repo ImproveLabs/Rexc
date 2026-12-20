@@ -107,7 +107,7 @@ rebase the expo-modules-core patches on the matching Expo SDK.
 | `compiler-plugin` | `build.gradle.kts`: Rexc's sources, test fixtures and test data; the two compat `GenerateTests.kt` generate Rexc's test suites (`RexcJvmBoxTestGenerated`, `RexcJvmDiagnosticTestGenerated`, `JvmTypegenTestGenerated`). Source files: `@RexcModule` and a `@RexcSpec`'s members treated as `@ExpoModule` and `@JS`, Rexc's checks, the member table Rust binds against. Also the `moduleFunctions` box test and a diagnostics test. |
 | `gradle-plugin` | No Rexc option: the `rexcManifest` option went with the class-first path (REXC.md section 13, S5). The typegen extension and its task's source directory, carried from upstream's typegen work. |
 | `react` | `ExpoModulesV2React` loads the JSI bridge itself (Kolibri lives in `librexc-core`); `ReactRuntime.attach` takes any `ExpoContext`; `ReactExpoContext` implements `AndroidExpoContext`; `ReactContextExtensions`; `build.gradle.kts`: Rexc's Kotlin and C++, `librexc-core` in the AAR and the `cpp` zip, and Rexc's consumer rules (`packages/dev/improve/rexc/android/react/consumer-rules.pro`: keeps `dev.improve.rexc.**`, `@RexcModule` members and `SharedRef.getRef` for R8); `CMakeLists.txt` (`librexc-core`). |
-| Root | `build.gradle.kts` (group `dev.improve.rexc`, the `rexcMavenRepo` repository), `gradle/libs.versions.toml` (`0.3.2-rexc.1`, the test libraries). Rexc's projects are in Rexc's own `settings.gradle.kts`, and typegen's documentation in Rexc's [Android README](packages/dev/improve/rexc/android/README.md). |
+| Root | `build.gradle.kts` (group `dev.improve.rexc`, POM metadata for `ImproveLabs/Rexc`, Central publishing skipping the `io.github.expo` plugin marker, and optional `-PrexcMavenRepo`), `gradle/libs.versions.toml` (`0.3.2-rexc.1`, the test libraries). Rexc's projects are in Rexc's own `settings.gradle.kts`, and typegen's documentation in Rexc's [Android README](packages/dev/improve/rexc/android/README.md). |
 | `test-support` | `build.gradle.kts`, `CMakeLists.txt`: links rexc-jsi. |
 
 **Kolibri's `env.cpp` is replaced.** Kolibri cached each thread's `JNIEnv` forever, which crashes after JNA or jni-rs
@@ -127,14 +127,24 @@ sample library); its JNI descriptors and the compiler plugin's identifiers follo
 with upstream's artifact ids (`expo-modules-v2-gradle-plugin`, `expo-modules-v2-compiler-plugin`,
 `expo-modules-v2-react`) and the version `<upstream>-rexc.N`.
 
-## Building `0.3.2-rexc.N` into a local Maven repository
+## Publishing `0.3.2-rexc.N` to Maven Central (and local Maven)
 
 The version is set in `gradle/libs.versions.toml` by the codemod (`packages/dev/improve/rexc/configs/patching/codemods/expo-modules-v2-android/build-edits.ts`):
 `expo-modules-v2` and `compiler-plugin`, both `0.3.2-rexc.1` today. Bump both to the next `-rexc.N` for any release whose artifacts change.
 
-`-PrexcMavenRepo=<dir>` adds a file repository named `rexcLocal` to every published project
-(upstream's `build.gradle.kts`, edited), so the publish tasks are `publishAllPublicationsToRexcLocalRepository`. From
-the root of this repository:
+`0.3.2-rexc.1` is published on Maven Central under `dev.improve.rexc`:
+
+- `dev.improve.rexc:expo-modules-v2-gradle-plugin:0.3.2-rexc.1` (the `io.github.expo.modules.v2` plugin marker is
+  skipped during Central publishing because Rexc does not own `io.github.expo`; consumers put this artifact on the
+  buildscript classpath directly);
+- `dev.improve.rexc:expo-modules-v2-compiler-plugin:0.3.2-rexc.1-<kotlin>` for all Kotlin versions in
+  `repos.gen/expo-modules-v2-android/gradle/kotlin-versions.txt` (`2.2.10`–`2.4.21`);
+- `dev.improve.rexc:expo-modules-v2-react:0.3.2-rexc.1`, the AAR with the `api` classes (without `librexc-core.so`),
+  plus its `cpp` zip (classifier `cpp`), which holds `rexc/` and the Kolibri patch for expo-modules-core's CMake build.
+
+For local testing of an unpublished fork, `-PrexcMavenRepo=<dir>` adds a file repository named `rexcLocal` to every
+published project (upstream's `build.gradle.kts`, edited), so the publish tasks are
+`publishAllPublicationsToRexcLocalRepository`. From the root of this repository:
 
 ```sh
 ./gradlew -PkotlinVersion=2.3.21 -PrexcMavenRepo=<dir> -PskipHermesEnvBuild \
@@ -143,19 +153,11 @@ the root of this repository:
   :react:publishAllPublicationsToRexcLocalRepository
 ```
 
-This writes:
-
-- `dev.improve.rexc:expo-modules-v2-gradle-plugin:0.3.2-rexc.1`;
-- `dev.improve.rexc:expo-modules-v2-compiler-plugin:0.3.2-rexc.1-2.3.21` (the compiler plugin is published per Kotlin
-  version);
-- `dev.improve.rexc:expo-modules-v2-react:0.3.2-rexc.1`, the AAR with the `api` classes, plus its `cpp` zip
-  (classifier `cpp`), which holds `rexc/` and the Kolibri patch for expo-modules-core's CMake build.
-
-A distinct version in a repository, not Gradle dependency substitution, is deliberate: the fork replaces four
+A distinct version, not Gradle dependency substitution, is deliberate: the fork replaces four
 different consumers (the buildscript classpath of expo-modules-core's included Gradle plugin build, the per-Kotlin
 compiler-plugin classpath, each module's classpath, and the `cpp` zip CMake unpacks). A missed substitution would
 silently mix Expo's `0.3.2` with the fork; a distinct version resolves the same way everywhere and cannot collide with
-a cached Maven Central artifact. The repository may equally be a private Maven server.
+upstream's Maven Central artifact.
 
 ## The expo-modules-core 59 patches
 
@@ -168,10 +170,7 @@ Both are `diff -ru a/ b/` against the root of the npm package `expo-modules-core
 | --- | --- |
 | `android/build.gradle` | `expoModulesV2Version = "0.3.2-rexc.1"`; depends on `dev.improve.rexc:expo-modules-v2-react` and its `cpp` zip. |
 | `android/src/main/java/expo/modules/v2/ExpoModulesV2Host.kt` | A React host serves Rexc's instance of a `@RexcModule` class (`RexcAndroidContext.sharedInstance`) instead of creating one. |
-| `expo-module-gradle-plugin/build.gradle.kts` | Adds the Rexc Maven repository and depends on `dev.improve.rexc:expo-modules-v2-gradle-plugin:0.3.2-rexc.1`. |
-
-The repository path in the third file (`rootDir.resolve("../../../rexc/maven")`, relative to
-`node_modules/expo-modules-core/expo-module-gradle-plugin`) is the example app's layout; point it at your repository.
+| `expo-module-gradle-plugin/build.gradle.kts` | Depends on `dev.improve.rexc:expo-modules-v2-gradle-plugin:0.3.2-rexc.1` (resolved from Maven Central). |
 
 **Apple**, `rexc-apple/patches/expo-modules-core+59.0.3.patch`, 8 files, each hunk marked `Rexc`:
 

@@ -194,8 +194,9 @@ crate the app names is always generated. `rexc autolinking verify` checks the sa
   then the shallowest copy. Zod checks config keys and smol-toml reads Cargo metadata.
 - [Expo's Gradle plugins](https://github.com/expo/expo/tree/main/packages/expo-modules-autolinking/android)
   and [React Native settings](https://github.com/facebook/react-native/blob/main/packages/gradle-plugin/settings-plugin/src/main/kotlin/com/facebook/react/ReactSettingsExtension.kt)
-  include projects from a CLI result. Rexc includes missing projects, adds the packaged Maven repository and
-  attaches `:rexc-link` to `:app` (override with `rexc.android.appProject`). The Kotlin compiler expands
+  include projects from a CLI result. Rexc includes missing projects, resolves `dev.improve.rexc` from Maven Central
+  (or a local `android/maven` override when present) and attaches `:rexc-link` to `:app` (override with
+  `rexc.android.appProject`). The Kotlin compiler expands
   `discoveredExpoModules()` on the module classpath. A content provider starts the context and loads the Rust
   library. Standalone builds compile the C++ bridge from the package. Expo builds use the host's copy.
 - [Tauri](https://github.com/tauri-apps/tauri/blob/dev/crates/tauri-plugin/src/build/mobile.rs) declares native
@@ -224,8 +225,8 @@ crate the app names is always generated. `rexc autolinking verify` checks the sa
 ## Distribution
 
 One npm version pins the existing Bun and Node host, compiled CLI, declarations, templates, Android
-plugin and Maven artifacts, Apple pods and macros, and Rust workspace. The crates.io crates carry the
-npm version; Maven versions stay independent. The Release workflow stages five matching optional `@improvelabs/rexc-<os>-<cpu>` packages
+Gradle plugin, Apple pods and macros, and Rust workspace. The crates.io crates carry the npm version;
+Maven artifacts (`dev.improve.rexc` on Maven Central) are versioned independently. The Release workflow stages five matching optional `@improvelabs/rexc-<os>-<cpu>` packages
 for macOS and glibc Linux on arm64/x64, and Windows x64. The CLI tries `REXC_CODEGEN`, a matching prebuilt
 binary, then Cargo. A push to the `production` branch publishes the platform packages before the main package,
 through npm trusted publishing, and then tags `v<version>` ([Releasing](RELEASING.md)). Use the manual dry run to

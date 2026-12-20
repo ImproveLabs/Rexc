@@ -7,7 +7,7 @@ import { workspaceSteps } from "#workspace-steps";
  */
 export const stageJob = {
   name: "Stage and verify @improvelabs/rexc",
-  needs: ["build-codegen", "build-apple", "build-android"],
+  needs: ["build-codegen", "build-apple"],
   "runs-on": "ubuntu-24.04",
   steps: [
     // The package carries the upstream repositories' licenses, and Android sources from repos.gen.
@@ -29,7 +29,7 @@ export const stageJob = {
       "working-directory": "hosts/node",
       run: sh`
         bun install --frozen-lockfile
-        ARGS=(--maven "$GITHUB_WORKSPACE/artifacts/android-maven" --macros "$GITHUB_WORKSPACE/artifacts/rexc-macros/RexcMacros" --codegen-dir "$GITHUB_WORKSPACE/codegen")
+        ARGS=(--macros "$GITHUB_WORKSPACE/artifacts/rexc-macros/RexcMacros" --codegen-dir "$GITHUB_WORKSPACE/codegen")
         ./node_modules/.bin/tsc -p tsconfig.build.json
         bun scripts/package.ts "\${ARGS[@]}"
       `,
@@ -47,7 +47,6 @@ export const stageJob = {
         test -f dist/apple/RexcNodeAPI/Runtime.swift
         test -f dist/apple/RexcCNodeAPI/module.modulemap
         test -f dist/android/cpp/CMakeLists.txt
-        test -d dist/android/maven/dev/improve/rexc/expo-modules-v2-react
         npm pack ./dist --dry-run
         for dir in dist/platforms/*; do
           test -f "$dir/package.json"

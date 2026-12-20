@@ -24,34 +24,19 @@ git add rexc .gitmodules
 Everything below refers to that checkout as `rexc/`. The commit is the version: the Android artifacts, the Rust
 crates, the Swift package and the expo-modules-core patches must all come from the same commit.
 
-## 2. Android artifacts in a local Maven repository
+## 2. Android artifacts from Maven Central
 
-Build Rexc's fork of expo-modules-v2 into a Maven repository inside the app, under its named version (see
-[UPSTREAM.md](../UPSTREAM.md)):
+Rexc's fork of expo-modules-v2 (`dev.improve.rexc`, version `0.3.2-rexc.1`) is published on Maven Central (see
+[UPSTREAM.md](../UPSTREAM.md)), so Expo and React Native apps resolve it through `mavenCentral()` with no extra
+repository configuration.
 
-```sh
-(cd rexc && vp install)    # writes repos.gen/, upstream with Rexc's changes, which the Gradle build compiles
-(cd rexc && ./gradlew -PkotlinVersion=2.3.21 -PrexcMavenRepo="$PWD/maven" -PskipHermesEnvBuild \
-  :compiler-plugin:publishAllPublicationsToRexcLocalRepository \
-  :gradle-plugin:publishAllPublicationsToRexcLocalRepository \
-  :react:publishAllPublicationsToRexcLocalRepository)
-```
+Configure the app:
 
-This writes `rexc/maven/dev/improve/rexc/...`. Keep it out of the submodule's tracked files (it is build output), or
-publish to a directory of the app's own; the patched files below must point at the same directory. A private Maven
-server works the same way.
-
-Then make the app's Gradle builds resolve it:
-
-- **The app** (`android/build.gradle`): add the repository to both `buildscript.repositories` and
-  `allprojects.repositories`, before the others:
-
-  ```groovy
-  maven { url "$rootDir/../rexc/maven" }
-  ```
-
-- **expo-modules-core**: apply the patch (section 4). It sets `expoModulesV2Version = "0.3.2-rexc.1"`, adds the
-  repository to expo-modules-core's included Gradle plugin build, and depends on the `dev.improve.rexc` artifacts.
+- **expo-modules-core**: apply the patch (section 4). It sets `expoModulesV2Version = "0.3.2-rexc.1"` and depends on
+  the `dev.improve.rexc` artifacts from Maven Central.
+- **Unpublished local forks (optional)**: to test local edits before publishing to Maven Central, build into a local
+  directory with `-PrexcMavenRepo=<dir>` (see [UPSTREAM.md](../UPSTREAM.md)) and add `maven { url "<dir>" }` before
+  `mavenCentral()`.
 - **`android/gradle.properties`**: `expo.core.buildFromSource=true`. The prebuilt expo-modules-core libraries were
   built against Expo's own expo-modules-v2; building from source compiles `librexc-core` into the app from the
   fork's `cpp` zip, with the app's NDK (28.2.13676358 in Expo 59).
@@ -119,9 +104,9 @@ patch -p1 -d node_modules/expo-modules-core < rexc/rexc-apple/patches/expo-modul
 ```
 
 Apply them on every install: with patch-package, put them in `patches/` under its naming; or run them from a
-`postinstall` script. The Android patch also names the Maven repository by a path relative to the package
-(`../../../rexc/maven`); change it there if the repository lives elsewhere. The iOS patch is needed only for Rexc modules
-that subclass Expo's `Module`. See [UPSTREAM.md](../UPSTREAM.md) for what each patch changes.
+`postinstall` script. The Android patch resolves `dev.improve.rexc:0.3.2-rexc.1` from Maven Central. The iOS patch is
+needed only for Rexc modules that subclass Expo's `Module`. See [UPSTREAM.md](../UPSTREAM.md) for what each patch
+changes.
 
 ## 5. Autolinking
 
@@ -157,8 +142,8 @@ A new Rexc version is a new commit of the submodule. When its Android artifacts 
    upstream's `gradle/libs.versions.toml`) to the next
    `-rexc.N`, and the version in `packages/dev/improve/rexc/android/rexc-expo-app/expo-modules-core-59.patch` to match. Commit.
 2. In the app: move the submodule to that commit (`git -C rexc fetch && git -C rexc checkout <commit> && git add rexc`).
-3. Republish the artifacts into the local Maven repository (section 2). The old version may stay; nothing resolves it
-   once the patch names the new one.
+3. Publish the new version to Maven Central (or, for local testing, into a local Maven repository with
+   `-PrexcMavenRepo`). The old version stays on Maven Central; nothing resolves it once the patch names the new one.
 4. Reinstall `node_modules` (or reapply the patches), rebuild the Rust libraries, and run `rexc-codegen check` on
    every declaration crate, which fails if a declaration changed without regenerating.
 
@@ -171,12 +156,7 @@ git clone --recurse-submodules <app repository url> app && cd app
 npm install                                                    # or the app's package manager
 # Rexc's patched upstream repositories (repos.gen/)
 (cd rexc && vp install)
-# Rexc's Android artifacts
-(cd rexc && ./gradlew -PkotlinVersion=2.3.21 -PrexcMavenRepo="$PWD/maven" -PskipHermesEnvBuild \
-  :compiler-plugin:publishAllPublicationsToRexcLocalRepository \
-  :gradle-plugin:publishAllPublicationsToRexcLocalRepository \
-  :react:publishAllPublicationsToRexcLocalRepository)
-# expo-modules-core
+# expo-modules-core (`dev.improve.rexc:0.3.2-rexc.1` resolves from Maven Central)
 patch -p1 -d node_modules/expo-modules-core < rexc/packages/dev/improve/rexc/android/rexc-expo-app/expo-modules-core-59.patch
 patch -p1 -d node_modules/expo-modules-core < rexc/rexc-apple/patches/expo-modules-core+59.0.3.patch
 # Rexc's Apple tools: the macros binary for autolinking, the macro plugin

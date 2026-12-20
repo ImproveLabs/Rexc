@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "imports": {
-    "#build-android-job": "./build-android-job.ts",
     "#build-apple-job": "./build-apple-job.ts",
     "#build-codegen-job": "./build-codegen-job.ts",
     "#publish-job": "./publish-job.ts",

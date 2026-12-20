@@ -45,7 +45,57 @@ export const BUILD_EDITS: AnchoredEdits = {
             "      extensions.configure<org.gradle.api.publish.PublishingExtension> {\n" +
             '        repositories { maven { name = "rexcLocal"; url = uri(dir) } }\n' +
             "      }\n" +
+            "    }\n" +
+            "    // Rexc: the Gradle plugin marker uses upstream's `io.github.expo.modules.v2` group, which we do\n" +
+            "    // not own on Maven Central. Consumers resolve `dev.improve.rexc:expo-modules-v2-gradle-plugin` directly.\n" +
+            "    tasks.withType<org.gradle.api.publish.maven.tasks.PublishToMavenRepository>().configureEach {\n" +
+            '      onlyIf("Rexc does not publish io.github.expo plugin markers to Maven Central") {\n' +
+            '        val isCentral = repository.name.equals("centralBundle", ignoreCase = true) ||\n' +
+            '          repository.name.equals("mavenCentral", ignoreCase = true)\n' +
+            '        !(isCentral && publication.groupId.startsWith("io.github.expo"))\n' +
+            "      }\n" +
             "    }\n",
+        },
+        {
+          from:
+            '        url = "https://github.com/expo/expo-modules-v2-android"\n' +
+            "        licenses {\n",
+          to:
+            '        url = "https://github.com/ImproveLabs/Rexc"\n' +
+            "        licenses {\n",
+        },
+        {
+          from:
+            "        developers {\n" +
+            "          developer {\n" +
+            '            id = "expo"\n' +
+            '            name = "Expo"\n' +
+            '            url = "https://github.com/expo"\n' +
+            "          }\n" +
+            "        }\n" +
+            "        scm {\n" +
+            '          url = "https://github.com/expo/expo-modules-v2-android"\n' +
+            '          connection = "scm:git:git://github.com/expo/expo-modules-v2-android.git"\n' +
+            '          developerConnection = "scm:git:ssh://github.com/expo/expo-modules-v2-android.git"\n' +
+            "        }\n",
+          to:
+            "        developers {\n" +
+            "          developer {\n" +
+            '            id = "improvelabs"\n' +
+            '            name = "Improve Labs"\n' +
+            '            url = "https://github.com/ImproveLabs"\n' +
+            "          }\n" +
+            "          developer {\n" +
+            '            id = "expo"\n' +
+            '            name = "Expo"\n' +
+            '            url = "https://github.com/expo"\n' +
+            "          }\n" +
+            "        }\n" +
+            "        scm {\n" +
+            '          url = "https://github.com/ImproveLabs/Rexc"\n' +
+            '          connection = "scm:git:git://github.com/ImproveLabs/Rexc.git"\n' +
+            '          developerConnection = "scm:git:ssh://git@github.com/ImproveLabs/Rexc.git"\n' +
+            "        }\n",
         },
       ],
     },

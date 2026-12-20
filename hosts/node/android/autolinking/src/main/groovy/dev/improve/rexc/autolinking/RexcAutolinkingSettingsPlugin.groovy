@@ -7,6 +7,8 @@ import org.gradle.api.initialization.Settings
 import org.gradle.api.initialization.resolve.RepositoriesMode
 
 class RexcAutolinkingSettingsPlugin implements Plugin<Settings> {
+  private static final String DEFAULT_MAVEN_VERSION = "0.3.2-rexc.1"
+
   @Override
   void apply(Settings settings) {
     File projectRoot = findProjectRoot(settings)
@@ -46,9 +48,8 @@ class RexcAutolinkingSettingsPlugin implements Plugin<Settings> {
     }
 
     File mavenDir = new File(resolution.rexc.android.maven as String)
-    String runtimeVersion = findPublishedVersion(new File(mavenDir, "dev/improve/rexc/expo-modules-v2-react"))
-    if (!runtimeVersion) throw new GradleException("Rexc: missing Android artifacts at ${mavenDir}")
-    configureRepositories(settings, mavenDir)
+    String runtimeVersion = findPublishedVersion(new File(mavenDir, "dev/improve/rexc/expo-modules-v2-react")) ?: DEFAULT_MAVEN_VERSION
+    configureRepositories(settings, mavenDir, runtimeVersion)
 
     String appProjectPath = settings.providers.gradleProperty("rexc.android.appProject").getOrElse(":app")
     settings.gradle.beforeProject { project ->
@@ -111,30 +112,35 @@ class RexcAutolinkingSettingsPlugin implements Plugin<Settings> {
     return result.standardOutput.asText.get().trim()
   }
 
-  private static void configureRepositories(Settings settings, File mavenDir) {
+  private static void configureRepositories(Settings settings, File mavenDir, String runtimeVersion) {
+    boolean hasLocalRepo = mavenDir.isDirectory()
     URI mavenUri = mavenDir.toURI()
     def mode = settings.dependencyResolutionManagement.repositoriesMode.get()
-    settings.dependencyResolutionManagement.repositories.maven { repo ->
-      repo.url = mavenUri
-    }
-    if (mode != RepositoriesMode.FAIL_ON_PROJECT_REPOS) {
-      settings.gradle.afterProject { project ->
-        if (!project.repositories.isEmpty()) {
-          project.repositories.maven { repo ->
-            repo.url = mavenUri
+    if (hasLocalRepo) {
+      settings.dependencyResolutionManagement.repositories.maven { repo ->
+        repo.url = mavenUri
+      }
+      if (mode != RepositoriesMode.FAIL_ON_PROJECT_REPOS) {
+        settings.gradle.afterProject { project ->
+          if (!project.repositories.isEmpty()) {
+            project.repositories.maven { repo ->
+              repo.url = mavenUri
+            }
           }
         }
       }
     }
 
-    String gradlePluginVersion = findPublishedVersion(new File(mavenDir, "dev/improve/rexc/expo-modules-v2-gradle-plugin"))
+    String gradlePluginVersion = findPublishedVersion(new File(mavenDir, "dev/improve/rexc/expo-modules-v2-gradle-plugin")) ?: runtimeVersion
     settings.gradle.rootProject { rootProject ->
-      rootProject.buildscript.repositories.maven { repo ->
-        repo.url = mavenUri
+      if (hasLocalRepo) {
+        rootProject.buildscript.repositories.maven { repo ->
+          repo.url = mavenUri
+        }
+      } else {
+        rootProject.buildscript.repositories.mavenCentral()
       }
-      if (gradlePluginVersion != null) {
-        rootProject.buildscript.dependencies.add("classpath", "dev.improve.rexc:expo-modules-v2-gradle-plugin:${gradlePluginVersion}")
-      }
+      rootProject.buildscript.dependencies.add("classpath", "dev.improve.rexc:expo-modules-v2-gradle-plugin:${gradlePluginVersion}")
     }
   }
 

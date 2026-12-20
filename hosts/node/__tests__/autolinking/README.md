@@ -15,10 +15,11 @@ ln -s "$PWD/hosts/node" "$app/node_modules/@improvelabs/rexc"
 node hosts/node/bin/rexc.ts autolinking verify --project "$app"
 
 rustup target add aarch64-linux-android x86_64-linux-android aarch64-apple-ios-sim
-./gradlew -PskipHermesEnvBuild -PrexcMavenRepo="$PWD/hosts/node/android/maven" \
-  :gradle-plugin:publishAllPublicationsToRexcLocalRepository \
-  :compiler-plugin:publishAllPublicationsToRexcLocalRepository \
-  :react:publishAllPublicationsToRexcLocalRepository
+# `dev.improve.rexc:0.3.2-rexc.1` resolves from Maven Central; to test an unpublished local fork instead:
+# ./gradlew -PskipHermesEnvBuild -PrexcMavenRepo="$PWD/hosts/node/android/maven" \
+#   :gradle-plugin:publishAllPublicationsToRexcLocalRepository \
+#   :compiler-plugin:publishAllPublicationsToRexcLocalRepository \
+#   :react:publishAllPublicationsToRexcLocalRepository
 ./gradlew -p "$app/android" -Prexc.android.abis=arm64-v8a,x86_64 \
   -Prexc.android.testModules=rexc-fixture-greeter \
   :app:assembleDebug :app:buildRexcRustRelease :app:buildRexcRustDebugTest0

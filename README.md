@@ -167,8 +167,8 @@ vp check
 | Rust | Stable. Tested targets: `aarch64-apple-darwin`, `aarch64-apple-ios-sim`, `aarch64-linux-android`. |
 | Bun / Node | Bun 1.4.5 or later, Node 26 or later (macOS only). |
 
-Rexc's Android fork is published under the Maven group `dev.improve.rexc` with Expo's artifact ids and the version
-`0.3.2-rexc.1`. It is not on Maven Central; build it into a local Maven repository (see [UPSTREAM.md](UPSTREAM.md)).
+Rexc's Android fork is published on Maven Central under the group `dev.improve.rexc` with Expo's artifact ids and the
+version `0.3.2-rexc.1` (see [UPSTREAM.md](UPSTREAM.md)).
 
 ## Documentation
 

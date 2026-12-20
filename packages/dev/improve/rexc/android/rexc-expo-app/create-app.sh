@@ -6,8 +6,8 @@
 #
 # No account, no EAS, telemetry off. Steps (each one is what a consumer does):
 #   1. create-expo-app (blank-typescript@sdk-59), npm install
-#   2. publish the fork as 0.3.2-rexc.1 (gradle plugin, compiler plugin for Kotlin 2.3.21, react AAR
-#      + cpp zip) to <app>/rexc/maven, and copy the Rexc Rust crates (rexc, rexc-buffer, rexc-macros, rexc-decl, rexc-codegen) to <app>/rexc/rust
+#   2. copy the Rexc Rust crates (rexc, rexc-buffer, rexc-macros, rexc-decl, rexc-codegen) to <app>/rexc/crates
+#      (the Android fork `dev.improve.rexc:0.3.2-rexc.1` resolves from Maven Central)
 #   3. add the local module package modules/rexc-spike (autolinked: nothing lists it)
 #   4. expo prebuild --platform android
 #   5. patch expo-modules-core (expo-modules-core-59.patch)
@@ -34,11 +34,7 @@ node -e '
   fs.writeFileSync("app.json", JSON.stringify(app, null, 2) + "\n");'
 npm install --no-audit --no-fund
 
-# 2. The fork, from this checkout.
-(cd "$REPO" && ./gradlew -q -PkotlinVersion=2.3.21 -PrexcMavenRepo="$APP/rexc/maven" -PskipHermesEnvBuild \
-  :compiler-plugin:publishAllPublicationsToRexcLocalRepository \
-  :gradle-plugin:publishAllPublicationsToRexcLocalRepository \
-  :react:publishAllPublicationsToRexcLocalRepository)
+# 2. The Rexc Rust crates, from this checkout (`dev.improve.rexc:0.3.2-rexc.1` resolves from Maven Central).
 mkdir -p "$APP/rexc/crates"
 for crate in rexc rexc-buffer rexc-macros rexc-decl rexc-codegen; do
   rsync -a --delete --exclude target "$REPO/crates/$crate/" "$APP/rexc/crates/$crate/"
@@ -58,7 +54,6 @@ patch -p1 -d node_modules/expo-modules-core < "$HERE/expo-modules-core-59.patch"
 
 # 6. The app's own lines.
 rsync -a "$HERE/@assets/overlay/android/" android/
-perl -0pi -e 's/((?:allprojects|buildscript) \{\n  repositories \{\n)/$1    \/\/ Rexc: the fork of expo-modules-v2 (create-app.sh step 2).\n    maven { url "\$rootDir\/..\/rexc\/maven" }\n/g' android/build.gradle
 perl -pi -e 's/^reactNativeArchitectures=.*/reactNativeArchitectures=arm64-v8a/; s/^org\.gradle\.jvmargs=.*/org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m/' android/gradle.properties
 printf '\n# Rexc: the prebuilt expo-modules-core libraries were built against the stock expo-modules-v2.\nexpo.core.buildFromSource=true\n' >> android/gradle.properties
 perl -0pi -e 's/^react \{\n/react {\n    \/\/ Rexc spike: the debug build embeds its JS bundle too, so headless hosts need no Metro.\n    debuggableVariants = []\n/m; s/^android \{\n/android {\n    if (findProperty("rexcTestBuildType")) { testBuildType findProperty("rexcTestBuildType") }\n/m; s/(        applicationId \x27dev\.rexcspike\.app\x27\n)/$1        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"\n        testProguardFiles "test-proguard-rules.pro"\n/; s/^dependencies \{\n/dependencies {\n    androidTestImplementation("androidx.test:runner:1.7.0")\n    androidTestImplementation("androidx.test:core:1.7.0")\n    androidTestImplementation("androidx.test.ext:junit:1.3.0")\n    androidTestImplementation("junit:junit:4.13.2")\n/m' android/app/build.gradle

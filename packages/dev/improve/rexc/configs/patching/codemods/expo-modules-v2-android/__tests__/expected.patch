@@ -938,7 +938,7 @@ index 00adeea..c7f3e9d 100644
      // An unboxed Int needs neither, so the Kotlin accessors are exported directly.
      val count = props.getValue("count")
 diff --git a/build.gradle.kts b/build.gradle.kts
-index c37c597..85b843a 100644
+index c37c597..e46a4c4 100644
 --- a/build.gradle.kts
 +++ b/build.gradle.kts
 @@ -9,6 +9,7 @@ plugins {
@@ -961,7 +961,7 @@ index c37c597..85b843a 100644
    version = expoModulesV2Version
  }
  
-@@ -54,6 +58,12 @@ fun Project.configureJavaCompatibility() {
+@@ -54,6 +58,21 @@ fun Project.configureJavaCompatibility() {
  
  fun Project.configureCentralPublishing() {
    plugins.withId("com.vanniktech.maven.publish") {
@@ -971,9 +971,52 @@ index c37c597..85b843a 100644
 +        repositories { maven { name = "rexcLocal"; url = uri(dir) } }
 +      }
 +    }
++    // Rexc: the Gradle plugin marker uses upstream's `io.github.expo.modules.v2` group, which we do
++    // not own on Maven Central. Consumers resolve `dev.improve.rexc:expo-modules-v2-gradle-plugin` directly.
++    tasks.withType<org.gradle.api.publish.maven.tasks.PublishToMavenRepository>().configureEach {
++      onlyIf("Rexc does not publish io.github.expo plugin markers to Maven Central") {
++        val isCentral = repository.name.equals("centralBundle", ignoreCase = true) ||
++          repository.name.equals("mavenCentral", ignoreCase = true)
++        !(isCentral && publication.groupId.startsWith("io.github.expo"))
++      }
++    }
      extensions.configure<MavenPublishBaseExtension> {
        publishToMavenCentral(automaticRelease = true)
  
+@@ -65,7 +84,7 @@ fun Project.configureCentralPublishing() {
+       pom {
+         name = project.name
+         inceptionYear = "2026"
+-        url = "https://github.com/expo/expo-modules-v2-android"
++        url = "https://github.com/ImproveLabs/Rexc"
+         licenses {
+           license {
+             name = "The MIT License"
+@@ -74,6 +93,11 @@ fun Project.configureCentralPublishing() {
+           }
+         }
+         developers {
++          developer {
++            id = "improvelabs"
++            name = "Improve Labs"
++            url = "https://github.com/ImproveLabs"
++          }
+           developer {
+             id = "expo"
+             name = "Expo"
+@@ -81,9 +105,9 @@ fun Project.configureCentralPublishing() {
+           }
+         }
+         scm {
+-          url = "https://github.com/expo/expo-modules-v2-android"
+-          connection = "scm:git:git://github.com/expo/expo-modules-v2-android.git"
+-          developerConnection = "scm:git:ssh://github.com/expo/expo-modules-v2-android.git"
++          url = "https://github.com/ImproveLabs/Rexc"
++          connection = "scm:git:git://github.com/ImproveLabs/Rexc.git"
++          developerConnection = "scm:git:ssh://git@github.com/ImproveLabs/Rexc.git"
+         }
+       }
+     }
 diff --git a/compiler-plugin/box-support/io/github/expo/modules/v2/boxsupport/Exports.kt b/compiler-plugin/box-support/io/github/expo/modules/v2/boxsupport/Exports.kt
 index 33b7636..a4a8949 100644
 --- a/compiler-plugin/box-support/io/github/expo/modules/v2/boxsupport/Exports.kt
@@ -3224,7 +3267,7 @@ index 74ecee2..8f9139b 100644
  
    private companion object {
 diff --git a/react/build.gradle.kts b/react/build.gradle.kts
-index 4931ec0..6d921ec 100644
+index 4931ec0..a857f08 100644
 --- a/react/build.gradle.kts
 +++ b/react/build.gradle.kts
 @@ -45,6 +45,24 @@ mavenPublishing {
@@ -3286,19 +3329,21 @@ index 4931ec0..6d921ec 100644
      }
    }
  
-@@ -111,6 +132,11 @@ android {
+@@ -111,6 +132,13 @@ android {
          "**/libreactnative.so",
          "**/libfbjni.so",
        )
 +      // Rexc: a published AAR leaves librexc-core out like libexpo-modules-v2: the consumer's
 +      // expo-modules-core builds both from the cpp zip, and two copies would collide in the APK.
-+      if (providers.gradleProperty("rexcMavenRepo").isPresent) {
++      if (providers.gradleProperty("rexcMavenRepo").isPresent ||
++        gradle.startParameter.taskNames.any { it.contains("Central", ignoreCase = true) }
++      ) {
 +        excludes += "**/librexc-core.so"
 +      }
      }
    }
  }
-@@ -128,6 +154,7 @@ dependencies {
+@@ -128,6 +156,7 @@ dependencies {
    api(libs.kolibri.runtime)
    api(libs.kotlinx.coroutines.core)
    compileOnly(libs.androidx.annotation)
@@ -3306,7 +3351,7 @@ index 4931ec0..6d921ec 100644
  
    // React Native supplies both halves of the host: `libjsi.so` (through the `jsi` prefab this
    // module's CMake links against) and the ReactContext the scheduler posts to. `compileOnly` is not
-@@ -148,6 +175,13 @@ val cppSourcesZip by tasks.registering(Zip::class) {
+@@ -148,6 +177,13 @@ val cppSourcesZip by tasks.registering(Zip::class) {
    from(apiCppDir) {
      include("expo-modules-v2/**", "expo-jsi/**")
    }

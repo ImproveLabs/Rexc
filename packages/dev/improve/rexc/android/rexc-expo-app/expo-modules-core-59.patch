@@ -44,17 +44,7 @@
    private fun instantiate(moduleClass: Class<out Module>): Module {
 --- a/expo-module-gradle-plugin/build.gradle.kts
 +++ b/expo-module-gradle-plugin/build.gradle.kts
-@@ -8,6 +8,9 @@
- }
- 
- repositories {
-+  // Rexc: the fork of expo-modules-v2 (gradle plugin, compiler plugin, react), published to the
-+  // app's rexc/maven by create-app.sh. This directory is <app>/node_modules/expo-modules-core/expo-module-gradle-plugin.
-+  maven { url = uri(rootDir.resolve("../../../rexc/maven")) }
-   google()
-   mavenCentral()
- }
-@@ -33,7 +36,7 @@
+@@ -33,7 +33,7 @@
    implementation("com.facebook.react:react-native-gradle-plugin")
    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
    implementation("io.github.expo.pika:pika-gradle:1.1.2")

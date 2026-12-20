@@ -92,55 +92,11 @@ jobs:
           name: rexc-macros
           path: rexc-apple/.build/release/RexcMacros
           if-no-files-found: error
-  build-android:
-    name: Build Android Maven repository
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          submodules: true
-      - name: Set up Vite+
-        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28
-        with:
-          run-install: false
-      - name: Install the workspace and patch the upstream repositories
-        run: vp install --frozen-lockfile
-      - name: Set up JDK 17
-        uses: actions/setup-java@v6
-        with:
-          distribution: zulu
-          java-version: '17'
-      - name: Setup Android SDK & NDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
-      - name: Install NDK 27.1.12297006
-        run: sdkmanager "platforms;android-36" "ndk;27.1.12297006" "cmake;3.22.1"
-      - name: Publish :react, :gradle-plugin, and :compiler-plugin per Kotlin version
-        run: |
-          MAVEN_OUT="$GITHUB_WORKSPACE/maven"
-          ./gradlew -PskipHermesEnvBuild -PrexcMavenRepo="$MAVEN_OUT" \
-            :gradle-plugin:publishAllPublicationsToRexcLocalRepository \
-            :react:publishAllPublicationsToRexcLocalRepository
-          while IFS= read -r kv; do
-            [ -z "$kv" ] && continue
-            ./gradlew -PkotlinVersion="$kv" -PskipHermesEnvBuild -PrexcMavenRepo="$MAVEN_OUT" \
-              :compiler-plugin:publishAllPublicationsToRexcLocalRepository
-          done < repos.gen/expo-modules-v2-android/gradle/kotlin-versions.txt
-      - name: Upload android-maven
-        uses: actions/upload-artifact@v7
-        with:
-          name: android-maven
-          path: maven
-          if-no-files-found: error
   stage:
     name: Stage and verify @improvelabs/rexc
     needs:
       - build-codegen
       - build-apple
-      - build-android
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -175,7 +131,7 @@ jobs:
         working-directory: hosts/node
         run: |
           bun install --frozen-lockfile
-          ARGS=(--maven "$GITHUB_WORKSPACE/artifacts/android-maven" --macros "$GITHUB_WORKSPACE/artifacts/rexc-macros/RexcMacros" --codegen-dir "$GITHUB_WORKSPACE/codegen")
+          ARGS=(--macros "$GITHUB_WORKSPACE/artifacts/rexc-macros/RexcMacros" --codegen-dir "$GITHUB_WORKSPACE/codegen")
           ./node_modules/.bin/tsc -p tsconfig.build.json
           bun scripts/package.ts "${ARGS[@]}"
       - name: Verify staged packages
@@ -190,7 +146,6 @@ jobs:
           test -f dist/apple/RexcNodeAPI/Runtime.swift
           test -f dist/apple/RexcCNodeAPI/module.modulemap
           test -f dist/android/cpp/CMakeLists.txt
-          test -d dist/android/maven/dev/improve/rexc/expo-modules-v2-react
           npm pack ./dist --dry-run
           for dir in dist/platforms/*; do
             test -f "$dir/package.json"

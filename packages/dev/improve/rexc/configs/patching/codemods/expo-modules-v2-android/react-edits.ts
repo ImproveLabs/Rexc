@@ -81,7 +81,9 @@ export const REACT_EDITS: AnchoredEdits = {
             "      )\n" +
             "      // Rexc: a published AAR leaves librexc-core out like libexpo-modules-v2: the consumer's\n" +
             "      // expo-modules-core builds both from the cpp zip, and two copies would collide in the APK.\n" +
-            '      if (providers.gradleProperty("rexcMavenRepo").isPresent) {\n' +
+            '      if (providers.gradleProperty("rexcMavenRepo").isPresent ||\n' +
+            '        gradle.startParameter.taskNames.any { it.contains("Central", ignoreCase = true) }\n' +
+            "      ) {\n" +
             '        excludes += "**/librexc-core.so"\n' +
             "      }\n",
         },
