@@ -241,20 +241,26 @@ impl<A: Args, R: Encode + 'static> Encode for Closure<A, R> {
 }
 
 extern "C" fn release<S>(context: *mut c_void) {
-    drop(unsafe { Arc::from_raw(context as *const S) });
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        drop(unsafe { Arc::from_raw(context as *const S) });
+    }));
 }
 
 /// Writes bytes into `out` with malloc, which Swift frees.
 #[inline]
 fn write_out(out: *mut RexcBuf, bytes: &[u8]) {
-    let ptr = if bytes.is_empty() {
-        std::ptr::null_mut()
-    } else {
-        let ptr = unsafe { malloc(bytes.len()) } as *mut u8;
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len()) };
-        ptr
-    };
-    unsafe { std::ptr::write(out, RexcBuf { ptr, len: bytes.len(), cap: bytes.len() }) };
+    if bytes.is_empty() {
+        unsafe { std::ptr::write(out, RexcBuf { ptr: std::ptr::null_mut(), len: 0, cap: 0 }) };
+        return;
+    }
+    let ptr = unsafe { malloc(bytes.len()) } as *mut u8;
+    if ptr.is_null() {
+        std::alloc::handle_alloc_error(std::alloc::Layout::from_size_align(bytes.len(), 1).unwrap());
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+        std::ptr::write(out, RexcBuf { ptr, len: bytes.len(), cap: bytes.len() });
+    }
 }
 
 #[cold]
@@ -315,10 +321,12 @@ extern "C" fn call_sync<A: Args, R: Encode, F: Fn(A) -> Result<R> + Send + Sync>
     let Some(_guard) = slot.enter() else {
         return write_error_out(out, REXC_DROPPED, "ERR_REXC_CLOSURE_DROPPED", "the Rust closure was dropped by its owner");
     };
-    let input = if args.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(args, len) } };
-    match A::decode_args(&mut Reader::new(input)) {
-        Err(error) => write_error_out(out, REXC_DECODE_ERROR, &error.code, &error.message),
-        Ok(arguments) => write_outcome_out(out, catch_unwind(AssertUnwindSafe(|| (slot.func)(arguments)))),
+    let input = if args.is_null() || len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, len) } };
+    let decoded = catch_unwind(AssertUnwindSafe(|| A::decode_args(&mut Reader::new(input))));
+    match decoded {
+        Err(payload) => write_error_out(out, REXC_ERROR, "ERR_REXC_PANIC", &crate::panic_message(&*payload)),
+        Ok(Err(error)) => write_error_out(out, REXC_DECODE_ERROR, &error.code, &error.message),
+        Ok(Ok(arguments)) => write_outcome_out(out, catch_unwind(AssertUnwindSafe(|| (slot.func)(arguments)))),
     }
 }
 
@@ -519,7 +527,7 @@ impl<R: Encode + Send + 'static> AsyncTask<R> {
             };
             *slot = None;
             drop(slot);
-            if let Some(completion) = self.completion.lock().unwrap().take() {
+            if let Some(completion) = self.completion.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 finish_outcome(completion, output);
             }
             return;
@@ -549,11 +557,14 @@ extern "C" fn call_async<A: Args, R: Encode + Send + 'static, F: AsyncCallable<A
     let Some(_guard) = slot.enter() else {
         return finish_error(completion, REXC_DROPPED, "ERR_REXC_CLOSURE_DROPPED", "the Rust closure was dropped by its owner");
     };
-    let input = if args.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(args, len) } };
-    let arguments = match A::decode_args(&mut Reader::new(input)) {
-        Ok(arguments) => arguments,
-        Err(error) => {
+    let input = if args.is_null() || len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, len) } };
+    let arguments = match catch_unwind(AssertUnwindSafe(|| A::decode_args(&mut Reader::new(input)))) {
+        Ok(Ok(arguments)) => arguments,
+        Ok(Err(error)) => {
             return finish_error(completion, REXC_DECODE_ERROR, &error.code, &error.message);
+        }
+        Err(payload) => {
+            return finish_outcome::<R>(completion, Err(payload));
         }
     };
     // Creating the future runs the closure up to its first await: a panic there is reported too.

@@ -47,6 +47,9 @@ class ClosureTest {
     // A panic in the closure: a coded Kotlin exception.
     assertTrue(line("panic pressKey(1):").startsWith("Err(\"ERR_REXC_PANIC: boom 1"), report)
     assertEquals("\"ERR_REXC_PANIC\"", line("panic pressKeyOnThread(1):"))
+    assertEquals("true", line("jni in buffered closure:"))
+    assertEquals("true", line("jni in slot closure:"))
+    assertEquals("true", line("emoji error roundtrip:"))
     // The closure calls back into the module while Kotlin is inside the call that invoked it.
     assertEquals("25", line("twice(add 10, 5):"))
     // A buffered call inside a closure inside a buffered call: both buffers intact.

@@ -6,9 +6,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include <kolibri/env.h>
-#include <kolibri/string_utils.h>
 
 namespace rexc::android::buffers {
   namespace {
@@ -49,6 +49,108 @@ namespace rexc::android::buffers {
       *out = error;
     }
 
+    jstring newJStringFromCStr(JNIEnv* env, const char* utf8) {
+      if (utf8 == nullptr) {
+        return nullptr;
+      }
+      const size_t len = std::strlen(utf8);
+      if (len == 0) {
+        const jchar empty = 0;
+        return env->NewString(&empty, 0);
+      }
+      const auto* data = reinterpret_cast<const uint8_t*>(utf8);
+      bool simpleAscii = true;
+      for (size_t i = 0; i < len; i++) {
+        if (data[i] >= 0x80) {
+          simpleAscii = false;
+          break;
+        }
+      }
+      if (simpleAscii) {
+        return env->NewStringUTF(utf8);
+      }
+      std::vector<jchar> utf16(len);
+      jsize n = 0;
+      for (size_t i = 0; i < len;) {
+        const uint8_t b0 = data[i++];
+        if (b0 < 0x80) {
+          utf16[n++] = static_cast<jchar>(b0);
+        } else if ((b0 & 0xE0) == 0xC0 && i < len && (data[i] & 0xC0) == 0x80) {
+          const uint32_t cp = ((static_cast<uint32_t>(b0) & 0x1Fu) << 6) | (static_cast<uint32_t>(data[i++]) & 0x3Fu);
+          utf16[n++] = cp >= 0x80u ? static_cast<jchar>(cp) : static_cast<jchar>(0xFFFDu);
+        } else if ((b0 & 0xF0) == 0xE0 && i + 1 < len && (data[i] & 0xC0) == 0x80 && (data[i + 1] & 0xC0) == 0x80) {
+          const uint8_t b1 = data[i++];
+          const uint8_t b2 = data[i++];
+          const uint32_t cp = ((static_cast<uint32_t>(b0) & 0x0Fu) << 12) |
+            ((static_cast<uint32_t>(b1) & 0x3Fu) << 6) |
+            (static_cast<uint32_t>(b2) & 0x3Fu);
+          utf16[n++] = (cp >= 0x800u && (cp < 0xD800u || cp > 0xDFFFu))
+            ? static_cast<jchar>(cp)
+            : static_cast<jchar>(0xFFFDu);
+        } else if ((b0 & 0xF8) == 0xF0 && i + 2 < len &&
+                   (data[i] & 0xC0) == 0x80 && (data[i + 1] & 0xC0) == 0x80 && (data[i + 2] & 0xC0) == 0x80) {
+          const uint8_t b1 = data[i++];
+          const uint8_t b2 = data[i++];
+          const uint8_t b3 = data[i++];
+          uint32_t cp = ((static_cast<uint32_t>(b0) & 0x07u) << 18) |
+            ((static_cast<uint32_t>(b1) & 0x3Fu) << 12) |
+            ((static_cast<uint32_t>(b2) & 0x3Fu) << 6) |
+            (static_cast<uint32_t>(b3) & 0x3Fu);
+          if (cp >= 0x10000u && cp <= 0x10FFFFu) {
+            cp -= 0x10000u;
+            utf16[n++] = static_cast<jchar>(0xD800u | (cp >> 10));
+            utf16[n++] = static_cast<jchar>(0xDC00u | (cp & 0x3FFu));
+          } else {
+            utf16[n++] = 0xFFFD;
+          }
+        } else {
+          utf16[n++] = 0xFFFD;
+        }
+      }
+      return env->NewString(utf16.data(), n);
+    }
+
+    std::string jstringToUtf8(JNIEnv* env, jstring value) {
+      if (value == nullptr) {
+        return {};
+      }
+      const jsize utf16Len = env->GetStringLength(value);
+      if (utf16Len <= 0) {
+        return {};
+      }
+      std::vector<jchar> utf16(static_cast<size_t>(utf16Len));
+      env->GetStringRegion(value, 0, utf16Len, utf16.data());
+      std::string out;
+      out.reserve(static_cast<size_t>(utf16Len) * 3);
+      for (jsize i = 0; i < utf16Len;) {
+        const uint32_t c = utf16[i++];
+        if (c < 0x80u) {
+          out.push_back(static_cast<char>(c));
+        } else if (c < 0x800u) {
+          out.push_back(static_cast<char>(0xC0u | (c >> 6)));
+          out.push_back(static_cast<char>(0x80u | (c & 0x3Fu)));
+        } else if (c >= 0xD800u && c <= 0xDBFFu) {
+          if (i < utf16Len && utf16[i] >= 0xDC00u && utf16[i] <= 0xDFFFu) {
+            const uint32_t c2 = utf16[i++];
+            const uint32_t cp = 0x10000u + (((c - 0xD800u) << 10) | (c2 - 0xDC00u));
+            out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+          } else {
+            out.append("\xEF\xBF\xBD", 3);
+          }
+        } else if (c >= 0xDC00u && c <= 0xDFFFu) {
+          out.append("\xEF\xBF\xBD", 3);
+        } else {
+          out.push_back(static_cast<char>(0xE0u | (c >> 12)));
+          out.push_back(static_cast<char>(0x80u | ((c >> 6) & 0x3Fu)));
+          out.push_back(static_cast<char>(0x80u | (c & 0x3Fu)));
+        }
+      }
+      return out;
+    }
+
     /** Turns a pending Kotlin exception into *error (code and message as Expo describes them). */
     bool takeException(JNIEnv* env, rexc_error** error) {
       if (!env->ExceptionCheck()) [[likely]] {
@@ -65,7 +167,7 @@ namespace rexc::android::buffers {
       } else {
         auto code = static_cast<jstring>(env->GetObjectArrayElement(description, 0));
         auto message = static_cast<jstring>(env->GetObjectArrayElement(description, 1));
-        setError(error, expo::kolibri::toStdString(env, code), expo::kolibri::toStdString(env, message));
+        setError(error, jstringToUtf8(env, code), jstringToUtf8(env, message));
         env->DeleteLocalRef(code);
         env->DeleteLocalRef(message);
         env->DeleteLocalRef(description);
@@ -118,9 +220,18 @@ namespace rexc::android::buffers {
       if (isClosed(env, static_cast<jobject>(ref))) {
         return 1;
       }
-      jstring text = env->NewStringUTF(canonical);
+      jstring text = newJStringFromCStr(env, canonical);
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        if (recorded != nullptr) {
+          *recorded = copyString("(the Kotlin side could not record a layout)");
+        }
+        return 2;
+      }
       auto other = static_cast<jstring>(env->CallObjectMethod(static_cast<jobject>(ref), gClasses.recordLayout, text));
-      env->DeleteLocalRef(text);
+      if (text != nullptr) {
+        env->DeleteLocalRef(text);
+      }
       if (env->ExceptionCheck()) {
         env->ExceptionClear();
         if (recorded != nullptr) {
@@ -132,7 +243,7 @@ namespace rexc::android::buffers {
         return 0;
       }
       if (recorded != nullptr) {
-        *recorded = copyString(expo::kolibri::toStdString(env, other));
+        *recorded = copyString(jstringToUtf8(env, other));
       }
       env->DeleteLocalRef(other);
       return 2;

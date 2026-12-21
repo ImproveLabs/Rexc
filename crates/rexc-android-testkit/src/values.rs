@@ -49,6 +49,10 @@ pub fn values_report(host: &Host) -> String {
     let _ = writeln!(out, "after: {}", show(rexc.point_count(&points[..2], "small")));
     let text = "x".repeat(300_000);
     let _ = writeln!(out, "greet 300 KB: {}", show(rexc.greet(&text).map(|s| s.len())));
+    let tricky = "crab \u{1F980}\0rocket \u{1F680} café 你好";
+    let expected = format!("Hello, {tricky}");
+    let emoji_nul_ok = rexc.greet(tricky).map(|s| s == expected).unwrap_or(false);
+    let _ = writeln!(out, "greet emoji+nul: {emoji_nul_ok}");
     out
 }
 

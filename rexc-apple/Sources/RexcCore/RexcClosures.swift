@@ -110,6 +110,9 @@ public final class RexcRustFunction: RexcDecodable, @unchecked Sendable {
   @inlinable
   public func callSlots<each A: RexcSlot, R: RexcSlot>(_ arguments: repeat each A) throws -> R {
     guard let slots else { return try call(repeat each arguments) }
+    var count = 0
+    for _ in repeat each arguments { count += 1 }
+    guard count <= 8 else { return try call(repeat each arguments) }
     var input: (Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64) = (0, 0, 0, 0, 0, 0, 0, 0)
     withUnsafeMutableBytes(of: &input) { raw in
       var index = 0
@@ -130,7 +133,7 @@ public final class RexcRustFunction: RexcDecodable, @unchecked Sendable {
     return try await withUnsafeThrowingContinuation { (continuation: UnsafeContinuation<R, any Error>) in
       let box = _RexcAsyncClosureBox<R>(owner: self, continuation: continuation)
       withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { scratch in
-        var writer = RexcWriter(stackScratch: scratch)
+        var writer = RexcWriter(stackScratch: scratch, handles: .lent)
         for argument in repeat each arguments {
           argument.rexcEncode(into: &writer)
         }
@@ -247,7 +250,7 @@ private final class _RexcAsyncClosureBox<R: RexcDecodable & Sendable>: _RexcAsyn
 
 private let rexcClosureComplete: rexc_complete_fn = { context, status, pointer, count in
   let box = Unmanaged<_RexcAsyncClosureBase>.fromOpaque(context!).takeRetainedValue()
-  var reader = RexcReader(pointer, count)
+  var reader = RexcReader(pointer, count, handles: .given)
   box.finish(status, &reader)
 }
 

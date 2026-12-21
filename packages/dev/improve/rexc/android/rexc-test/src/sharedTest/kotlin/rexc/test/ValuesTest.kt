@@ -45,5 +45,6 @@ class ValuesTest {
     assertEquals("(40000, Some((39999.0, -39999.0)))", line("manyPoints 640 KB:"))
     assertEquals("\"small:2:1.0\"", line("after:"))
     assertEquals("300007", line("greet 300 KB:"))
+    assertEquals("true", line("greet emoji+nul:"))
   }
 }

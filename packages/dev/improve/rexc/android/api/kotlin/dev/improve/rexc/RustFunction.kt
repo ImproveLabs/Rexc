@@ -14,7 +14,6 @@ import io.github.expo.modules.v2.converters.SlotFunction
 import io.github.expo.modules.v2.converters.TypeConverter
 import io.github.expo.modules.v2.converters.FunctionSignature
 import io.github.expo.modules.v2.async.Promise
-import java.lang.ref.Reference
 import java.nio.BufferOverflowException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -60,12 +59,8 @@ class RustFunction @CalledFromNative(by = "rexc/RexcCore.cpp") private construct
     view.buffer
   }
 
-  override fun invokeBuffered(buffer: BinaryBuffer): Int {
-    val written = RexcNatives.nativeCallClosureFast(ptr, buffer.position)
-    Reference.reachabilityFence(this)
-    if (written < 0) RexcNatives.nativeThrowClosureError()
-    return written
-  }
+  override fun invokeBuffered(buffer: BinaryBuffer): Int =
+    RexcNatives.nativeCallClosureFast(this, ptr, buffer.position)
 
   override fun resultBuffer(written: Int): BinaryBuffer = view().buffer.also {
     it.position = 0
@@ -162,12 +157,8 @@ class RustFunction @CalledFromNative(by = "rexc/RexcCore.cpp") private construct
 
     fun arg(buffer: BinaryBuffer, index: Int, value: Any?) = params[index].writeToBuffer(buffer, value)
 
-    fun finish(buffer: BinaryBuffer): Any? {
-      val written = RexcNatives.nativeCallClosureFast(function.ptr, buffer.position)
-      Reference.reachabilityFence(function)
-      if (written < 0) RexcNatives.nativeThrowClosureError()
-      return readResult(written)
-    }
+    fun finish(buffer: BinaryBuffer): Any? =
+      readResult(RexcNatives.nativeCallClosureFast(function, function.ptr, buffer.position))
 
     /**
      * Arguments that do not fit the thread's buffer (256 KiB): encoded again into a direct buffer
@@ -557,8 +548,7 @@ object RexcClosureCalls {
   internal fun cancel(id: Long) {
     val waiter = waiting.remove(id) ?: return
     val function = waiter.caller.function
-    RexcNatives.nativeCancelClosureFast(function.ptr, id)
-    Reference.reachabilityFence(function)
+    RexcNatives.nativeCancelClosureFast(function, function.ptr, id)
   }
 
   /** A buffer for a settled result of [length] bytes, which the core fills before [settle]. */

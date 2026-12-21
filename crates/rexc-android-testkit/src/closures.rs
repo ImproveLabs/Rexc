@@ -55,6 +55,46 @@ pub fn closure_report(host: &Host) -> String {
     let _ = writeln!(out, "panic pressKeyOnThread(1): {}", show(rexc.press_key_on_thread(1)));
     drop(panicky);
 
+    // 4b. JNI calls (FindClass, which walks the ART stack) inside sync & primitive closures,
+    // plus 4-byte UTF-8 emoji error messages across throwCallException / takeException.
+    let jni_check = || -> bool {
+        let Ok(raw_env) = rexc::android::env() else { return false };
+        let env = raw_env as JNIEnv;
+        unsafe {
+            let find_class: unsafe extern "system" fn(JNIEnv, *const std::ffi::c_char) -> *mut c_void =
+                std::mem::transmute(crate::jni::env_fn(env, 6));
+            let delete_local_ref: unsafe extern "system" fn(JNIEnv, *mut c_void) =
+                std::mem::transmute(crate::jni::env_fn(env, 23));
+            let cls = find_class(env, c"java/lang/String".as_ptr());
+            if cls.is_null() {
+                return false;
+            }
+            delete_local_ref(env, cls);
+            true
+        }
+    };
+    let jni_closure = Closure::new_in(host, move |_event: KeyEvent| jni_check());
+    let _ = rexc.on_key(&jni_closure);
+    let _ = writeln!(out, "jni in buffered closure: {}", show(rexc.press_key(1)));
+    drop(jni_closure);
+
+    let jni_slot_closure = Closure::new_in(host, move |x: i32| if jni_check() { x + 10 } else { -1 });
+    rexc.on_primitive(&jni_slot_closure).expect("onPrimitive jni");
+    let slot_jni_ok = rexc.twice(&jni_slot_closure, 5).map(|v| v == 25).unwrap_or(false);
+    let _ = writeln!(out, "jni in slot closure: {slot_jni_ok}");
+    drop(jni_slot_closure);
+
+    let emoji_err = Closure::try_new_in(host, |_: KeyEvent| -> rexc::Result<bool> {
+        Err(rexc::Error::new("ERR_EMOJI_\u{1F980}", "crab \u{1F980} rocket \u{1F680}"))
+    });
+    let _ = rexc.on_key(&emoji_err);
+    let emoji_matched = match rexc.press_key(1) {
+        Err(err) => err.code == "ERR_EMOJI_\u{1F980}" && err.message.contains("crab \u{1F980} rocket \u{1F680}"),
+        Ok(_) => false,
+    };
+    let _ = writeln!(out, "emoji error roundtrip: {emoji_matched}");
+    drop(emoji_err);
+
     // 5. Reentrancy: the closure calls back into the module while Kotlin is inside twice().
     let inner = rexc.clone();
     let add_ten = Closure::new_in(host, move |x: i32| inner.add(x, 10).unwrap_or(-1));

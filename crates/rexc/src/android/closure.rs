@@ -107,7 +107,9 @@ fn dropped() -> Error {
 }
 
 unsafe extern "C" fn drop_body<F>(ctx: *mut c_void) {
-    drop(Arc::from_raw(ctx as *const Body<F>));
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        drop(Arc::from_raw(ctx as *const Body<F>));
+    }));
 }
 
 impl<A: Args, R: Encode + 'static> Closure<A, R> {
@@ -391,7 +393,7 @@ fn pending() -> &'static Mutex<HashMap<i64, Arc<dyn Cancel>>> {
 
 /// Async closure calls still pending: for tests.
 pub fn pending_async_calls() -> usize {
-    pending().lock().unwrap().len()
+    pending().lock().unwrap_or_else(|e| e.into_inner()).len()
 }
 
 impl<R: Encode + Send + 'static> Task<R> {
@@ -432,7 +434,7 @@ impl<R: Encode + Send + 'static> Task<R> {
             if self.cancelled.load(Ordering::Acquire) {
                 return None;
             }
-            pending().lock().unwrap().remove(&self.call);
+            pending().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.call);
             if inline {
                 return Some(output);
             }
@@ -531,7 +533,7 @@ impl<A: Args, R: Encode + Send + 'static> AsyncClosure<A, R> {
                 notified: AtomicBool::new(false),
                 cancelled: AtomicBool::new(false),
             });
-            pending().lock().unwrap().insert(call, task.clone());
+            pending().lock().unwrap_or_else(|e| e.into_inner()).insert(call, task.clone());
             match task.run(true) {
                 None => REXC_PENDING,
                 Some(Ok(value)) => {
@@ -561,10 +563,12 @@ impl<A: Args, R: Encode + Send + 'static> AsyncClosure<A, R> {
             }
         }
         unsafe extern "C" fn cancel(_: *mut c_void, call: i64) {
-            let task = pending().lock().unwrap().remove(&call);
-            if let Some(task) = task {
-                task.cancel();
-            }
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                let task = pending().lock().unwrap_or_else(|e| e.into_inner()).remove(&call);
+                if let Some(task) = task {
+                    task.cancel();
+                }
+            }));
         }
 
         let api = host.api;

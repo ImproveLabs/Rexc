@@ -1,6 +1,5 @@
 package dev.improve.rexc
 
-import dalvik.annotation.optimization.FastNative
 import io.github.expo.kolibri.CalledFromNative
 import io.github.expo.modules.v2.SharedRef
 import io.github.expo.modules.v2.sharedobjects.SharedObjectRegistry
@@ -72,9 +71,9 @@ internal object RexcRefs {
   /** The object behind a handle Rust gave; the handle is deleted. */
   fun take(handle: Long): Any = checkNotNull(nativeRefTake(handle)) { "Rust gave a SharedRef handle to a collected object" }
 
-  @FastNative @JvmStatic external fun nativeRefLend(value: Any): Long
+  @JvmStatic external fun nativeRefLend(value: Any): Long
 
-  @FastNative @JvmStatic external fun nativeRefRelease(handle: Long)
+  @JvmStatic external fun nativeRefRelease(handle: Long)
 
-  @FastNative @JvmStatic external fun nativeRefTake(handle: Long): Any?
+  @JvmStatic external fun nativeRefTake(handle: Long): Any?
 }

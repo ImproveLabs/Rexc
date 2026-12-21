@@ -80,11 +80,13 @@ pub(crate) fn call_rust_sync(id: u32, args: wasm_bindgen::JsValue) -> wasm_bindg
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn rust_closure_new<A, R, F>(body: F) -> super::Closure<A, R>
 where
-    A: crate::closure::EncodeArgsJs + crate::closure::DecodeArgsJs,
+    A: crate::closure::EncodeArgsJs + crate::closure::DecodeArgsJs + 'static,
     R: super::JsArg + 'static,
     F: Fn(A) -> crate::Result<R> + Send + Sync + 'static,
 {
     use wasm_bindgen::JsCast;
+    let body: Arc<dyn Fn(A) -> crate::Result<R> + Send + Sync> = Arc::new(body);
+    let handler_body = body.clone();
     let rust_id = {
         register_rust_sync(Arc::new(move |packed| {
             let array = if packed.is_instance_of::<js_sys::Array>() {
@@ -95,7 +97,7 @@ where
                 array
             };
             match A::pull_js(&array) {
-                Ok(arguments) => match body(arguments) {
+                Ok(arguments) => match handler_body(arguments) {
                     Ok(value) => R::into_js(value),
                     Err(error) => super::js_error::error_to_js(error),
                 },
@@ -109,7 +111,7 @@ where
     }
     let callback = rexc_make_rust_sync_callback(rust_id);
     let js_id = super::interop::retain_js_closure(&callback) as u64;
-    super::Closure::from_js_and_rust_sync(js_id, rust_id as u64)
+    super::Closure::from_js_and_rust_sync(js_id, rust_id as u64, body)
 }
 
 /// Keeps closure argument slots alive across an async platform call (reference-count bump on the host).

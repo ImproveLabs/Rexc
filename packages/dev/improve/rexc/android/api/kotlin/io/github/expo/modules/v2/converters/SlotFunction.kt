@@ -7,7 +7,7 @@ import io.github.expo.kolibri.binary.BinaryBuffer
 /**
  * A function called directly over the thread's [BinaryBuffer] (Stage S7: unboxed `fun interface`
  * closures taking `@Record`s, strings, primitives, etc., with no `Any?` boxing and no `FunctionN`
- * wrapper). Implemented by `dev.improve.rexc.RustFunction` on top of `@CriticalNative`.
+ * wrapper). Implemented by `dev.improve.rexc.RustFunction` over JNI.
  */
 interface BufferedFunction {
   /** Rewinds and returns this thread's shared [BinaryBuffer] for writing arguments. */

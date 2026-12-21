@@ -621,7 +621,7 @@ public final class RexcInstalledClosures: @unchecked Sendable {
   }
 
   private func drainReaders() {
-    while activeReaders.load(ordering: .acquiring) > 0 {
+    while activeReaders.load(ordering: .sequentiallyConsistent) > 0 {
       sched_yield()
     }
   }
@@ -632,7 +632,7 @@ public final class RexcInstalledClosures: @unchecked Sendable {
     var toRelease: AnyObject? = nil
     lock.lock()
     if index < Self.inlineCapacity {
-      if let oldPtr = inlineSlots[index].exchange(raw, ordering: .releasing) {
+      if let oldPtr = inlineSlots[index].exchange(raw, ordering: .sequentiallyConsistent) {
         drainReaders()
         toRelease = Unmanaged<AnyObject>.fromOpaque(oldPtr).takeRetainedValue()
       }
@@ -644,7 +644,7 @@ public final class RexcInstalledClosures: @unchecked Sendable {
     let currentPtr = overflowSlots.load(ordering: .relaxed)
     let currentTable = currentPtr.map { Unmanaged<_RexcOverflowSlots>.fromOpaque($0).takeUnretainedValue() }
     if let currentTable, overflowIndex < currentTable.count {
-      if let oldPtr = currentTable.buffer[overflowIndex].exchange(raw, ordering: .releasing) {
+      if let oldPtr = currentTable.buffer[overflowIndex].exchange(raw, ordering: .sequentiallyConsistent) {
         drainReaders()
         toRelease = Unmanaged<AnyObject>.fromOpaque(oldPtr).takeRetainedValue()
       }
@@ -660,7 +660,7 @@ public final class RexcInstalledClosures: @unchecked Sendable {
       }
     }
     newTable.buffer[overflowIndex].store(raw, ordering: .relaxed)
-    overflowSlots.store(Unmanaged.passRetained(newTable).toOpaque(), ordering: .releasing)
+    overflowSlots.store(Unmanaged.passRetained(newTable).toOpaque(), ordering: .sequentiallyConsistent)
     if let currentPtr {
       drainReaders()
       toRelease = Unmanaged<_RexcOverflowSlots>.fromOpaque(currentPtr).takeRetainedValue()
@@ -681,7 +681,7 @@ public final class RexcInstalledClosures: @unchecked Sendable {
 
   @inlinable @inline(__always)
   public func get<T: Sendable>(_ index: Int, as type: T.Type = T.self) -> T? {
-    activeReaders.wrappingAdd(1, ordering: .acquiring)
+    activeReaders.wrappingAdd(1, ordering: .sequentiallyConsistent)
     defer { activeReaders.wrappingSubtract(1, ordering: .releasing) }
     let ptr: UnsafeMutableRawPointer?
     if index < Self.inlineCapacity {

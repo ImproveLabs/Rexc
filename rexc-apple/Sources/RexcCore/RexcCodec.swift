@@ -79,10 +79,15 @@ public struct RexcWriter: ~Copyable {
     var newCap = Swift.max(cap * 2, 64)
     while newCap < needed { newCap *= 2 }
     if ownsBuffer {
-      ptr = realloc(ptr, newCap)?.assumingMemoryBound(to: UInt8.self)
+      guard let grown = realloc(ptr, newCap)?.assumingMemoryBound(to: UInt8.self) else {
+        preconditionFailure("Rexc: out of memory reserving \(newCap) bytes")
+      }
+      ptr = grown
     } else {
-      let newPtr = malloc(newCap)?.assumingMemoryBound(to: UInt8.self)
-      if let newPtr, let ptr, len > 0 {
+      guard let newPtr = malloc(newCap)?.assumingMemoryBound(to: UInt8.self) else {
+        preconditionFailure("Rexc: out of memory reserving \(newCap) bytes")
+      }
+      if let ptr, len > 0 {
         newPtr.update(from: ptr, count: len)
       }
       ptr = newPtr
@@ -120,8 +125,10 @@ public struct RexcWriter: ~Copyable {
     if ownsBuffer || (inlineBase != nil && ptr == inlineBase) {
       out.pointee = rexc_buf(ptr: ptr, len: len, cap: cap)
     } else if len > 0, let ptr {
-      let copy = malloc(len)?.assumingMemoryBound(to: UInt8.self)
-      copy?.update(from: ptr, count: len)
+      let rawCopy = malloc(len)
+      precondition(rawCopy != nil, "Rexc: out of memory copying \(len) bytes")
+      let copy = rawCopy!.assumingMemoryBound(to: UInt8.self)
+      copy.update(from: ptr, count: len)
       out.pointee = rexc_buf(ptr: copy, len: len, cap: len)
     } else {
       out.pointee = rexc_buf(ptr: nil, len: 0, cap: 0)

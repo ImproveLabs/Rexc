@@ -1,7 +1,6 @@
 package dev.improve.rexc
 
 import dalvik.annotation.optimization.CriticalNative
-import dalvik.annotation.optimization.FastNative
 import io.github.expo.kolibri.Kolibri
 import io.github.expo.kolibri.binary.BinaryBuffer
 
@@ -32,12 +31,17 @@ internal object RexcNatives {
     System.loadLibrary(JS_BRIDGE_LIBRARY)
   }
 
-  /** The address of the static `rexc_api` table: what a Rust library is handed at startup. */
+  /**
+   * The address of the static `rexc_api` table: what a Rust library is handed at startup.
+   * `@CriticalNative` is safe here alone: it returns a constant address and never touches JNI, locks,
+   * allocations or callbacks. Every other native below may run Rust code, acquire locks, or touch JNI
+   * references, so none of them may use `@CriticalNative` or `@FastNative` on ART.
+   */
   @CriticalNative @JvmStatic external fun nativeApi(): Long
 
-  @FastNative @JvmStatic external fun nativeCreateHost(host: RexcHost): Long
+  @JvmStatic external fun nativeCreateHost(host: RexcHost): Long
 
-  @FastNative @JvmStatic external fun nativeDestroyHost(pointer: Long)
+  @JvmStatic external fun nativeDestroyHost(pointer: Long)
 
   /** Settles the Rust call [id]: on success the result is the first [length] bytes of this thread's buffer. */
   @JvmStatic external fun nativeComplete(id: Long, ok: Boolean, length: Int, code: String?, message: String?, fields: ByteArray?)
@@ -45,39 +49,29 @@ internal object RexcNatives {
   /** Hands the first [length] bytes of this thread's buffer to each Rust subscription in [ids]. */
   @JvmStatic external fun nativeEmit(ids: LongArray, length: Int)
 
-  /** Single-subscriber fast path of [nativeEmit]: avoids passing a [LongArray] across JNI. */
-  @JvmStatic external fun nativeEmitSingle(id: Long, length: Int)
-
   /** Reports activity [id] created or destroyed to the Rust subscribers of `rexc_api.activity_subscribe`. */
-  @CriticalNative @JvmStatic external fun nativeActivity(id: Int, created: Boolean)
+  @JvmStatic external fun nativeActivity(id: Int, created: Boolean)
 
   /**
-   * Runs the Rust closure behind [pointer] inline via `@CriticalNative` (no `JNIEnv*`, no `jclass`,
-   * no object params). Returns `>= 0` written bytes on this thread's buffer, or `-2` when a pending
-   * error was stored in TLS (caller invokes [nativeThrowClosureError]).
-   * Caller must keep the owning [RustFunction] reachable across the call.
+   * Runs the Rust closure behind [function] inline on this thread's buffer ([length] argument bytes)
+   * via standard JNI so the closure may freely call back into JNI, OpenXR/NDK, or block on locks.
+   * Passing [function] pins it as a JNI argument local reference for the entire call (including
+   * exception unwinding). Returns written result bytes on this thread's buffer, or throws
+   * [RexcCallException].
    */
-  @CriticalNative @JvmStatic external fun nativeCallClosureFast(pointer: Long, length: Int): Int
+  @JvmStatic external fun nativeCallClosureFast(function: RustFunction, pointer: Long, length: Int): Int
 
   /**
-   * Runs the Rust closure behind [pointer] inline with its arguments in eight 64-bit slots via
-   * `@CriticalNative`. Returns the result slot; if an error occurred, a TLS flag is set and
-   * [nativeHasClosureError] is checked on the cold sentinel or via [nativeCallSlots].
-   * Actually: since any 64-bit value can be a valid slot result, we return `Long` and check
-   * [nativeCallSlotsFast] only when we know or check a fast TLS flag, OR return status.
-   * Here we keep [nativeCallSlots] `@FastNative` for arbitrary 64-bit return values and also expose
-   * [nativeThrowClosureError] for `@CriticalNative` buffered calls.
+   * Runs the Rust closure behind [function] inline with its arguments in eight 64-bit slots via
+   * standard JNI. Returns the result slot, or throws [RexcCallException].
    */
-  @FastNative @JvmStatic external fun nativeCallSlots(
+  @JvmStatic external fun nativeCallSlots(
     function: RustFunction, pointer: Long,
     a0: Long, a1: Long, a2: Long, a3: Long, a4: Long, a5: Long, a6: Long, a7: Long,
   ): Long
 
-  /** Throws the [RexcCallException] stashed in TLS by [nativeCallClosureFast]. */
-  @FastNative @JvmStatic external fun nativeThrowClosureError(): Nothing
-
   /** [nativeCallClosureFast] with arguments too large for the thread's buffer: the first [length] bytes of [arguments]. */
-  @FastNative @JvmStatic @JvmName("nativeCallClosureBuffer") external fun nativeCallClosureBuffer(function: RustFunction, pointer: Long, arguments: BinaryBuffer, length: Int): Int
+  @JvmStatic @JvmName("nativeCallClosureBuffer") external fun nativeCallClosureBuffer(function: RustFunction, pointer: Long, arguments: BinaryBuffer, length: Int): Int
 
   /**
    * Starts the async Rust closure behind [function] for the call [id]: its arguments are the first [length]
@@ -86,8 +80,8 @@ internal object RexcNatives {
    */
   @JvmStatic @JvmName("nativeStartClosure") external fun nativeStartClosure(function: RustFunction, pointer: Long, arguments: BinaryBuffer?, length: Int, id: Long): Int
 
-  /** The call [id] was cancelled: Rust drops its future. */
-  @CriticalNative @JvmStatic external fun nativeCancelClosureFast(pointer: Long, id: Long)
+  /** The call [id] was cancelled: Rust drops its future (which may release JNI global references). */
+  @JvmStatic external fun nativeCancelClosureFast(function: RustFunction, pointer: Long, id: Long)
 
   /** Whether a shared library whose file name contains [name] is mapped into this process. */
   @JvmStatic external fun nativeIsLoaded(name: String): Boolean

@@ -212,13 +212,15 @@ impl Module {
             _kept: Vec<Option<SharedRef>>,
         }
         extern "C" fn run(job: *mut c_void) {
-            let job = unsafe { Box::from_raw(job as *mut Job) };
-            super::rexc_buf::with_stack_buf(|out| {
-                let status =
-                    (job.thunk)(job.instance as *const c_void, job.arguments.as_ptr(), job.arguments.len(), out);
-                let bytes = out.as_slice();
-                (job.complete)(job.context, status, bytes.as_ptr(), bytes.len());
-            });
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let job = unsafe { Box::from_raw(job as *mut Job) };
+                super::rexc_buf::with_stack_buf(|out| {
+                    let status =
+                        (job.thunk)(job.instance as *const c_void, job.arguments.as_ptr(), job.arguments.len(), out);
+                    let bytes = out.as_slice();
+                    (job.complete)(job.context, status, bytes.as_ptr(), bytes.len());
+                });
+            }));
         }
         extern "C" {
             static _dispatch_main_q: c_void;
@@ -250,9 +252,16 @@ impl Module {
             run_thunk: F,
         }
         extern "C" fn run<R, F: FnOnce(*const c_void) -> Result<R>>(job: *mut c_void) {
-            let job = unsafe { Box::from_raw(job as *mut Job<R, F>) };
-            let result = (job.run_thunk)(job.instance as *const c_void);
-            job.shared.complete_direct(result);
+            let Job { shared, instance, run_thunk } = *unsafe { Box::from_raw(job as *mut Job<R, F>) };
+            let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_thunk(instance as *const c_void)
+            })) {
+                Ok(result) => result,
+                Err(panic) => Err(Error::new("ERR_REXC_PANIC", crate::panic_message(&*panic))),
+            };
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                shared.complete_direct(result);
+            }));
         }
         extern "C" {
             static _dispatch_main_q: c_void;
@@ -277,14 +286,16 @@ impl Module {
             len: usize,
         ) {
             let listener = unsafe { &*(context as *const F) };
-            let bytes = if ptr.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(ptr, len) } };
+            let bytes = if ptr.is_null() || len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(ptr, len) } };
             // A panic must not unwind into Swift.
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener(decode_all::<P>(bytes)))).is_err() {
                 eprintln!("Rexc: an event listener panicked");
             }
         }
         extern "C" fn drop_listener<F>(context: *mut c_void) {
-            drop(unsafe { Box::from_raw(context as *mut F) });
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                drop(unsafe { Box::from_raw(context as *mut F) });
+            }));
         }
         unsafe fn unsubscribe(instance: *const c_void, token: u64) {
             rexc_apple_event_unsubscribe(instance, token);

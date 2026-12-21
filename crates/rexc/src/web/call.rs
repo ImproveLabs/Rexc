@@ -1,17 +1,18 @@
 //! Async calls, buffers, closures and subscriptions on wasm web.
 
-use crate::closure::{Args, BoxFuture, Callable};
+use crate::closure::{BoxFuture, Callable};
 use crate::codec::{Decode, Encode, Reader, Writer};
-use crate::{Error, Result};
+use crate::{Error, ErrorKind, Result};
+use std::cell::UnsafeCell;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
-use std::cell::UnsafeCell;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
 #[cfg(target_arch = "wasm32")]
-use wasm_bindgen_futures::{spawn_local, JsFuture};
+use wasm_bindgen_futures::spawn_local;
 
 /// A buffer whose clones share one 8-aligned allocation, as on Quest and Apple: Rust code lends it to several owners
 /// and views it through [`Region`] (`RegionExt::bytes`, `view`). JavaScript still gets a copy where one crosses
@@ -233,58 +234,139 @@ impl<T: 'static> Future for AsyncCall<T> {
     }
 }
 
-/// JavaScript → Rust closure handle.
-pub struct Closure<A, R> {
+#[cold]
+fn closure_dropped() -> Error {
+    Error::with_kind(
+        ErrorKind::ClosureDropped,
+        "ERR_REXC_CLOSURE_DROPPED",
+        "the Rust closure was dropped by its owner",
+    )
+}
+
+struct ClosureState<A, R> {
     id: u64,
     #[cfg(target_arch = "wasm32")]
-    rust_sync_id: Option<u64>,
-    _types: PhantomData<fn(A) -> R>,
+    rust_sync_id: AtomicU64,
+    revoked: AtomicBool,
+    body: Option<Arc<dyn Fn(A) -> Result<R> + Send + Sync>>,
 }
 
-impl<A, R> Closure<A, R> {
-    pub fn from_id(id: u64) -> Self {
-        Closure {
-            id,
-            #[cfg(target_arch = "wasm32")]
-            rust_sync_id: None,
-            _types: PhantomData,
+impl<A, R> ClosureState<A, R> {
+    fn revoke(&self) {
+        self.revoked.store(true, Ordering::Release);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let rust_id = self.rust_sync_id.swap(0, Ordering::AcqRel);
+            if rust_id != 0 {
+                super::closures::unregister_rust_sync(rust_id);
+            }
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn from_js_and_rust_sync(js_id: u64, rust_sync_id: u64) -> Self {
-        Closure {
-            id: js_id,
-            rust_sync_id: Some(rust_sync_id),
-            _types: PhantomData,
-        }
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn js_id(&self) -> i32 {
-        i32::try_from(self.id).unwrap_or(i32::MAX)
-    }
-
-    pub fn detach(self) {
-        let _ = std::mem::ManuallyDrop::new(self);
+    fn is_revoked(&self) -> bool {
+        self.revoked.load(Ordering::Acquire)
     }
 }
 
-impl<A, R> Drop for Closure<A, R> {
+impl<A, R> Drop for ClosureState<A, R> {
     fn drop(&mut self) {
         #[cfg(target_arch = "wasm32")]
         {
             if self.id != 0 && self.id <= u32::MAX as u64 {
                 super::interop::release_js_closure(self.id as u32);
             }
-            if let Some(rust_id) = self.rust_sync_id.take() {
+            let rust_id = self.rust_sync_id.swap(0, Ordering::AcqRel);
+            if rust_id != 0 {
                 super::closures::unregister_rust_sync(rust_id);
             }
         }
     }
 }
 
-impl<A: crate::closure::EncodeArgsJs + crate::closure::DecodeArgsJs, R: super::JsArg + 'static> Closure<A, R> {
+/// JavaScript ↔ Rust closure handle.
+pub struct Closure<A, R> {
+    state: Arc<ClosureState<A, R>>,
+    _types: PhantomData<fn(A) -> R>,
+}
+
+impl<A, R> Closure<A, R> {
+    pub fn from_id(id: u64) -> Self {
+        Closure {
+            state: Arc::new(ClosureState {
+                id,
+                #[cfg(target_arch = "wasm32")]
+                rust_sync_id: AtomicU64::new(0),
+                revoked: AtomicBool::new(false),
+                body: None,
+            }),
+            _types: PhantomData,
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn from_js_and_rust_sync(
+        js_id: u64,
+        rust_sync_id: u64,
+        body: Arc<dyn Fn(A) -> Result<R> + Send + Sync>,
+    ) -> Self {
+        Closure {
+            state: Arc::new(ClosureState {
+                id: js_id,
+                rust_sync_id: AtomicU64::new(rust_sync_id),
+                revoked: AtomicBool::new(false),
+                body: Some(body),
+            }),
+            _types: PhantomData,
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn js_id(&self) -> i32 {
+        i32::try_from(self.state.id).unwrap_or(i32::MAX)
+    }
+
+    pub fn detach(self) {
+        std::mem::forget(self);
+    }
+
+    pub fn revoke(&self) {
+        self.state.revoke();
+    }
+
+    pub fn hold(&self) -> HeldClosure<A, R> {
+        HeldClosure { state: self.state.clone(), _types: PhantomData }
+    }
+}
+
+impl<A, R> Drop for Closure<A, R> {
+    fn drop(&mut self) {
+        self.state.revoke();
+    }
+}
+
+fn call_sync_state<A: crate::closure::EncodeArgsJs, R: super::JsArg + 'static>(
+    state: &ClosureState<A, R>,
+    arguments: A,
+) -> Result<R> {
+    if state.is_revoked() {
+        return Err(closure_dropped());
+    }
+    if let Some(body) = &state.body {
+        return body(arguments);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let arr = js_sys::Array::new();
+        arguments.push_js(&arr)?;
+        let packed = if arr.length() == 1 { arr.get(0) } else { arr.into() };
+        let value = super::interop::call_js_closure_sync(state.id, packed)?;
+        return <R as super::JsArg>::from_js(&value);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    Err(Error::new("ERR_REXC_UNSUPPORTED_PLATFORM", "web closures need wasm32"))
+}
+
+impl<A: crate::closure::EncodeArgsJs + crate::closure::DecodeArgsJs + 'static, R: super::JsArg + 'static> Closure<A, R> {
     #[cfg(target_arch = "wasm32")]
     pub fn new<F: Callable<A, R>>(function: F) -> Self {
         super::closures::rust_closure_new(move |arguments| Ok(function.call_with(arguments)))
@@ -307,26 +389,13 @@ impl<A: crate::closure::EncodeArgsJs + crate::closure::DecodeArgsJs, R: super::J
     }
 
     pub fn call(&self, arguments: A) -> Result<R> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let arr = js_sys::Array::new();
-            arguments.push_js(&arr)?;
-            let packed = if arr.length() == 1 { arr.get(0) } else { arr.into() };
-            let value = super::interop::call_js_closure_sync(self.id, packed)?;
-            return <R as super::JsArg>::from_js(&value);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        Err(Error::new("ERR_REXC_UNSUPPORTED_PLATFORM", "web closures need wasm32"))
-    }
-
-    pub fn hold(&self) -> HeldClosure<A, R> {
-        HeldClosure { id: self.id, _types: PhantomData }
+        call_sync_state(&self.state, arguments)
     }
 }
 
 impl<A, R> Encode for Closure<A, R> {
     fn encode(&self, writer: &mut Writer) {
-        let id = i32::try_from(self.id).unwrap_or(i32::MAX);
+        let id = i32::try_from(self.state.id).unwrap_or(i32::MAX);
         id.encode(writer);
     }
 }
@@ -338,30 +407,69 @@ impl<A, R> Decode for Closure<A, R> {
 }
 
 pub struct HeldClosure<A, R> {
-    id: u64,
+    state: Arc<ClosureState<A, R>>,
     _types: PhantomData<fn(A) -> R>,
 }
 
-pub struct AsyncClosure<A, R> {
+impl<A, R> HeldClosure<A, R> {
+    pub fn is_revoked(&self) -> bool {
+        self.state.is_revoked()
+    }
+}
+
+impl<A: crate::closure::EncodeArgsJs, R: super::JsArg + 'static> HeldClosure<A, R> {
+    pub fn call(&self, arguments: A) -> Result<R> {
+        call_sync_state(&self.state, arguments)
+    }
+}
+
+impl<A, R> Clone for HeldClosure<A, R> {
+    fn clone(&self) -> Self {
+        HeldClosure { state: self.state.clone(), _types: PhantomData }
+    }
+}
+
+struct AsyncClosureState<A, R> {
     id: u64,
+    revoked: Arc<AtomicBool>,
+    body: Option<Arc<dyn Fn(A) -> BoxFuture<R> + Send + Sync>>,
+}
+
+pub struct AsyncClosure<A, R> {
+    state: Arc<AsyncClosureState<A, R>>,
     _types: PhantomData<fn(A) -> R>,
 }
 
 impl<A, R> AsyncClosure<A, R> {
     pub fn detach(self) {
-        let _ = std::mem::ManuallyDrop::new(self);
+        std::mem::forget(self);
+    }
+
+    pub fn revoke(&self) {
+        self.state.revoked.store(true, Ordering::Release);
+    }
+
+    pub fn hold(&self) -> HeldAsyncClosure<A, R> {
+        HeldAsyncClosure { state: self.state.clone(), _types: PhantomData }
     }
 }
 
-impl<A: crate::closure::EncodeArgsJs + crate::closure::DecodeArgsJs, R: super::JsArg + Send + 'static> AsyncClosure<A, R> {
+impl<A: crate::closure::EncodeArgsJs + crate::closure::DecodeArgsJs + 'static, R: super::JsArg + Send + 'static> AsyncClosure<A, R> {
     /// An async closure from a Rust async function of the closure's arguments: a JavaScript function that returns a
     /// Promise settling with the future's result or error. It lives as long as the page, as a detached closure does.
     #[cfg(target_arch = "wasm32")]
     pub fn new<F: crate::closure::AsyncCallable<A, R>>(function: F) -> Self {
         use wasm_bindgen::JsCast;
-        let function = Arc::new(function);
+        let body: Arc<dyn Fn(A) -> BoxFuture<R> + Send + Sync> =
+            Arc::new(move |arguments| function.start_with(arguments));
+        let revoked = Arc::new(AtomicBool::new(false));
+        let callback_revoked = revoked.clone();
+        let callback_body = body.clone();
         let callback = wasm_bindgen::closure::Closure::<dyn Fn(wasm_bindgen::JsValue) -> js_sys::Promise>::new(
             move |packed: wasm_bindgen::JsValue| {
+                if callback_revoked.load(Ordering::Acquire) {
+                    return js_sys::Promise::reject(&super::js_error::error_to_js(closure_dropped()));
+                }
                 let array = if packed.is_instance_of::<js_sys::Array>() {
                     js_sys::Array::from(&packed)
                 } else {
@@ -369,11 +477,10 @@ impl<A: crate::closure::EncodeArgsJs + crate::closure::DecodeArgsJs, R: super::J
                     array.push(&packed);
                     array
                 };
-                let function = function.clone();
+                let callback_body = callback_body.clone();
                 wasm_bindgen_futures::future_to_promise(async move {
                     let arguments = A::pull_js(&array).map_err(super::js_error::error_to_js)?;
-                    function
-                        .start_with(arguments)
+                    callback_body(arguments)
                         .await
                         .map(R::into_js)
                         .map_err(super::js_error::error_to_js)
@@ -382,7 +489,14 @@ impl<A: crate::closure::EncodeArgsJs + crate::closure::DecodeArgsJs, R: super::J
         );
         let id = super::interop::retain_js_closure(callback.as_ref().unchecked_ref()) as u64;
         callback.forget();
-        AsyncClosure { id, _types: PhantomData }
+        AsyncClosure {
+            state: Arc::new(AsyncClosureState {
+                id,
+                revoked,
+                body: Some(body),
+            }),
+            _types: PhantomData,
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -391,27 +505,58 @@ impl<A: crate::closure::EncodeArgsJs + crate::closure::DecodeArgsJs, R: super::J
     }
 }
 
+fn call_async_state<A: crate::closure::EncodeArgsJs + 'static, R: super::JsArg + Send + 'static>(
+    state: &Arc<AsyncClosureState<A, R>>,
+    arguments: A,
+) -> BoxFuture<R> {
+    if state.revoked.load(Ordering::Acquire) {
+        return Box::pin(std::future::ready(Err(closure_dropped())));
+    }
+    if let Some(body) = &state.body {
+        return body(arguments);
+    }
+    let id = state.id;
+    Box::pin(async move {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let arr = js_sys::Array::new();
+            arguments.push_js(&arr)?;
+            let packed = if arr.length() == 1 { arr.get(0) } else { arr.into() };
+            let value = super::interop::call_js_closure_async(id, packed).await?;
+            return <R as super::JsArg>::from_js(&value);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Err(Error::new("ERR_REXC_UNSUPPORTED_PLATFORM", "web closures need wasm32"))
+    })
+}
+
 impl<A: crate::closure::EncodeArgsJs + 'static, R: super::JsArg + Send + 'static> AsyncClosure<A, R> {
     pub fn call(&self, arguments: A) -> BoxFuture<R> {
-        let id = self.id;
-        Box::pin(async move {
-            #[cfg(target_arch = "wasm32")]
-            {
-                let arr = js_sys::Array::new();
-                arguments.push_js(&arr)?;
-                let packed = if arr.length() == 1 { arr.get(0) } else { arr.into() };
-                let value = super::interop::call_js_closure_async(id, packed).await?;
-                return <R as super::JsArg>::from_js(&value);
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Err(Error::new("ERR_REXC_UNSUPPORTED_PLATFORM", "web closures need wasm32"))
-        })
+        call_async_state(&self.state, arguments)
     }
 }
 
 pub struct HeldAsyncClosure<A, R> {
-    id: u64,
+    state: Arc<AsyncClosureState<A, R>>,
     _types: PhantomData<fn(A) -> R>,
+}
+
+impl<A, R> HeldAsyncClosure<A, R> {
+    pub fn is_revoked(&self) -> bool {
+        self.state.revoked.load(Ordering::Acquire)
+    }
+}
+
+impl<A: crate::closure::EncodeArgsJs + 'static, R: super::JsArg + Send + 'static> HeldAsyncClosure<A, R> {
+    pub fn call(&self, arguments: A) -> BoxFuture<R> {
+        call_async_state(&self.state, arguments)
+    }
+}
+
+impl<A, R> Clone for HeldAsyncClosure<A, R> {
+    fn clone(&self) -> Self {
+        HeldAsyncClosure { state: self.state.clone(), _types: PhantomData }
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

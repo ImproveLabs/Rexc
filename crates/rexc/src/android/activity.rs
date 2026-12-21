@@ -20,7 +20,9 @@ where
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener(change)));
     }
     unsafe extern "C" fn release<F>(ctx: *mut c_void) {
-        drop(Box::from_raw(ctx as *mut F));
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drop(Box::from_raw(ctx as *mut F));
+        }));
     }
     let api = api()?;
     let ctx = Box::into_raw(Box::new(listener)) as *mut c_void;

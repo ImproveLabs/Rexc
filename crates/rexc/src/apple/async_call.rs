@@ -50,17 +50,19 @@ struct State<R> {
 /// Swift completed the call. The result is decoded here, so what it gives (a platform object's retain, a buffer's
 /// reference) is adopted at once: a result nobody awaits is dropped like any value and leaks nothing.
 pub(super) extern "C" fn complete<R>(context: *mut c_void, status: i32, ptr: *const u8, len: usize) {
-    let shared = unsafe { Arc::from_raw(context as *const Shared<R>) };
-    let bytes: &[u8] = if ptr.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(ptr, len) } };
-    let result = if status == REXC_OK { (shared.decode)(bytes) } else { Err(error_from_status(status, bytes)) };
-    let waker = {
-        let mut state = shared.state.lock().unwrap();
-        state.result = Some(result);
-        state.waker.take()
-    };
-    if let Some(waker) = waker {
-        waker.wake();
-    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let shared = unsafe { Arc::from_raw(context as *const Shared<R>) };
+        let bytes: &[u8] = if ptr.is_null() || len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(ptr, len) } };
+        let result = if status == REXC_OK { (shared.decode)(bytes) } else { Err(error_from_status(status, bytes)) };
+        let waker = {
+            let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.result = Some(result);
+            state.waker.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }));
 }
 
 enum AsyncInner<R> {

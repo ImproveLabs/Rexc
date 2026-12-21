@@ -174,8 +174,147 @@ namespace rexc::android {
       }
     }
 
+    /**
+     * Converts standard UTF-8 bytes into a Java String (`NewString` UTF-16).
+     * Never passes non-ASCII or embedded-NUL bytes to `NewStringUTF`, which expects JNI Modified UTF-8
+     * and aborts under CheckJNI (or corrupts 4-byte supplementary codepoints / emojis).
+     */
+    jstring newJStringFromUtf8Bytes(JNIEnv* env, const uint8_t* data, size_t len) {
+      if (len == 0) {
+        const jchar empty = 0;
+        return env->NewString(&empty, 0);
+      }
+      bool simpleAscii = true;
+      for (size_t i = 0; i < len; i++) {
+        const uint8_t b = data[i];
+        if (b == 0 || b >= 0x80) {
+          simpleAscii = false;
+          break;
+        }
+      }
+      if (simpleAscii) {
+        if (len < 256) {
+          char buf[256];
+          std::memcpy(buf, data, len);
+          buf[len] = '\0';
+          return env->NewStringUTF(buf);
+        }
+        std::string buf(reinterpret_cast<const char*>(data), len);
+        return env->NewStringUTF(buf.c_str());
+      }
+      auto transcode = [&](jchar* out) -> jsize {
+        jsize n = 0;
+        size_t i = 0;
+        while (i < len) {
+          const uint8_t b0 = data[i++];
+          if (b0 < 0x80) {
+            out[n++] = static_cast<jchar>(b0);
+          } else if ((b0 & 0xE0) == 0xC0 && i < len && (data[i] & 0xC0) == 0x80) {
+            const uint8_t b1 = data[i++];
+            const uint32_t cp = ((static_cast<uint32_t>(b0) & 0x1Fu) << 6) | (static_cast<uint32_t>(b1) & 0x3Fu);
+            out[n++] = cp >= 0x80u ? static_cast<jchar>(cp) : static_cast<jchar>(0xFFFDu);
+          } else if ((b0 & 0xF0) == 0xE0 && i + 1 < len && (data[i] & 0xC0) == 0x80 && (data[i + 1] & 0xC0) == 0x80) {
+            const uint8_t b1 = data[i++];
+            const uint8_t b2 = data[i++];
+            const uint32_t cp = ((static_cast<uint32_t>(b0) & 0x0Fu) << 12) |
+              ((static_cast<uint32_t>(b1) & 0x3Fu) << 6) |
+              (static_cast<uint32_t>(b2) & 0x3Fu);
+            out[n++] = (cp >= 0x800u && (cp < 0xD800u || cp > 0xDFFFu))
+              ? static_cast<jchar>(cp)
+              : static_cast<jchar>(0xFFFDu);
+          } else if ((b0 & 0xF8) == 0xF0 && i + 2 < len &&
+                     (data[i] & 0xC0) == 0x80 && (data[i + 1] & 0xC0) == 0x80 && (data[i + 2] & 0xC0) == 0x80) {
+            const uint8_t b1 = data[i++];
+            const uint8_t b2 = data[i++];
+            const uint8_t b3 = data[i++];
+            uint32_t cp = ((static_cast<uint32_t>(b0) & 0x07u) << 18) |
+              ((static_cast<uint32_t>(b1) & 0x3Fu) << 12) |
+              ((static_cast<uint32_t>(b2) & 0x3Fu) << 6) |
+              (static_cast<uint32_t>(b3) & 0x3Fu);
+            if (cp >= 0x10000u && cp <= 0x10FFFFu) {
+              cp -= 0x10000u;
+              out[n++] = static_cast<jchar>(0xD800u | (cp >> 10));
+              out[n++] = static_cast<jchar>(0xDC00u | (cp & 0x3FFu));
+            } else {
+              out[n++] = 0xFFFD;
+            }
+          } else {
+            out[n++] = 0xFFFD;
+          }
+        }
+        return n;
+      };
+      if (len <= 256) {
+        jchar stackUtf16[256];
+        const jsize utf16Len = transcode(stackUtf16);
+        return env->NewString(stackUtf16, utf16Len);
+      }
+      std::vector<jchar> heapUtf16(len);
+      const jsize utf16Len = transcode(heapUtf16.data());
+      return env->NewString(heapUtf16.data(), utf16Len);
+    }
+
+    jstring newJStringFromCStr(JNIEnv* env, const char* utf8) {
+      if (utf8 == nullptr) {
+        return nullptr;
+      }
+      return newJStringFromUtf8Bytes(env, reinterpret_cast<const uint8_t*>(utf8), std::strlen(utf8));
+    }
+
+    /**
+     * Converts a Java `jstring` (UTF-16) into standard UTF-8 in `out` (not JNI Modified UTF-8, which
+     * encodes supplementary codepoints as 6-byte CESU-8 surrogates and `\0` as `0xC0 0x80`).
+     */
+    void utf8FromJString(JNIEnv* env, jstring value, std::string& out) {
+      out.clear();
+      if (value == nullptr) {
+        return;
+      }
+      const jsize utf16Len = env->GetStringLength(value);
+      if (utf16Len <= 0) {
+        return;
+      }
+      jchar stackUtf16[256];
+      std::vector<jchar> heapUtf16;
+      jchar* utf16 = stackUtf16;
+      if (utf16Len > 256) {
+        heapUtf16.resize(static_cast<size_t>(utf16Len));
+        utf16 = heapUtf16.data();
+      }
+      env->GetStringRegion(value, 0, utf16Len, utf16);
+      out.reserve(static_cast<size_t>(utf16Len) * 3);
+      for (jsize i = 0; i < utf16Len;) {
+        const uint32_t c = utf16[i++];
+        if (c < 0x80u) {
+          out.push_back(static_cast<char>(c));
+        } else if (c < 0x800u) {
+          out.push_back(static_cast<char>(0xC0u | (c >> 6)));
+          out.push_back(static_cast<char>(0x80u | (c & 0x3Fu)));
+        } else if (c >= 0xD800u && c <= 0xDBFFu) {
+          if (i < utf16Len && utf16[i] >= 0xDC00u && utf16[i] <= 0xDFFFu) {
+            const uint32_t c2 = utf16[i++];
+            const uint32_t cp = 0x10000u + (((c - 0xD800u) << 10) | (c2 - 0xDC00u));
+            out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+          } else {
+            out.append("\xEF\xBF\xBD", 3);
+          }
+        } else if (c >= 0xDC00u && c <= 0xDFFFu) {
+          out.append("\xEF\xBF\xBD", 3);
+        } else {
+          out.push_back(static_cast<char>(0xE0u | (c >> 12)));
+          out.push_back(static_cast<char>(0x80u | ((c >> 6) & 0x3Fu)));
+          out.push_back(static_cast<char>(0x80u | (c & 0x3Fu)));
+        }
+      }
+    }
+
     std::string toString(JNIEnv* env, jstring value) {
-      return value == nullptr ? std::string{} : expo::kolibri::toStdString(env, value);
+      std::string out;
+      utf8FromJString(env, value, out);
+      return out;
     }
 
     std::vector<uint8_t> fieldBytes(JNIEnv* env, jbyteArray array) {
@@ -245,8 +384,14 @@ namespace rexc::android {
     /** Pops a JNI local frame on scope exit: Rust threads have no Java frame to free locals for them. */
     struct LocalFrame {
       JNIEnv* env;
-      explicit LocalFrame(JNIEnv* env, jint capacity = 16) : env(env) { env->PushLocalFrame(capacity); }
-      ~LocalFrame() { env->PopLocalFrame(nullptr); }
+      bool pushed;
+      explicit LocalFrame(JNIEnv* env, jint capacity = 16)
+        : env(env), pushed(env->PushLocalFrame(capacity) == JNI_OK) {}
+      ~LocalFrame() {
+        if (pushed) {
+          env->PopLocalFrame(nullptr);
+        }
+      }
     };
   } // namespace
 } // namespace rexc::android
@@ -481,9 +626,18 @@ namespace rexc::android {
     ) {
       JNIEnv* env = expo::kolibri::getEnv();
       LocalFrame frame(env);
+      if (!frame.pushed) {
+        takeException(env, error);
+        return nullptr;
+      }
+      jstring jname = newJStringFromCStr(env, name);
+      jstring jsig = env->ExceptionCheck() ? nullptr : newJStringFromCStr(env, signature);
+      if (takeException(env, error)) {
+        return nullptr;
+      }
       // Kotlin looks the member up and checks `signature` (`shape#fingerprint`) against it, throwing a
       // coded RexcBindException that names the member on any drift.
-      jobject member = env->CallObjectMethod(module->binding, lookup, env->NewStringUTF(name), env->NewStringUTF(signature));
+      jobject member = env->CallObjectMethod(module->binding, lookup, jname, jsig);
       if (takeException(env, error)) {
         return nullptr;
       }
@@ -521,7 +675,15 @@ namespace rexc::android {
       auto* nativeHost = static_cast<Host*>(host);
       JNIEnv* env = expo::kolibri::getEnv();
       LocalFrame frame(env);
-      jobject binding = env->CallObjectMethod(nativeHost->object, gClasses.hostBind, env->NewStringUTF(name));
+      if (!frame.pushed) {
+        takeException(env, error);
+        return nullptr;
+      }
+      jstring jname = newJStringFromCStr(env, name);
+      if (takeException(env, error)) {
+        return nullptr;
+      }
+      jobject binding = env->CallObjectMethod(nativeHost->object, gClasses.hostBind, jname);
       if (takeException(env, error)) {
         return nullptr;
       }
@@ -608,10 +770,30 @@ namespace rexc::android {
      * (returned -1 and kept the value), and Kotlin re-encodes it into a direct buffer big enough.
      */
     bool overflowResult(JNIEnv* env, const rexc_function* function, rexc_result* out, rexc_error** error) {
-      jstring name = env->NewStringUTF(function->name.c_str());
+      jstring name = newJStringFromUtf8Bytes(
+        env, reinterpret_cast<const uint8_t*>(function->name.data()), function->name.size()
+      );
+      if (takeException(env, error)) {
+        return false;
+      }
       jobject buffer = env->CallObjectMethod(function->module->binding, gClasses.bindingOverflowResult, name);
       env->DeleteLocalRef(name);
       if (takeException(env, error)) {
+        return false;
+      }
+      if (buffer == nullptr) {
+        setError(error, "ERR_REXC_OVERFLOW", "overflowResult returned null");
+        return false;
+      }
+      const auto* data = static_cast<const uint8_t*>(env->GetDirectBufferAddress(buffer));
+      const jint len = env->CallIntMethod(buffer, gClasses.bufferPosition);
+      if (takeException(env, error)) {
+        env->DeleteLocalRef(buffer);
+        return false;
+      }
+      if (data == nullptr && len > 0) {
+        env->DeleteLocalRef(buffer);
+        setError(error, "ERR_REXC_OVERFLOW", "overflowResult returned a non-direct ByteBuffer");
         return false;
       }
       thread_local OverflowResult kept;
@@ -619,8 +801,8 @@ namespace rexc::android {
         env->DeleteGlobalRef(kept.buffer);
       }
       kept.buffer = env->NewGlobalRef(buffer);
-      out->data = static_cast<const uint8_t*>(env->GetDirectBufferAddress(buffer));
-      out->len = env->CallIntMethod(buffer, gClasses.bufferPosition);
+      out->data = data;
+      out->len = len;
       env->DeleteLocalRef(buffer);
       return !takeException(env, error);
     }
@@ -628,14 +810,38 @@ namespace rexc::android {
     int32_t overflowArguments(const rexc_function* function, const uint8_t* data, int64_t len, rexc_error** error) {
       JNIEnv* env = expo::kolibri::getEnv();
       LocalFrame frame(env);
+      if (!frame.pushed) {
+        takeException(env, error);
+        return -1;
+      }
       jobject buffer = env->CallObjectMethod(function->module->binding, gClasses.bindingOverflowBuffer, static_cast<jint>(len));
       if (takeException(env, error)) {
         return -1;
       }
-      std::memcpy(env->GetDirectBufferAddress(buffer), data, static_cast<size_t>(len));
+      if (buffer == nullptr) {
+        setError(error, "ERR_REXC_OVERFLOW", "overflowBuffer returned null");
+        return -1;
+      }
+      void* dst = env->GetDirectBufferAddress(buffer);
+      if (dst == nullptr && len > 0) {
+        setError(error, "ERR_REXC_OVERFLOW", "overflowBuffer returned a non-direct ByteBuffer");
+        return -1;
+      }
+      if (len > 0) {
+        std::memcpy(dst, data, static_cast<size_t>(len));
+      }
+      jstring jname = newJStringFromUtf8Bytes(
+        env, reinterpret_cast<const uint8_t*>(function->name.data()), function->name.size()
+      );
+      jstring jshape = env->ExceptionCheck() ? nullptr : newJStringFromUtf8Bytes(
+        env, reinterpret_cast<const uint8_t*>(function->shape.data()), function->shape.size()
+      );
+      if (takeException(env, error)) {
+        return -1;
+      }
       env->CallVoidMethod(
         function->module->binding, gClasses.bindingOverflowArguments,
-        env->NewStringUTF(function->name.c_str()), env->NewStringUTF(function->shape.c_str()), buffer
+        jname, jshape, buffer
       );
       return takeException(env, error) ? -1 : 0;
     }
@@ -665,86 +871,40 @@ namespace rexc::android {
       if (utf8 == nullptr) {
         return nullptr;
       }
-      const size_t len = static_cast<size_t>(utf8->len);
-      if (len == 0) {
-        return env->NewStringUTF("");
-      }
-      const uint8_t* data = utf8->data;
-      bool simpleAscii = true;
-      for (size_t i = 0; i < len; i++) {
-        const uint8_t b = data[i];
-        if (b == 0 || b >= 0x80) {
-          simpleAscii = false;
-          break;
-        }
-      }
-      if (simpleAscii) {
-        if (len < 256) {
-          char buf[256];
-          std::memcpy(buf, data, len);
-          buf[len] = '\0';
-          return env->NewStringUTF(buf);
-        }
-        std::string buf(reinterpret_cast<const char*>(data), len);
-        return env->NewStringUTF(buf.c_str());
-      }
-      auto transcode = [&](jchar* out) -> jsize {
-        jsize n = 0;
-        size_t i = 0;
-        while (i < len) {
-          const uint8_t b0 = data[i++];
-          if (b0 < 0x80) {
-            out[n++] = static_cast<jchar>(b0);
-          } else if ((b0 & 0xE0) == 0xC0 && i < len) {
-            const uint8_t b1 = data[i++];
-            out[n++] = static_cast<jchar>(((b0 & 0x1F) << 6) | (b1 & 0x3F));
-          } else if ((b0 & 0xF0) == 0xE0 && i + 1 < len) {
-            const uint8_t b1 = data[i++];
-            const uint8_t b2 = data[i++];
-            out[n++] = static_cast<jchar>(((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F));
-          } else if ((b0 & 0xF8) == 0xF0 && i + 2 < len) {
-            const uint8_t b1 = data[i++];
-            const uint8_t b2 = data[i++];
-            const uint8_t b3 = data[i++];
-            uint32_t cp = ((b0 & 0x07u) << 18) | ((b1 & 0x3Fu) << 12) | ((b2 & 0x3Fu) << 6) | (b3 & 0x3Fu);
-            cp -= 0x10000u;
-            out[n++] = static_cast<jchar>(0xD800u | (cp >> 10));
-            out[n++] = static_cast<jchar>(0xDC00u | (cp & 0x3FFu));
-          } else {
-            out[n++] = 0xFFFD;
-          }
-        }
-        return n;
-      };
-      if (len <= 256) {
-        jchar stackUtf16[256];
-        const jsize utf16Len = transcode(stackUtf16);
-        return env->NewString(stackUtf16, utf16Len);
-      }
-      std::vector<jchar> heapUtf16(len);
-      const jsize utf16Len = transcode(heapUtf16.data());
-      return env->NewString(heapUtf16.data(), utf16Len);
+      return newJStringFromUtf8Bytes(env, utf8->data, static_cast<size_t>(utf8->len));
     }
 
-    /** The slots of one call with each closure slot turned into a RustFunction; frees them after. */
+    /** The slots of one call with each special slot converted to its JNI object; frees locals after. */
     struct ClosureArgs {
       JNIEnv* env;
       const rexc_function* function;
       jvalue values[kMaxSlots + 1];
+      bool ok = true;
 
       ClosureArgs(JNIEnv* env, const rexc_function* function, const rexc_jvalue* slots) : env(env), function(function) {
         std::memcpy(values, slots, sizeof(jvalue) * static_cast<size_t>(function->slots));
+        // Clear special slots first so an early abort on JNI exception never passes raw C pointers or
+        // Rust's global refs to DeleteLocalRef in ~ClosureArgs().
+        for (const int index: function->closureSlots) values[index].l = nullptr;
+        for (const auto& [index, _]: function->arraySlots) values[index].l = nullptr;
+        for (const int index: function->refSlots) values[index].l = nullptr;
+        for (const int index: function->stringSlots) values[index].l = nullptr;
+
         for (const int index: function->closureSlots) {
           values[index].l = newRustFunction(env, static_cast<const rexc_closure*>(slots[index].l));
+          if (env->ExceptionCheck()) [[unlikely]] { ok = false; return; }
         }
         for (const auto& [index, code]: function->arraySlots) {
           values[index].l = newArray(env, static_cast<const rexc_bytes*>(slots[index].l), code);
+          if (env->ExceptionCheck()) [[unlikely]] { ok = false; return; }
         }
         for (const int index: function->refSlots) {
           values[index].l = newSharedRef(env, static_cast<jobject>(slots[index].l));
+          if (env->ExceptionCheck()) [[unlikely]] { ok = false; return; }
         }
         for (const int index: function->stringSlots) {
           values[index].l = newStringFromUtf8(env, static_cast<const rexc_bytes*>(slots[index].l));
+          if (env->ExceptionCheck()) [[unlikely]] { ok = false; return; }
         }
       }
       ~ClosureArgs() {
@@ -773,12 +933,6 @@ namespace rexc::android {
 
     int32_t callOn(void* envPointer, const rexc_function* function, const rexc_jvalue* slots, rexc_result* out, rexc_error** error) {
       JNIEnv* env = static_cast<JNIEnv*>(envPointer);
-      const auto* args = reinterpret_cast<const jvalue*>(slots);
-      std::optional<ClosureArgs> closures;
-      if (function->hasSpecialSlots) [[unlikely]] {
-        closures.emplace(env, function, slots);
-        args = closures->values;
-      }
       // Rexc buffers: a closed buffer is never handed over (DESIGN.md, "Buffers").
       if (function->hasBufferSlots) [[unlikely]] {
         for (const int slot : function->bufferSlots) {
@@ -787,6 +941,16 @@ namespace rexc::android {
             return -1;
           }
         }
+      }
+      const auto* args = reinterpret_cast<const jvalue*>(slots);
+      std::optional<ClosureArgs> closures;
+      if (function->hasSpecialSlots) [[unlikely]] {
+        closures.emplace(env, function, slots);
+        if (!closures->ok) [[unlikely]] {
+          takeException(env, error);
+          return -1;
+        }
+        args = closures->values;
       }
       jobject receiver = function->instance;
       jclass clazz = function->clazz;
@@ -839,15 +1003,10 @@ namespace rexc::android {
             break;
           }
           thread_local std::string scratch;
-          const jsize utfLen = env->GetStringUTFLength(result);
-          scratch.resize(static_cast<size_t>(utfLen));
-          if (utfLen > 0) {
-            const jsize charLen = env->GetStringLength(result);
-            env->GetStringUTFRegion(result, 0, charLen, scratch.data());
-          }
+          utf8FromJString(env, result, scratch);
           env->DeleteLocalRef(result);
           out->data = reinterpret_cast<const uint8_t*>(scratch.data());
-          out->len = static_cast<int64_t>(utfLen);
+          out->len = static_cast<int64_t>(scratch.size());
           break;
         }
         case 'B': {
@@ -938,6 +1097,15 @@ namespace rexc::android {
         }
       }
       LocalFrame frame(env);
+      if (!frame.pushed) {
+        takeException(env, error);
+        return 0;
+      }
+      ClosureArgs closureArgs(env, function, slots);
+      if (!closureArgs.ok) {
+        takeException(env, error);
+        return 0;
+      }
       const int64_t id = gNextCallId.fetch_add(1);
       {
         std::lock_guard lock(gPendingLock);
@@ -952,22 +1120,8 @@ namespace rexc::android {
         return 0;
       }
 
-      jvalue args[kMaxSlots + 1];
-      std::memcpy(args, slots, sizeof(jvalue) * static_cast<size_t>(function->slots));
-      for (const int index: function->closureSlots) {
-        args[index].l = newRustFunction(env, static_cast<const rexc_closure*>(slots[index].l));  // freed by the frame
-      }
-      for (const auto& [index, code]: function->arraySlots) {
-        args[index].l = newArray(env, static_cast<const rexc_bytes*>(slots[index].l), code);  // freed by the frame
-      }
-      for (const int index: function->refSlots) {
-        args[index].l = newSharedRef(env, static_cast<jobject>(slots[index].l));  // freed by the frame
-      }
-      for (const int index: function->stringSlots) {
-        args[index].l = newStringFromUtf8(env, static_cast<const rexc_bytes*>(slots[index].l));  // freed by the frame
-      }
-      args[function->slots].l = handle;
-      env->CallNonvirtualVoidMethodA(function->instance, function->clazz, function->method, args);
+      closureArgs.values[function->slots].l = handle;
+      env->CallNonvirtualVoidMethodA(function->instance, function->clazz, function->method, closureArgs.values);
 
       std::string code;
       std::string message;
@@ -999,14 +1153,23 @@ namespace rexc::android {
     }
 
     int64_t subscribe(rexc_module* module, const char* event, const char* signature, rexc_event_fn onEvent, rexc_drop_fn drop, void* ctx, rexc_error** error) {
+      JNIEnv* env = expo::kolibri::getEnv();
+      LocalFrame frame(env);
+      if (!frame.pushed) {
+        takeException(env, error);
+        return 0;
+      }
+      jstring jevent = newJStringFromCStr(env, event);
+      jstring jsig = env->ExceptionCheck() ? nullptr : newJStringFromCStr(env, signature);
+      if (takeException(env, error)) {
+        return 0;
+      }
       const int64_t id = gNextSubscriptionId.fetch_add(1);
       {
         std::lock_guard lock(gSubscriptionLock);
         gSubscriptions.emplace(id, std::make_shared<Subscription>(onEvent, drop, ctx));
       }
-      JNIEnv* env = expo::kolibri::getEnv();
-      LocalFrame frame(env);
-      const jboolean found = env->CallBooleanMethod(module->binding, gClasses.bindingSubscribe, env->NewStringUTF(event), env->NewStringUTF(signature), static_cast<jlong>(id));
+      const jboolean found = env->CallBooleanMethod(module->binding, gClasses.bindingSubscribe, jevent, jsig, static_cast<jlong>(id));
       const bool failed = takeException(env, error);
       if (failed || !found) {
         std::shared_ptr<Subscription> removed;
@@ -1115,6 +1278,10 @@ namespace rexc::android {
     void closureSettle(int64_t call, int32_t ok, const uint8_t* data, size_t len, const char* code, const char* message) {
       JNIEnv* env = expo::kolibri::getEnv();
       LocalFrame frame(env);
+      if (!frame.pushed) {
+        env->ExceptionClear();
+        return;
+      }
       rexc_error* error = nullptr;
       if (ok != 0) {
         jobject buffer = env->CallStaticObjectMethod(gClasses.closureCalls, gClasses.closureCallsBuffer, static_cast<jint>(len));
@@ -1122,14 +1289,27 @@ namespace rexc::android {
           errorFree(error);
           return;
         }
+        if (buffer == nullptr) {
+          return;
+        }
         if (len > 0) {
-          std::memcpy(env->GetDirectBufferAddress(buffer), data, len);
+          void* dst = env->GetDirectBufferAddress(buffer);
+          if (dst == nullptr) {
+            return;
+          }
+          std::memcpy(dst, data, len);
         }
         env->CallStaticVoidMethod(gClasses.closureCalls, gClasses.closureCallsSettle, static_cast<jlong>(call), buffer, nullptr, nullptr);
       } else {
+        jstring jcode = newJStringFromCStr(env, code != nullptr ? code : "ERR_REXC_CLOSURE");
+        jstring jmessage = env->ExceptionCheck() ? nullptr : newJStringFromCStr(env, message != nullptr ? message : "");
+        if (env->ExceptionCheck()) {
+          env->ExceptionClear();
+          return;
+        }
         env->CallStaticVoidMethod(
           gClasses.closureCalls, gClasses.closureCallsSettle, static_cast<jlong>(call), nullptr,
-          env->NewStringUTF(code != nullptr ? code : "ERR_REXC_CLOSURE"), env->NewStringUTF(message != nullptr ? message : "")
+          jcode, jmessage
         );
       }
       if (takeException(env, &error)) {
@@ -1172,15 +1352,27 @@ namespace rexc::android {
     }
 
     void throwCallException(JNIEnv* env, const char* code, const char* message) {
-      jstring jcode = env->NewStringUTF(code);
-      jstring jmessage = env->NewStringUTF(message);
-      auto exception = static_cast<jthrowable>(env->NewObject(gClasses.callException, gClasses.callExceptionInit, jcode, jmessage));
-      if (exception != nullptr) {
+      if (env->ExceptionCheck()) {
+        return;
+      }
+      jstring jcode = newJStringFromCStr(env, code != nullptr ? code : "ERR_REXC_CLOSURE");
+      if (env->ExceptionCheck()) {
+        return;
+      }
+      jstring jmessage = newJStringFromCStr(env, message != nullptr ? message : "");
+      if (env->ExceptionCheck()) {
+        if (jcode != nullptr) env->DeleteLocalRef(jcode);
+        return;
+      }
+      auto exception = static_cast<jthrowable>(
+        env->NewObject(gClasses.callException, gClasses.callExceptionInit, jcode, jmessage)
+      );
+      if (!env->ExceptionCheck() && exception != nullptr) {
         env->Throw(exception);
         env->DeleteLocalRef(exception);
       }
-      env->DeleteLocalRef(jcode);
-      env->DeleteLocalRef(jmessage);
+      if (jcode != nullptr) env->DeleteLocalRef(jcode);
+      if (jmessage != nullptr) env->DeleteLocalRef(jmessage);
     }
 
     const rexc_api gApi = {
@@ -1263,15 +1455,9 @@ namespace rexc::android {
       }
     }
 
-#ifdef __ANDROID__
-    void nativeActivity(jint id, jboolean created) {
-      reportActivity(id, created == JNI_TRUE);
-    }
-#else
     void nativeActivity(JNIEnv*, jclass, jint id, jboolean created) {
       reportActivity(id, created == JNI_TRUE);
     }
-#endif
 
     void nativeEmit(JNIEnv* env, jclass, jlongArray ids, jint length) {
       const jsize count = env->GetArrayLength(ids);
@@ -1313,58 +1499,16 @@ namespace rexc::android {
       }
     }
 
-    struct PendingClosureError {
-      std::string code;
-      std::string message;
-    };
-    thread_local PendingClosureError gPendingClosureError;
-
-    jint callClosureFastImpl(jlong pointer, jint length) {
-      const Closure& closure = *reinterpret_cast<ClosureRef*>(pointer)->closure;
-      if (closure.call == nullptr) [[unlikely]] {
-        gPendingClosureError.code = "ERR_REXC_CLOSURE";
-        gPendingClosureError.message = "an async Rust closure was handed to a lambda that is neither suspend nor Promise-returning";
-        return -2;
-      }
-      if (closure.revoked.load(std::memory_order_acquire)) [[unlikely]] {
-        gPendingClosureError.code = "ERR_REXC_CLOSURE_DROPPED";
-        gPendingClosureError.message = "the Rust closure behind this lambda was dropped";
-        return -2;
-      }
-      rexc_error* error = nullptr;
-      const int64_t written = closure.call(
-        closure.ctx, expo::kolibri::binary::BinaryBuffer::shared().data(), static_cast<size_t>(length), &error
-      );
-      if (written < 0) [[unlikely]] {
-        gPendingClosureError.code = error != nullptr ? error->code : "ERR_REXC_CLOSURE";
-        gPendingClosureError.message = error != nullptr ? error->message : "the Rust closure failed";
-        errorFree(error);
-        return -2;
-      }
-      return static_cast<jint>(written);
-    }
-
-#ifdef __ANDROID__
-    jint nativeCallClosureFast(jlong pointer, jint length) {
-      return callClosureFastImpl(pointer, length);
-    }
-#else
-    jint nativeCallClosureFast(JNIEnv*, jclass, jlong pointer, jint length) {
-      return callClosureFastImpl(pointer, length);
-    }
-#endif
-
-    jobject nativeThrowClosureError(JNIEnv* env, jclass) {
-      throwCallException(env, gPendingClosureError.code.c_str(), gPendingClosureError.message.c_str());
-      return nullptr;
-    }
-
     /**
      * Kotlin invoked a lambda that stands for a Rust closure, with its arguments at [arguments]. Runs the
      * closure inline; returns the result's length on this thread's buffer, or throws RexcCallException.
      * The caller's RustFunction keeps [pointer] alive.
      */
     jint callClosure(JNIEnv* env, jlong pointer, const uint8_t* arguments, jint length) {
+      if (pointer == 0) [[unlikely]] {
+        throwCallException(env, "ERR_REXC_CLOSURE_DROPPED", "the Rust closure behind this lambda was closed");
+        return -1;
+      }
       const Closure& closure = *reinterpret_cast<ClosureRef*>(pointer)->closure;
       if (closure.call == nullptr) [[unlikely]] {
         throwCallException(env, "ERR_REXC_CLOSURE", "an async Rust closure was handed to a lambda that is neither suspend nor Promise-returning");
@@ -1386,6 +1530,11 @@ namespace rexc::android {
       return static_cast<jint>(written);
     }
 
+    jint nativeCallClosureFast(JNIEnv* env, jclass, jobject function, jlong pointer, jint length) {
+      (void) function;
+      return callClosure(env, pointer, expo::kolibri::binary::BinaryBuffer::shared().data(), length);
+    }
+
     /**
      * Kotlin invoked a lambda of a primitive `fun interface` that stands for a Rust closure: its arguments in eight
      * 64-bit slots (rexc_closure_slots_fn), nothing on the buffer, nothing boxed. Returns the result's slot, or throws
@@ -1396,6 +1545,10 @@ namespace rexc::android {
       jlong a0, jlong a1, jlong a2, jlong a3, jlong a4, jlong a5, jlong a6, jlong a7
     ) {
       (void) function;
+      if (pointer == 0) [[unlikely]] {
+        throwCallException(env, "ERR_REXC_CLOSURE_DROPPED", "the Rust closure behind this lambda was closed");
+        return 0;
+      }
       const Closure& closure = *reinterpret_cast<ClosureRef*>(pointer)->closure;
       if (closure.callSlots == nullptr) [[unlikely]] {
         throwCallException(env, "ERR_REXC_CLOSURE", "this Rust closure has no primitive path: it is async, or its crate predates it");
@@ -1419,7 +1572,16 @@ namespace rexc::android {
     /** [nativeCallClosureFast] with arguments too large for the thread's buffer, in a direct buffer. */
     jint nativeCallClosureBuffer(JNIEnv* env, jclass, jobject function, jlong pointer, jobject arguments, jint length) {
       (void) function;
-      return callClosure(env, pointer, static_cast<const uint8_t*>(env->GetDirectBufferAddress(arguments)), length);
+      if (arguments == nullptr) [[unlikely]] {
+        throwCallException(env, "ERR_REXC_CLOSURE", "closure arguments buffer was null");
+        return -1;
+      }
+      const auto* data = static_cast<const uint8_t*>(env->GetDirectBufferAddress(arguments));
+      if (data == nullptr && length > 0) [[unlikely]] {
+        throwCallException(env, "ERR_REXC_CLOSURE", "closure arguments buffer is not a direct ByteBuffer");
+        return -1;
+      }
+      return callClosure(env, pointer, data, length);
     }
 
     /**
@@ -1428,9 +1590,20 @@ namespace rexc::android {
      */
     jint nativeStartClosure(JNIEnv* env, jclass, jobject function, jlong pointer, jobject arguments, jint length, jlong id) {
       (void) function;
-      const uint8_t* data = arguments != nullptr
-        ? static_cast<const uint8_t*>(env->GetDirectBufferAddress(arguments))
-        : expo::kolibri::binary::BinaryBuffer::shared().data();
+      if (pointer == 0) [[unlikely]] {
+        throwCallException(env, "ERR_REXC_CLOSURE_DROPPED", "the Rust closure behind this lambda was closed");
+        return -1;
+      }
+      const uint8_t* data = nullptr;
+      if (arguments != nullptr) {
+        data = static_cast<const uint8_t*>(env->GetDirectBufferAddress(arguments));
+        if (data == nullptr && length > 0) [[unlikely]] {
+          throwCallException(env, "ERR_REXC_CLOSURE", "closure arguments buffer is not a direct ByteBuffer");
+          return -1;
+        }
+      } else {
+        data = expo::kolibri::binary::BinaryBuffer::shared().data();
+      }
       const Closure& closure = *reinterpret_cast<ClosureRef*>(pointer)->closure;
       if (closure.start == nullptr) {
         return callClosure(env, pointer, data, length);
@@ -1449,21 +1622,16 @@ namespace rexc::android {
       return static_cast<jint>(written);
     }
 
-#ifdef __ANDROID__
-    void nativeCancelClosureFast(jlong pointer, jlong id) {
+    void nativeCancelClosureFast(JNIEnv*, jclass, jobject function, jlong pointer, jlong id) {
+      (void) function;
+      if (pointer == 0) [[unlikely]] {
+        return;
+      }
       const Closure& closure = *reinterpret_cast<ClosureRef*>(pointer)->closure;
       if (closure.cancelCall != nullptr) {
         closure.cancelCall(closure.ctx, id);
       }
     }
-#else
-    void nativeCancelClosureFast(JNIEnv*, jclass, jlong pointer, jlong id) {
-      const Closure& closure = *reinterpret_cast<ClosureRef*>(pointer)->closure;
-      if (closure.cancelCall != nullptr) {
-        closure.cancelCall(closure.ctx, id);
-      }
-    }
-#endif
 
     // --- Natives of dev.improve.rexc.RexcRefs: a platform object's handle in the binary buffer --------------------
 
@@ -1548,12 +1716,11 @@ namespace rexc::android {
       {const_cast<char*>("nativeComplete"), const_cast<char*>("(JZILjava/lang/String;Ljava/lang/String;[B)V"), reinterpret_cast<void*>(nativeComplete)},
       {const_cast<char*>("nativeEmit"), const_cast<char*>("([JI)V"), reinterpret_cast<void*>(nativeEmit)},
       {const_cast<char*>("nativeIsLoaded"), const_cast<char*>("(Ljava/lang/String;)Z"), reinterpret_cast<void*>(nativeIsLoaded)},
-      {const_cast<char*>("nativeCallClosureFast"), const_cast<char*>("(JI)I"), reinterpret_cast<void*>(nativeCallClosureFast)},
-      {const_cast<char*>("nativeThrowClosureError"), const_cast<char*>("()Ljava/lang/Void;"), reinterpret_cast<void*>(nativeThrowClosureError)},
+      {const_cast<char*>("nativeCallClosureFast"), const_cast<char*>("(Ldev/improve/rexc/RustFunction;JI)I"), reinterpret_cast<void*>(nativeCallClosureFast)},
       {const_cast<char*>("nativeCallSlots"), const_cast<char*>("(Ldev/improve/rexc/RustFunction;JJJJJJJJJ)J"), reinterpret_cast<void*>(nativeCallSlots)},
       {const_cast<char*>("nativeCallClosureBuffer"), const_cast<char*>("(Ldev/improve/rexc/RustFunction;JLjava/nio/ByteBuffer;I)I"), reinterpret_cast<void*>(nativeCallClosureBuffer)},
       {const_cast<char*>("nativeStartClosure"), const_cast<char*>("(Ldev/improve/rexc/RustFunction;JLjava/nio/ByteBuffer;IJ)I"), reinterpret_cast<void*>(nativeStartClosure)},
-      {const_cast<char*>("nativeCancelClosureFast"), const_cast<char*>("(JJ)V"), reinterpret_cast<void*>(nativeCancelClosureFast)},
+      {const_cast<char*>("nativeCancelClosureFast"), const_cast<char*>("(Ldev/improve/rexc/RustFunction;JJ)V"), reinterpret_cast<void*>(nativeCancelClosureFast)},
       {const_cast<char*>("nativeActivity"), const_cast<char*>("(IZ)V"), reinterpret_cast<void*>(nativeActivity)},
     };
     const jint result = env->RegisterNatives(natives, methods, sizeof(methods) / sizeof(methods[0]));

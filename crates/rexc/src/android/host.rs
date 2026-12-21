@@ -143,20 +143,23 @@ pub fn host() -> Result<Host> {
     Ok(Host { api, raw })
 }
 
+struct CachedHost<T> {
+    host_id: usize,
+    value: T,
+}
+
 /// A generated module's binding to the current host, made on first use and made again when the host changes (a
 /// `RexcHost` closed and another started): what generated `Module::get()` returns on Android. Holding the reference
 /// keeps calling the host it was bound to; call `get()` again after a host change.
 pub struct HostCache<T: 'static> {
-    host_id: std::sync::atomic::AtomicUsize,
-    ptr: std::sync::atomic::AtomicPtr<T>,
+    cached: std::sync::atomic::AtomicPtr<CachedHost<T>>,
     init: Mutex<()>,
 }
 
 impl<T: 'static> HostCache<T> {
     pub const fn new() -> Self {
         HostCache {
-            host_id: std::sync::atomic::AtomicUsize::new(0),
-            ptr: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
+            cached: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
             init: Mutex::new(()),
         }
     }
@@ -167,10 +170,11 @@ impl<T: 'static> HostCache<T> {
         use std::sync::atomic::Ordering;
         let host = host()?;
         let id = host.id();
-        if self.host_id.load(Ordering::Acquire) == id {
-            let ptr = self.ptr.load(Ordering::Acquire);
-            if !ptr.is_null() {
-                return Ok(unsafe { &*ptr });
+        let ptr = self.cached.load(Ordering::Acquire);
+        if !ptr.is_null() {
+            let entry = unsafe { &*ptr };
+            if entry.host_id == id {
+                return Ok(&entry.value);
             }
         }
         self.get_slow(&host, bind)
@@ -181,16 +185,16 @@ impl<T: 'static> HostCache<T> {
         use std::sync::atomic::Ordering;
         let _guard = self.init.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let id = host.id();
-        if self.host_id.load(Ordering::Relaxed) == id {
-            let ptr = self.ptr.load(Ordering::Relaxed);
-            if !ptr.is_null() {
-                return Ok(unsafe { &*ptr });
+        let ptr = self.cached.load(Ordering::Relaxed);
+        if !ptr.is_null() {
+            let entry = unsafe { &*ptr };
+            if entry.host_id == id {
+                return Ok(&entry.value);
             }
         }
-        let module: &'static T = Box::leak(Box::new(bind(host)?));
-        self.ptr.store(module as *const T as *mut T, Ordering::Release);
-        self.host_id.store(id, Ordering::Release);
-        Ok(module)
+        let entry: &'static CachedHost<T> = Box::leak(Box::new(CachedHost { host_id: id, value: bind(host)? }));
+        self.cached.store(entry as *const CachedHost<T> as *mut CachedHost<T>, Ordering::Release);
+        Ok(&entry.value)
     }
 }
 
