@@ -1,6 +1,6 @@
 [package]
 name = "rexc-macros"
-version = "0.11.0"
+version = "0.12.0"
 description = "Rexc's attribute macros: a module declared as a Rust trait"
 edition = "2021"
 license = "MIT"
@@ -16,7 +16,7 @@ jvm = []
 mock = []
 
 [dependencies]
-rexc-decl = { version = "0.11.0", path = "../rexc-decl" }
+rexc-decl = { version = "0.12.0", path = "../rexc-decl" }
 syn = { version = "3", features = ["full"] }
 quote = "1"
 proc-macro2 = "1"
