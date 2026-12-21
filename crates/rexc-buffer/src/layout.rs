@@ -21,6 +21,8 @@ pub enum Kind {
     F64,
     /// One byte, 0 or 1 (any non-zero byte reads as `true`).
     Bool,
+    /// Four bytes, little-endian, 0 or 1 (any non-zero word reads as `true`).
+    Bool32,
     /// A nested layout, stored inline.
     Layout(&'static LayoutDesc),
     /// `count` elements of a kind, back to back.
@@ -32,7 +34,7 @@ impl Kind {
         match self {
             Kind::U8 | Kind::I8 | Kind::Bool => 1,
             Kind::U16 | Kind::I16 => 2,
-            Kind::U32 | Kind::I32 | Kind::F32 => 4,
+            Kind::U32 | Kind::I32 | Kind::F32 | Kind::Bool32 => 4,
             Kind::U64 | Kind::I64 | Kind::F64 => 8,
             Kind::Layout(desc) => desc.size,
             Kind::Array(element, count) => element.size() * *count,
@@ -61,6 +63,7 @@ impl Kind {
             Kind::F32 => out.write_str("f32"),
             Kind::F64 => out.write_str("f64"),
             Kind::Bool => out.write_str("bool"),
+            Kind::Bool32 => out.write_str("bool32"),
             Kind::Layout(desc) => out.write_str(desc.name),
             Kind::Array(element, count) => {
                 out.write_str("[")?;
@@ -106,6 +109,8 @@ pub struct LayoutDesc {
     pub align: usize,
     pub fields: &'static [FieldDesc],
     pub doc: &'static str,
+    /// Whether the generated Kotlin view class is `open` (subclassable).
+    pub open: bool,
 }
 
 /// The layout a field nests, looking through arrays.
@@ -170,6 +175,78 @@ pub const fn max_align(fields: &[FieldDesc]) -> usize {
         i += 1;
     }
     align
+}
+
+/// Rounds `offset` up to the next multiple of `align` (must be `>= 1`).
+pub const fn align_up(offset: usize, align: usize) -> usize {
+    let rem = offset % align;
+    if rem == 0 { offset } else { offset + (align - rem) }
+}
+
+/// Assigns sequential `#[repr(C)]` byte offsets to `fields`, ignoring their initial `offset` values.
+pub const fn repr_c_fields<const N: usize>(mut fields: [FieldDesc; N]) -> [FieldDesc; N] {
+    let mut cursor = 0;
+    let mut i = 0;
+    while i < N {
+        let align = fields[i].kind.align();
+        let size = fields[i].kind.size();
+        let offset = align_up(cursor, align);
+        fields[i].offset = offset;
+        cursor = offset + size;
+        i += 1;
+    }
+    fields
+}
+
+/// The `#[repr(C)]` total byte size for `fields`: end of the last field rounded up to [`max_align`].
+/// Empty layouts have size 0 (and alignment 1).
+pub const fn repr_c_size(fields: &[FieldDesc]) -> usize {
+    let mut end = 0;
+    let mut i = 0;
+    while i < fields.len() {
+        let field_end = fields[i].offset + fields[i].kind.size();
+        if field_end > end {
+            end = field_end;
+        }
+        i += 1;
+    }
+    align_up(end, max_align(fields))
+}
+
+const fn str_eq(a: &str, b: &str) -> bool {
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The byte offset of the field named `name` in `desc`, or `None` if no such field exists.
+pub const fn field_offset(desc: &LayoutDesc, name: &str) -> Option<usize> {
+    let mut i = 0;
+    while i < desc.fields.len() {
+        if str_eq(desc.fields[i].name, name) {
+            return Some(desc.fields[i].offset);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Like [`field_offset`], panicking at compile time if `name` is not a field of `desc`.
+pub const fn expect_field_offset(desc: &LayoutDesc, name: &str) -> usize {
+    match field_offset(desc, name) {
+        Some(offset) => offset,
+        None => panic!("rexc_buffer::layout!: unknown field"),
+    }
 }
 
 /// Compile-time checks of a declared layout; [`layout!`](crate::layout) evaluates this in a
@@ -272,6 +349,94 @@ atom!(i64, AtomicU64, |v: i64| v as u64, |b: u64| b as i64, I64);
 atom!(f32, AtomicU32, f32::to_bits, f32::from_bits, F32);
 atom!(f64, AtomicU64, f64::to_bits, f64::from_bits, F64);
 atom!(bool, AtomicU8, |v: bool| v as u8, |b: u8| b != 0, Bool);
+
+/// A 4-byte little-endian boolean (0 is `false`, any non-zero value reads as `true`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Bool32(pub u32);
+
+impl Bool32 {
+    pub const FALSE: Self = Self(0);
+    pub const TRUE: Self = Self(1);
+
+    #[inline(always)]
+    pub const fn new(value: bool) -> Self {
+        Self(value as u32)
+    }
+
+    #[inline(always)]
+    pub const fn get(self) -> bool {
+        self.0 != 0
+    }
+}
+
+impl From<bool> for Bool32 {
+    #[inline(always)]
+    fn from(value: bool) -> Self {
+        Self::new(value)
+    }
+}
+
+impl From<Bool32> for bool {
+    #[inline(always)]
+    fn from(value: Bool32) -> Self {
+        value.get()
+    }
+}
+
+/// One 4-byte word boolean field ([`Bool32`]) of a view: reads and writes `bool` over a single
+/// 4-byte atomic load/store (`0` is `false`, any non-zero value reads as `true`).
+#[derive(Clone, Copy)]
+pub struct WordBool<'a> {
+    ptr: *mut u8,
+    _region: PhantomData<&'a ()>,
+}
+
+// SAFETY: every access is atomic, and the region outlives 'a.
+unsafe impl Send for WordBool<'_> {}
+unsafe impl Sync for WordBool<'_> {}
+
+impl WordBool<'_> {
+    #[inline(always)]
+    pub fn get(&self) -> bool {
+        // SAFETY: made by a view whose binding checked alignment and bounds.
+        unsafe { AtomicU32::from_ptr(self.ptr.cast()).load(Ordering::Relaxed) != 0 }
+    }
+
+    #[inline(always)]
+    pub fn set(&self, value: bool) {
+        // SAFETY: as in `get`.
+        unsafe { AtomicU32::from_ptr(self.ptr.cast()).store(value as u32, Ordering::Relaxed) }
+    }
+
+    /// An Acquire load: reads after it see what the other side wrote before its Release store.
+    #[inline(always)]
+    pub fn load_acquire(&self) -> bool {
+        // SAFETY: as in `get`.
+        unsafe { AtomicU32::from_ptr(self.ptr.cast()).load(Ordering::Acquire) != 0 }
+    }
+
+    /// A Release store: publishes the writes made before it to an Acquire load of this field.
+    #[inline(always)]
+    pub fn store_release(&self, value: bool) {
+        // SAFETY: as in `get`.
+        unsafe { AtomicU32::from_ptr(self.ptr.cast()).store(value as u32, Ordering::Release) }
+    }
+
+    /// The field's address (for tests and debugging).
+    pub fn as_ptr(&self) -> *mut u8 {
+        self.ptr
+    }
+}
+
+unsafe impl Field for Bool32 {
+    const KIND: Kind = Kind::Bool32;
+    type Ref<'a> = WordBool<'a>;
+    #[inline(always)]
+    unsafe fn make<'a>(ptr: *mut u8) -> WordBool<'a> {
+        WordBool { ptr, _region: PhantomData }
+    }
+}
 
 /// One scalar field of a view: [`get`](Scalar::get) and [`set`](Scalar::set) are each one
 /// relaxed atomic access of the field's width, the same instruction as a plain access on arm64 and
@@ -381,12 +546,16 @@ unsafe impl<T: Field, const N: usize> Field for [T; N] {
 /// Declares layouts: a marker type implementing [`Layout`], a view type with one accessor per field,
 /// and compile-time checks (alignment, bounds, overlap).
 ///
+/// Layouts may specify explicit byte size and field offsets, or omit them to compute sequential
+/// `#[repr(C)]` offsets and total size at compile time. Prefix a declaration with `open` (or
+/// `#[rexc_buffer(open)]`) to emit `public open class` in Kotlin codegen.
+///
 /// ```
 /// rexc_buffer::layout! {
-///     /// A pose: position, then rotation.
-///     pub struct Pose(PoseView) = 28 {
-///         tx: f32 = 0, ty: f32 = 4, tz: f32 = 8,
-///         qx: f32 = 12, qy: f32 = 16, qz: f32 = 20, qw: f32 = 24,
+///     /// A pose: position, then rotation (automatic `#[repr(C)]` offsets).
+///     pub struct Pose(PoseView) {
+///         tx: f32, ty: f32, tz: f32,
+///         qx: f32, qy: f32, qz: f32, qw: f32,
 ///     }
 ///
 ///     pub struct Wrist(WristView) = 64 {
@@ -402,15 +571,98 @@ unsafe impl<T: Field, const N: usize> Field for [T; N] {
 /// ```
 #[macro_export]
 macro_rules! layout {
-    ($(
-        $(#[doc = $doc:literal])*
-        $vis:vis struct $name:ident($view:ident) = $size:literal {
-            $(
-                $(#[doc = $fdoc:literal])*
-                $field:ident : $ty:ty = $offset:literal $($flag:ident)*
-            ),* $(,)?
-        }
-    )*) => {$(
+    (@munch [] false) => {};
+
+    (@munch [$($doc:literal)*] $open:ident #[doc = $d:literal] $($rest:tt)*) => {
+        $crate::layout!(@munch [$($doc)* $d] $open $($rest)*);
+    };
+    (@munch [$($doc:literal)*] $open:ident #[rexc_buffer(open)] $($rest:tt)*) => {
+        $crate::layout!(@munch [$($doc)*] true $($rest)*);
+    };
+
+    (@munch [$($doc:literal)*] $open:ident $vis:vis open struct $name:ident($view:ident) = $size:literal {
+        $(
+            $(#[doc = $fdoc:literal])*
+            $field:ident : $ty:ty = $offset:literal $($flag:ident)*
+        ),* $(,)?
+    } $($rest:tt)*) => {
+        $crate::layout!(@emit_explicit $name $view $vis true [$($doc)*] $size [
+            $(($field : $ty = $offset [$($fdoc)*] [$($flag)*]))*
+        ]);
+        $crate::layout!(@munch [] false $($rest)*);
+    };
+    (@munch [$($doc:literal)*] $open:ident $vis:vis struct $name:ident($view:ident) = $size:literal {
+        $(
+            $(#[doc = $fdoc:literal])*
+            $field:ident : $ty:ty = $offset:literal $($flag:ident)*
+        ),* $(,)?
+    } $($rest:tt)*) => {
+        $crate::layout!(@emit_explicit $name $view $vis $open [$($doc)*] $size [
+            $(($field : $ty = $offset [$($fdoc)*] [$($flag)*]))*
+        ]);
+        $crate::layout!(@munch [] false $($rest)*);
+    };
+
+    (@munch [$($doc:literal)*] $open:ident $vis:vis open struct $name:ident($view:ident) {
+        $($body:tt)*
+    } $($rest:tt)*) => {
+        $crate::layout!(@auto_fields [] $name $view $vis true [$($doc)*] $($body)*);
+        $crate::layout!(@munch [] false $($rest)*);
+    };
+    (@munch [$($doc:literal)*] $open:ident $vis:vis struct $name:ident($view:ident) {
+        $($body:tt)*
+    } $($rest:tt)*) => {
+        $crate::layout!(@auto_fields [] $name $view $vis $open [$($doc)*] $($body)*);
+        $crate::layout!(@munch [] false $($rest)*);
+    };
+
+    // Parse auto-offset field list: optional doc comments, `name: Type [out] [sync]`, separated by commas.
+    (@auto_fields [$($acc:tt)*] $name:ident $view:ident $vis:vis $open:ident [$($doc:literal)*]) => {
+        $crate::layout!(@emit_auto $name $view $vis $open [$($doc)*] [$($acc)*]);
+    };
+    (@auto_fields [$($acc:tt)*] $name:ident $view:ident $vis:vis $open:ident [$($doc:literal)*]
+        $(#[doc = $fdoc:literal])* $field:ident : $($rest:tt)*
+    ) => {
+        $crate::layout!(@auto_field_ty [$($acc)*] $name $view $vis $open [$($doc)*] [$($fdoc)*] $field [] $($rest)*);
+    };
+
+    (@auto_field_ty [$($acc:tt)*] $name:ident $view:ident $vis:vis $open:ident [$($doc:literal)*] [$($fdoc:literal)*] $field:ident [$($ty:tt)+] , $($rest:tt)*) => {
+        $crate::layout!(@auto_fields [$($acc)* ($field : [$($ty)+] [$($fdoc)*] [])] $name $view $vis $open [$($doc)*] $($rest)*);
+    };
+    (@auto_field_ty [$($acc:tt)*] $name:ident $view:ident $vis:vis $open:ident [$($doc:literal)*] [$($fdoc:literal)*] $field:ident [$($ty:tt)+]) => {
+        $crate::layout!(@emit_auto $name $view $vis $open [$($doc)*] [$($acc)* ($field : [$($ty)+] [$($fdoc)*] [])]);
+    };
+    (@auto_field_ty [$($acc:tt)*] $name:ident $view:ident $vis:vis $open:ident [$($doc:literal)*] [$($fdoc:literal)*] $field:ident [$($ty:tt)+] out , $($rest:tt)*) => {
+        $crate::layout!(@auto_fields [$($acc)* ($field : [$($ty)+] [$($fdoc)*] [out])] $name $view $vis $open [$($doc)*] $($rest)*);
+    };
+    (@auto_field_ty [$($acc:tt)*] $name:ident $view:ident $vis:vis $open:ident [$($doc:literal)*] [$($fdoc:literal)*] $field:ident [$($ty:tt)+] out) => {
+        $crate::layout!(@emit_auto $name $view $vis $open [$($doc)*] [$($acc)* ($field : [$($ty)+] [$($fdoc)*] [out])]);
+    };
+    (@auto_field_ty [$($acc:tt)*] $name:ident $view:ident $vis:vis $open:ident [$($doc:literal)*] [$($fdoc:literal)*] $field:ident [$($ty:tt)+] sync , $($rest:tt)*) => {
+        $crate::layout!(@auto_fields [$($acc)* ($field : [$($ty)+] [$($fdoc)*] [sync])] $name $view $vis $open [$($doc)*] $($rest)*);
+    };
+    (@auto_field_ty [$($acc:tt)*] $name:ident $view:ident $vis:vis $open:ident [$($doc:literal)*] [$($fdoc:literal)*] $field:ident [$($ty:tt)+] sync) => {
+        $crate::layout!(@emit_auto $name $view $vis $open [$($doc)*] [$($acc)* ($field : [$($ty)+] [$($fdoc)*] [sync])]);
+    };
+    (@auto_field_ty [$($acc:tt)*] $name:ident $view:ident $vis:vis $open:ident [$($doc:literal)*] [$($fdoc:literal)*] $field:ident [$($ty:tt)+] out sync , $($rest:tt)*) => {
+        $crate::layout!(@auto_fields [$($acc)* ($field : [$($ty)+] [$($fdoc)*] [out sync])] $name $view $vis $open [$($doc)*] $($rest)*);
+    };
+    (@auto_field_ty [$($acc:tt)*] $name:ident $view:ident $vis:vis $open:ident [$($doc:literal)*] [$($fdoc:literal)*] $field:ident [$($ty:tt)+] out sync) => {
+        $crate::layout!(@emit_auto $name $view $vis $open [$($doc)*] [$($acc)* ($field : [$($ty)+] [$($fdoc)*] [out sync])]);
+    };
+    (@auto_field_ty [$($acc:tt)*] $name:ident $view:ident $vis:vis $open:ident [$($doc:literal)*] [$($fdoc:literal)*] $field:ident [$($ty:tt)+] sync out , $($rest:tt)*) => {
+        $crate::layout!(@auto_fields [$($acc)* ($field : [$($ty)+] [$($fdoc)*] [sync out])] $name $view $vis $open [$($doc)*] $($rest)*);
+    };
+    (@auto_field_ty [$($acc:tt)*] $name:ident $view:ident $vis:vis $open:ident [$($doc:literal)*] [$($fdoc:literal)*] $field:ident [$($ty:tt)+] sync out) => {
+        $crate::layout!(@emit_auto $name $view $vis $open [$($doc)*] [$($acc)* ($field : [$($ty)+] [$($fdoc)*] [sync out])]);
+    };
+    (@auto_field_ty [$($acc:tt)*] $name:ident $view:ident $vis:vis $open:ident [$($doc:literal)*] [$($fdoc:literal)*] $field:ident [$($ty:tt)*] $tok:tt $($rest:tt)*) => {
+        $crate::layout!(@auto_field_ty [$($acc)*] $name $view $vis $open [$($doc)*] [$($fdoc)*] $field [$($ty)* $tok] $($rest)*);
+    };
+
+    (@emit_explicit $name:ident $view:ident $vis:vis $open:ident [$($doc:literal)*] $size:literal [
+        $(($field:ident : $ty:ty = $offset:literal [$($fdoc:literal)*] [$($flag:ident)*]))*
+    ]) => {
         $(#[doc = $doc])*
         #[derive(Debug, Clone, Copy)]
         $vis struct $name;
@@ -429,15 +681,24 @@ macro_rules! layout {
         unsafe impl ::core::marker::Sync for $view<'_> {}
 
         impl $name {
+            const __REXC_FIELDS: &'static [$crate::FieldDesc] = &[$($crate::layout!(@field $field $ty, $offset, [$($fdoc)*] $($flag)*)),*];
+            pub const SIZE: usize = $size;
+            pub const ALIGN: usize = $crate::layout::max_align(Self::__REXC_FIELDS);
+            pub const OPEN: bool = $open;
             pub const DESC: &'static $crate::LayoutDesc = &$crate::LayoutDesc {
                 name: stringify!($name),
                 view: stringify!($view),
-                size: $size,
-                align: $crate::layout::max_align(&[$($crate::layout!(@field $field $ty, $offset, [$($fdoc)*] $($flag)*)),*]),
-                fields: &[$($crate::layout!(@field $field $ty, $offset, [$($fdoc)*] $($flag)*)),*],
+                size: Self::SIZE,
+                align: Self::ALIGN,
+                fields: Self::__REXC_FIELDS,
                 doc: concat!($($doc, "\n",)* ""),
+                open: Self::OPEN,
             };
-            pub const SIZE: usize = $size;
+
+            /// The byte offset of the field named `name`, or `None` if this layout has no such field.
+            pub const fn field_offset(name: &str) -> ::core::option::Option<usize> {
+                $crate::layout::field_offset(Self::DESC, name)
+            }
         }
 
         const _: () = $crate::layout::validate($name::DESC);
@@ -472,9 +733,87 @@ macro_rules! layout {
                 self.base
             }
         }
-    )*};
+    };
 
-    (@field $field:ident $ty:ty, $offset:literal, [$($fdoc:literal)*] $($flag:ident)*) => {
+    (@emit_auto $name:ident $view:ident $vis:vis $open:ident [$($doc:literal)*] [
+        $(($field:ident : [$($ty:tt)+] [$($fdoc:literal)*] [$($flag:ident)*]))*
+    ]) => {
+        $(#[doc = $doc])*
+        #[derive(Debug, Clone, Copy)]
+        $vis struct $name;
+
+        $(#[doc = $doc])*
+        #[doc = ""]
+        #[doc = concat!("A view of a buffer holding a `", stringify!($name), "`.")]
+        #[derive(Clone, Copy)]
+        $vis struct $view<'a> {
+            base: *mut u8,
+            _region: ::core::marker::PhantomData<&'a ()>,
+        }
+
+        // SAFETY: every access is atomic, and the region outlives 'a.
+        unsafe impl ::core::marker::Send for $view<'_> {}
+        unsafe impl ::core::marker::Sync for $view<'_> {}
+
+        impl $name {
+            const __REXC_FIELDS: &'static [$crate::FieldDesc] = &$crate::layout::repr_c_fields([
+                $($crate::layout!(@field $field $($ty)+, 0, [$($fdoc)*] $($flag)*)),*
+            ]);
+            pub const SIZE: usize = $crate::layout::repr_c_size(Self::__REXC_FIELDS);
+            pub const ALIGN: usize = $crate::layout::max_align(Self::__REXC_FIELDS);
+            pub const OPEN: bool = $open;
+            pub const DESC: &'static $crate::LayoutDesc = &$crate::LayoutDesc {
+                name: stringify!($name),
+                view: stringify!($view),
+                size: Self::SIZE,
+                align: Self::ALIGN,
+                fields: Self::__REXC_FIELDS,
+                doc: concat!($($doc, "\n",)* ""),
+                open: Self::OPEN,
+            };
+
+            /// The byte offset of the field named `name`, or `None` if this layout has no such field.
+            pub const fn field_offset(name: &str) -> ::core::option::Option<usize> {
+                $crate::layout::field_offset(Self::DESC, name)
+            }
+        }
+
+        const _: () = $crate::layout::validate($name::DESC);
+
+        unsafe impl $crate::Field for $name {
+            const KIND: $crate::Kind = $crate::Kind::Layout($name::DESC);
+            type Ref<'a> = $view<'a>;
+            #[inline(always)]
+            unsafe fn make<'a>(ptr: *mut u8) -> $view<'a> {
+                $view { base: ptr, _region: ::core::marker::PhantomData }
+            }
+        }
+
+        unsafe impl $crate::Layout for $name {
+            const DESC: &'static $crate::LayoutDesc = $name::DESC;
+        }
+
+        #[allow(dead_code)]
+        impl<'a> $view<'a> {
+            $(
+                $(#[doc = $fdoc])*
+                #[inline(always)]
+                pub fn $field(&self) -> <$($ty)+ as $crate::Field>::Ref<'a> {
+                    const OFFSET: usize = $crate::layout::expect_field_offset($name::DESC, stringify!($field));
+                    // SAFETY: the binding checked the base's alignment and the region's size; the
+                    // declaration's checks put the field inside the layout, aligned.
+                    unsafe { <$($ty)+ as $crate::Field>::make(self.base.add(OFFSET)) }
+                }
+            )*
+
+            /// The view's first byte.
+            pub fn as_ptr(&self) -> *mut u8 {
+                self.base
+            }
+        }
+    };
+
+    (@field $field:ident $ty:ty, $offset:expr, [$($fdoc:literal)*] $($flag:ident)*) => {
         $crate::FieldDesc {
             name: stringify!($field),
             kind: <$ty as $crate::Field>::KIND,
@@ -491,6 +830,10 @@ macro_rules! layout {
     (@has sync) => { false };
     (@has sync sync $($rest:ident)*) => { true };
     (@has sync $other:ident $($rest:ident)*) => { $crate::layout!(@has sync $($rest)*) };
+
+    ($($tokens:tt)*) => {
+        $crate::layout!(@munch [] false $($tokens)*);
+    };
 }
 
 /// Where two canonical texts first differ, in words: names the layout and the field.

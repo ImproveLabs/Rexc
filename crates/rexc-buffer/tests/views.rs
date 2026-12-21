@@ -4,7 +4,10 @@
 use std::sync::Arc;
 use std::thread;
 
-use rexc_buffer::{layout, Error, HeapRegion, Kind, RegionExt, ERR_CLOSED, ERR_LAYOUT_DRIFT, ERR_RANGE, ERR_TOO_SMALL};
+use rexc_buffer::{
+    codegen, layout, Bool32, Error, HeapRegion, Kind, RegionExt, ERR_CLOSED, ERR_LAYOUT_DRIFT, ERR_RANGE,
+    ERR_TOO_SMALL,
+};
 
 layout! {
     /// A pose: position, then rotation.
@@ -230,4 +233,232 @@ fn a_bound_region_hands_out_views_without_rechecking() {
     let stale = HeapRegion::new(Wrist::SIZE).unwrap();
     stale.view::<WristStale>().unwrap();
     assert_eq!(rexc_buffer::Bound::<_, Wrist>::new(stale).err().map(|e| e.code.clone()), Some(ERR_LAYOUT_DRIFT.to_string()));
+}
+
+#[repr(C)]
+struct ReprCReference {
+    tag: u8,
+    count: u32,
+    wide: u64,
+    short: u16,
+    active: Bool32,
+    tail: u8,
+}
+
+#[repr(C)]
+struct ReprCHeader {
+    id: u32,
+    kind: u8,
+}
+
+layout! {
+    /// Empty layout: zero size, alignment 1.
+    pub struct Empty(EmptyView) {}
+
+    /// Auto-offset pose without trailing comma.
+    pub struct AutoPose(AutoPoseView) {
+        tx: f32, ty: f32, tz: f32,
+        qx: f32, qy: f32, qz: f32, qw: f32
+    }
+
+    /// Matches `ReprCReference` byte-for-byte.
+    pub struct PaddedAuto(PaddedAutoView) {
+        tag: u8,
+        count: u32,
+        wide: u64,
+        short: u16,
+        active: Bool32,
+        tail: u8,
+    }
+
+    /// Nested header with tail padding.
+    pub struct AutoHeader(AutoHeaderView) {
+        id: u32,
+        kind: u8,
+    }
+
+    /// Mixed flags, nested auto-offset layout, arrays, and path-qualified `Bool32`.
+    pub open struct OpenPacket(OpenPacketView) {
+        /// Header with tail padding.
+        header: AutoHeader,
+        /// Byte immediately after padded header.
+        after: u8,
+        /// Output-only word boolean.
+        ready: Bool32 out,
+        /// Sequence word.
+        seq: u32 sync,
+        /// Array of word booleans.
+        flags: [Bool32; 2],
+        /// Output-only array of word booleans.
+        ro_flags: [Bool32; 2] out,
+        /// Array of nested auto-offset layouts.
+        items: [AutoHeader; 2],
+        /// Fully qualified Bool32 path.
+        extra: rexc_buffer::Bool32
+    }
+
+    /// Doc before attr.
+    #[rexc_buffer(open)]
+    /// Doc after attr.
+    pub struct OpenExplicit(OpenExplicitView) = 8 {
+        flag: Bool32 = 0,
+        val: i32 = 4 out,
+    }
+}
+
+mod closed {
+    rexc_buffer::layout! {
+        /// Same layout as `OpenExplicit`, without `open`, to verify `canonical()` ignores `open`.
+        pub struct OpenExplicit(OpenExplicitView) = 8 {
+            flag: rexc_buffer::Bool32 = 0,
+            val: i32 = 4 out,
+        }
+    }
+}
+
+#[test]
+fn auto_offsets_match_repr_c_and_const_lookup() {
+    assert_eq!(Empty::SIZE, 0);
+    assert_eq!(Empty::ALIGN, 1);
+    assert!(Empty::DESC.fields.is_empty());
+    assert_eq!(Empty::field_offset("missing"), None);
+
+    assert_eq!(AutoPose::SIZE, Pose::SIZE);
+    assert_eq!(AutoPose::ALIGN, Pose::ALIGN);
+    assert_eq!(
+        AutoPose::DESC.canonical().replace("AutoPose", "Pose"),
+        Pose::DESC.canonical()
+    );
+
+    const TAG_OFF: Option<usize> = PaddedAuto::field_offset("tag");
+    const COUNT_OFF: Option<usize> = PaddedAuto::field_offset("count");
+    const WIDE_OFF: Option<usize> = PaddedAuto::field_offset("wide");
+    const SHORT_OFF: Option<usize> = PaddedAuto::field_offset("short");
+    const ACTIVE_OFF: Option<usize> = PaddedAuto::field_offset("active");
+    const TAIL_OFF: Option<usize> = PaddedAuto::field_offset("tail");
+
+    assert_eq!(TAG_OFF, Some(std::mem::offset_of!(ReprCReference, tag)));
+    assert_eq!(COUNT_OFF, Some(std::mem::offset_of!(ReprCReference, count)));
+    assert_eq!(WIDE_OFF, Some(std::mem::offset_of!(ReprCReference, wide)));
+    assert_eq!(SHORT_OFF, Some(std::mem::offset_of!(ReprCReference, short)));
+    assert_eq!(ACTIVE_OFF, Some(std::mem::offset_of!(ReprCReference, active)));
+    assert_eq!(TAIL_OFF, Some(std::mem::offset_of!(ReprCReference, tail)));
+    assert_eq!(PaddedAuto::SIZE, std::mem::size_of::<ReprCReference>());
+    assert_eq!(PaddedAuto::ALIGN, std::mem::align_of::<ReprCReference>());
+
+    assert_eq!(AutoHeader::SIZE, std::mem::size_of::<ReprCHeader>());
+    assert_eq!(AutoHeader::ALIGN, std::mem::align_of::<ReprCHeader>());
+    assert_eq!(OpenPacket::field_offset("header"), Some(0));
+    assert_eq!(OpenPacket::field_offset("after"), Some(8));
+    assert_eq!(OpenPacket::field_offset("ready"), Some(12));
+    assert_eq!(OpenPacket::field_offset("seq"), Some(16));
+    assert_eq!(OpenPacket::field_offset("flags"), Some(20));
+    assert_eq!(OpenPacket::field_offset("ro_flags"), Some(28));
+    assert_eq!(OpenPacket::field_offset("items"), Some(36));
+    assert_eq!(OpenPacket::field_offset("extra"), Some(52));
+    assert_eq!(OpenPacket::SIZE, 56);
+    assert_eq!(OpenPacket::ALIGN, 4);
+    assert!(OpenPacket::DESC.fields[2].out);
+    assert!(OpenPacket::DESC.fields[3].sync);
+}
+
+#[test]
+fn bool32_layout_and_runtime_semantics() {
+    assert_eq!(Kind::Bool32.size(), 4);
+    assert_eq!(Kind::Bool32.align(), 4);
+    assert_eq!(Kind::Bool32.spelling(), "bool32");
+    assert!(!Kind::Bool32.is_sync_word());
+
+    assert_eq!(std::mem::size_of::<Bool32>(), 4);
+    assert_eq!(std::mem::align_of::<Bool32>(), 4);
+    assert!(!Bool32::FALSE.get());
+    assert!(Bool32::TRUE.get());
+    assert!(Bool32(42).get());
+    assert_eq!(Bool32::from(true), Bool32(1));
+    assert_eq!(Bool32::from(false), Bool32(0));
+    assert!(bool::from(Bool32(99)));
+    assert!(!bool::from(Bool32::default()));
+
+    let region = HeapRegion::new(OpenPacket::SIZE).unwrap();
+    let pkt = region.view::<OpenPacket>().unwrap();
+    pkt.header().id().set(7);
+    pkt.header().kind().set(3);
+    pkt.after().set(0xab);
+    pkt.ready().set(true);
+    pkt.flags().at(0).unwrap().set(true);
+    pkt.flags().at(1).unwrap().set(false);
+    assert!(pkt.flags().at(2).is_none());
+    pkt.items().at(1).unwrap().id().set(99);
+    pkt.extra().store_release(true);
+    assert!(pkt.extra().load_acquire());
+
+    assert!(pkt.ready().get());
+    assert!(pkt.flags().at(0).unwrap().get());
+    assert!(!pkt.flags().at(1).unwrap().get());
+    assert_eq!(pkt.items().at(1).unwrap().id().get(), 99);
+
+    let mut raw = [0u8; 56];
+    region.bytes().read(0, &mut raw).unwrap();
+    assert_eq!(raw[8], 0xab);
+    assert_eq!(&raw[12..16], &1u32.to_le_bytes());
+    assert_eq!(&raw[20..24], &1u32.to_le_bytes());
+    assert_eq!(&raw[24..28], &0u32.to_le_bytes());
+    assert_eq!(&raw[52..56], &1u32.to_le_bytes());
+
+    // Any non-zero 4-byte pattern reads back as `true`.
+    region.bytes().write(12, &0x0010_0000u32.to_le_bytes()).unwrap();
+    assert!(pkt.ready().get());
+    pkt.ready().set(false);
+    let mut word = [0u8; 4];
+    region.bytes().read(12, &mut word).unwrap();
+    assert_eq!(word, 0u32.to_le_bytes());
+
+    assert_eq!(
+        rexc_buffer::describe_drift(
+            "Flags(4/4){active:bool32@0}",
+            "Flags(4/4){active:bool@0}",
+            "the Kotlin side"
+        ),
+        "layout Flags: field 'active' is bool32 at 0 in Rust but bool at 0 on the Kotlin side"
+    );
+}
+
+#[test]
+fn open_flag_and_bool32_codegen_for_kotlin_and_swift() {
+    assert!(!AutoPose::OPEN);
+    assert!(!AutoPose::DESC.open);
+    assert!(OpenPacket::OPEN);
+    assert!(OpenPacket::DESC.open);
+    assert!(OpenExplicit::OPEN);
+    assert!(OpenExplicit::DESC.open);
+    assert_eq!(OpenExplicit::DESC.doc, " Doc before attr.\n Doc after attr.\n");
+    assert_eq!(OpenExplicit::DESC.canonical(), closed::OpenExplicit::DESC.canonical());
+
+    let kt = codegen::kotlin("com.example.buffers", &[AutoPose::DESC, OpenPacket::DESC, OpenExplicit::DESC]);
+    assert!(kt.contains("public class AutoPoseView("), "{kt}");
+    assert!(kt.contains("public open class OpenPacketView("), "{kt}");
+    assert!(kt.contains("public open class OpenExplicitView("), "{kt}");
+    // Bool32 view accessors use ByteBuffer Int helpers.
+    assert!(kt.contains("public val ready: Boolean get() = io.getInt(base + 12) != 0"), "{kt}");
+    assert!(kt.contains("public var extra: Boolean\n    get() = io.getInt(base + 52) != 0\n    set(value) { io.putInt(base + 52, if (value) 1 else 0) }"), "{kt}");
+    assert!(kt.contains("public fun flags(index: Int): Boolean = io.getInt(base + 20 + element(index, 2, 4)) != 0"), "{kt}");
+    assert!(kt.contains("public fun setFlags(index: Int, value: Boolean) { io.putInt(base + 20 + element(index, 2, 4), if (value) 1 else 0) }"), "{kt}");
+    // Bool32 snapshot accessors reuse existing RexcSnapshot i32/setI32 (no new runtime method).
+    assert!(kt.contains("public val ready: Boolean get() = snapshot.i32(origin + 12) != 0"), "{kt}");
+    assert!(kt.contains("public var extra: Boolean\n      get() = snapshot.i32(origin + 52) != 0\n      set(value) { snapshot.setI32(origin + 52, if (value) 1 else 0) }"), "{kt}");
+    assert!(kt.contains("public fun flags(index: Int): Boolean = snapshot.i32(origin + 20 + snapshot.element(index, 2, 4)) != 0"), "{kt}");
+    assert!(kt.contains("public fun setFlags(index: Int, value: Boolean): Unit = snapshot.setI32(origin + 20 + snapshot.element(index, 2, 4), if (value) 1 else 0)"), "{kt}");
+    assert!(kt.contains("public fun roFlags(index: Int): Boolean = snapshot.i32(origin + 28 + snapshot.element(index, 2, 4)) != 0"), "{kt}");
+    assert!(!kt.contains("snapshot.bool32"), "{kt}");
+    assert!(!kt.contains("setBool32"), "{kt}");
+
+    let sw = codegen::swift(&[AutoPose::DESC, OpenPacket::DESC, OpenExplicit::DESC]);
+    assert!(sw.contains("rexc_load_u32(base + 12) != 0"), "{sw}");
+    assert!(sw.contains("rexc_load_u32(base + 52) != 0"), "{sw}");
+    assert!(sw.contains("rexc_store_u32(base + 52, newValue ? 1 : 0)"), "{sw}");
+    assert!(sw.contains("snapshot.get(UInt32.self, at: origin + 12) != 0"), "{sw}");
+    assert!(sw.contains("snapshot.get(UInt32.self, at: origin + 52) != 0"), "{sw}");
+    assert!(sw.contains("snapshot.set(UInt32(newValue ? 1 : 0), at: origin + 52)"), "{sw}");
+    assert!(sw.contains("snapshot.get(UInt32.self, at: origin + 20 + index * 4) != 0"), "{sw}");
+    assert!(sw.contains("snapshot.set(UInt32(value ? 1 : 0), at: origin + 20 + index * 4)"), "{sw}");
 }

@@ -107,6 +107,7 @@ fn kotlin_scalar(kind: &Kind) -> (&'static str, &'static str) {
         Kind::F32 => ("Float", "Float"),
         Kind::F64 => ("Double", "Double"),
         Kind::Bool => ("Boolean", ""),
+        Kind::Bool32 => ("Boolean", "Int"),
         _ => unreachable!("not a scalar"),
     }
 }
@@ -114,6 +115,7 @@ fn kotlin_scalar(kind: &Kind) -> (&'static str, &'static str) {
 fn kotlin_get(kind: &Kind, at: &str) -> String {
     match kind {
         Kind::Bool => format!("io.get({at}) != 0.toByte()"),
+        Kind::Bool32 => format!("io.getInt({at}) != 0"),
         _ => format!("io.get{}({at})", kotlin_scalar(kind).1),
     }
 }
@@ -121,6 +123,7 @@ fn kotlin_get(kind: &Kind, at: &str) -> String {
 fn kotlin_put(kind: &Kind, at: &str, value: &str) -> String {
     match kind {
         Kind::Bool => format!("io.put({at}, (if ({value}) 1 else 0).toByte())"),
+        Kind::Bool32 => format!("io.putInt({at}, if ({value}) 1 else 0)"),
         _ => format!("io.put{}({at}, {value})", kotlin_scalar(kind).1),
     }
 }
@@ -162,9 +165,10 @@ fn kotlin_view(out: &mut String, desc: &'static LayoutDesc) {
         " * Made from a buffer, it checks once that the buffer holds this layout (ERR_REXC_LAYOUT_DRIFT)."
     );
     let _ = writeln!(out, " */");
+    let modifier = if desc.open { "open " } else { "" };
     let _ = writeln!(
         out,
-        "public class {view}(buffer: RexcBuffer, base: Int = 0, check: Boolean = true) : RexcView(buffer, base, LAYOUT, BYTES, check) {{"
+        "public {modifier}class {view}(buffer: RexcBuffer, base: Int = 0, check: Boolean = true) : RexcView(buffer, base, LAYOUT, BYTES, check) {{"
     );
     let _ = writeln!(out, "  public companion object {{");
     let _ = writeln!(out, "    public const val BYTES: Int = {}", desc.size);
@@ -323,6 +327,7 @@ fn swift_scalar(kind: &Kind) -> (&'static str, &'static str, &'static str, &'sta
         Kind::F32 => ("Float", "u32", "Float(bitPattern: ", "("),
         Kind::F64 => ("Double", "u64", "Double(bitPattern: ", "("),
         Kind::Bool => ("Bool", "u8", "(", "("),
+        Kind::Bool32 => ("Bool", "u32", "(", "("),
         _ => unreachable!("not a scalar"),
     }
 }
@@ -331,7 +336,7 @@ fn swift_get(kind: &Kind, at: &str, order: &str) -> String {
     let (_, width, from, _) = swift_scalar(kind);
     let raw = format!("rexc_load{order}_{width}({at})");
     match kind {
-        Kind::Bool => format!("{raw} != 0"),
+        Kind::Bool | Kind::Bool32 => format!("{raw} != 0"),
         _ if from.is_empty() => raw,
         _ => format!("{from}{raw})"),
     }
@@ -340,7 +345,7 @@ fn swift_get(kind: &Kind, at: &str, order: &str) -> String {
 fn swift_put(kind: &Kind, at: &str, value: &str, order: &str) -> String {
     let (_, width, _, to) = swift_scalar(kind);
     let raw = match kind {
-        Kind::Bool => format!("{value} ? 1 : 0"),
+        Kind::Bool | Kind::Bool32 => format!("{value} ? 1 : 0"),
         Kind::F32 | Kind::F64 => format!("{value}.bitPattern"),
         _ if to.is_empty() => value.to_string(),
         _ => format!("{to}{value})"),
@@ -679,7 +684,22 @@ fn kotlin_snapshot_access(kind: &Kind) -> (&'static str, &'static str) {
         Kind::F32 => ("F32", "Float"),
         Kind::F64 => ("F64", "Double"),
         Kind::Bool => ("Bool", "Boolean"),
+        Kind::Bool32 => ("I32", "Boolean"),
         _ => unreachable!("not a scalar"),
+    }
+}
+
+fn kotlin_snapshot_get(kind: &Kind, at: &str) -> String {
+    match kind {
+        Kind::Bool32 => format!("snapshot.i32({at}) != 0"),
+        _ => format!("snapshot.{}({at})", kotlin_snapshot_access(kind).0.to_lowercase()),
+    }
+}
+
+fn kotlin_snapshot_put(kind: &Kind, at: &str, value: &str) -> String {
+    match kind {
+        Kind::Bool32 => format!("snapshot.setI32({at}, if ({value}) 1 else 0)"),
+        _ => format!("snapshot.set{}({at}, {value})", kotlin_snapshot_access(kind).0),
     }
 }
 
@@ -757,28 +777,23 @@ fn kotlin_snapshot(out: &mut String, desc: &'static LayoutDesc) {
                 }
                 Kind::Array(..) => unreachable!("rejected by the view"),
                 scalar => {
-                    let (access, ty) = kotlin_snapshot_access(scalar);
+                    let (_, ty) = kotlin_snapshot_access(scalar);
                     let slot = format!("{at} + snapshot.element(index, {count}, {})", scalar.size());
-                    let _ = writeln!(
-                        out,
-                        "    public fun {name}(index: Int): {ty} = snapshot.{}({slot})",
-                        access.to_lowercase()
-                    );
+                    let _ = writeln!(out, "    public fun {name}(index: Int): {ty} = {}", kotlin_snapshot_get(scalar, &slot));
                     if !field.out && !field.sync {
                         let setter = format!("set{}", capitalized(&camel(field.name)));
-                        let _ = writeln!(out, "    public fun {setter}(index: Int, value: {ty}): Unit = snapshot.set{access}({slot}, value)");
+                        let _ = writeln!(out, "    public fun {setter}(index: Int, value: {ty}): Unit = {}", kotlin_snapshot_put(scalar, &slot, "value"));
                     }
                 }
             },
             scalar => {
-                let (access, ty) = kotlin_snapshot_access(scalar);
+                let (_, ty) = kotlin_snapshot_access(scalar);
                 if field.out || field.sync {
-                    let _ =
-                        writeln!(out, "    public val {name}: {ty} get() = snapshot.{}({at})", access.to_lowercase());
+                    let _ = writeln!(out, "    public val {name}: {ty} get() = {}", kotlin_snapshot_get(scalar, &at));
                 } else {
                     let _ = writeln!(out, "    public var {name}: {ty}");
-                    let _ = writeln!(out, "      get() = snapshot.{}({at})", access.to_lowercase());
-                    let _ = writeln!(out, "      set(value) {{ snapshot.set{access}({at}, value) }}");
+                    let _ = writeln!(out, "      get() = {}", kotlin_snapshot_get(scalar, &at));
+                    let _ = writeln!(out, "      set(value) {{ {} }}", kotlin_snapshot_put(scalar, &at, "value"));
                 }
             }
         }
@@ -910,6 +925,7 @@ fn swift_snapshot(out: &mut String, desc: &'static LayoutDesc) {
 fn swift_snapshot_get(kind: &Kind, at: &str) -> String {
     match kind {
         Kind::Bool => format!("snapshot.get(UInt8.self, at: {at}) != 0"),
+        Kind::Bool32 => format!("snapshot.get(UInt32.self, at: {at}) != 0"),
         _ => format!("snapshot.get({}.self, at: {at})", swift_scalar(kind).0),
     }
 }
@@ -917,6 +933,7 @@ fn swift_snapshot_get(kind: &Kind, at: &str) -> String {
 fn swift_snapshot_put(kind: &Kind, at: &str, value: &str) -> String {
     match kind {
         Kind::Bool => format!("snapshot.set(UInt8({value} ? 1 : 0), at: {at})"),
+        Kind::Bool32 => format!("snapshot.set(UInt32({value} ? 1 : 0), at: {at})"),
         _ => format!("snapshot.set({value}, at: {at})"),
     }
 }

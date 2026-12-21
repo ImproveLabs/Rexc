@@ -31,5 +31,5 @@ mod region;
 pub use bound::Bound;
 pub use error::{Error, ERR_CLOSED, ERR_LAYOUT_DRIFT, ERR_MISALIGNED, ERR_RANGE, ERR_TOO_SMALL};
 pub use heap::HeapRegion;
-pub use layout::{describe_drift, Array, Atom, Field, FieldDesc, Kind, Layout, LayoutDesc, Scalar};
+pub use layout::{describe_drift, Array, Atom, Bool32, Field, FieldDesc, Kind, Layout, LayoutDesc, Scalar, WordBool};
 pub use region::{bind, Bytes, Recorded, Region, RegionExt, MAX_SIZE};
