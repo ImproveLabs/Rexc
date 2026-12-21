@@ -114,7 +114,7 @@ unsafe extern "C" fn read_string(raw: Raw, h: Handle, result: *mut Span, wide: *
         return false;
     }
     if written < c.inline_scratch.len() - 1 {
-        *result = Span { data: c.inline_scratch.as_ptr(), len: written };
+        *result = Span { data: c.inline_scratch.as_ptr().cast(), len: written };
         *wide = false;
         return true;
     }

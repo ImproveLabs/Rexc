@@ -4,6 +4,7 @@ use super::scope::Scope;
 use crate::js::abi::{Handle, Raw};
 use napi_sys::{self as sys, napi_env, napi_value, Status};
 use std::ffi::CString;
+use std::mem::MaybeUninit;
 
 pub(super) struct NodeCall {
     pub env: napi_env,
@@ -15,7 +16,8 @@ pub(super) struct NodeCall {
     pub count: usize,
     pub started: bool,
     /// Inline buffer for short strings (< 511 bytes) to avoid heap allocation.
-    pub inline_scratch: [u8; 512],
+    /// Node writes it before anything reads it, so a call does not pay for clearing it.
+    pub inline_scratch: [MaybeUninit<u8>; 512],
     /// Output spans of `string` borrow this for longer strings.
     pub scratch: Vec<u8>,
 }
@@ -31,7 +33,7 @@ impl NodeCall {
             args: args.as_ptr(),
             count: args.len(),
             started: false,
-            inline_scratch: [0; 512],
+            inline_scratch: [MaybeUninit::uninit(); 512],
             scratch: Vec::new(),
         }
     }
