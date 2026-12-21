@@ -60,12 +60,18 @@ describe("rexc web wasm", () => {
     WebRust.emitFixtureTick(11);
     RexcWebHost.rexc_web_deliver_event("WebFixture", "tick", 12);
     expect(WebRust.drainRustTicks().sort((a, b) => a - b)).toEqual([11, 12]);
+    expect(jsEvents.splice(0)).toEqual([4, 9, 11, 12]);
+
+    // The fixture's Rust listener answers 20 with an emit of its own. Rust listeners hear an event before
+    // JavaScript's, so JavaScript hears the inner one first.
+    WebRust.emitFixtureTick(20);
+    expect(WebRust.drainRustTicks()).toEqual([20, 21]);
     WebRust.endRustTickListen();
-    expect(jsEvents).toEqual([4, 9, 11, 12]);
+    expect(jsEvents.splice(0)).toEqual([21, 20]);
 
     sub.remove();
     RexcWebHost.rexc_web_deliver_event("WebFixture", "tick", 1);
-    expect(jsEvents).toEqual([4, 9, 11, 12]);
+    expect(jsEvents).toEqual([]);
 
     expect(WebRust.combine(40, 2)).toBe(42);
     expect(WebRust.greet("wasm")).toBe("hello, wasm");

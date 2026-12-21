@@ -3,6 +3,9 @@ use std::sync::Arc;
 
 use crate::tick_listen::{rust_ticks, tick_subscription};
 
+/// The fixture's listener answers this tick with the next one, emitted while it runs.
+const REENTRANT_TICK: i32 = 20;
+
 #[derive(rexc::Union)]
 pub enum Scale {
     Idle,
@@ -163,6 +166,10 @@ impl WebRust {
             rexc::web::subscribe_event::<i32, _>("WebFixture", "tick", |result| {
                 if let Ok(value) = result {
                     rust_ticks().lock().expect("rust ticks").push(value);
+                    // A listener may emit in turn.
+                    if value == REENTRANT_TICK {
+                        rexc::web::emit("WebFixture", "tick", REENTRANT_TICK + 1);
+                    }
                 }
             })
             .expect("subscribe tick"),

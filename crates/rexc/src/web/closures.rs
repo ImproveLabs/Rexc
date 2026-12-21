@@ -5,8 +5,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 type BoxHandler = Box<dyn Fn(&wasm_bindgen::JsValue) + Send + Sync>;
 
-fn handlers() -> &'static Mutex<HashMap<u64, BoxHandler>> {
-    static STORE: OnceLock<Mutex<HashMap<u64, BoxHandler>>> = OnceLock::new();
+type SharedHandler = Arc<dyn Fn(&wasm_bindgen::JsValue) + Send + Sync>;
+
+fn handlers() -> &'static Mutex<HashMap<u64, SharedHandler>> {
+    static STORE: OnceLock<Mutex<HashMap<u64, SharedHandler>>> = OnceLock::new();
     STORE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -26,12 +28,14 @@ fn next_id() -> u64 {
 
 pub fn register_listener(handler: BoxHandler) -> u64 {
     let id = next_id();
-    handlers().lock().expect("handlers").insert(id, handler);
+    handlers().lock().expect("handlers").insert(id, Arc::from(handler));
     id
 }
 
 pub fn unregister_listener(id: u64) {
-    handlers().lock().expect("handlers").remove(&id);
+    // Dropped once the lock is released: what the handler captured may unsubscribe others as it goes.
+    let removed = handlers().lock().expect("handlers").remove(&id);
+    drop(removed);
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -45,7 +49,9 @@ pub(crate) fn rust_sync_table_len() -> usize {
 }
 
 pub(crate) fn dispatch_listener(id: u64, value: &wasm_bindgen::JsValue) {
-    if let Some(handler) = handlers().lock().expect("handlers").get(&id) {
+    // The handler runs with the table unlocked, as it may subscribe, unsubscribe itself or emit another event.
+    let handler = handlers().lock().expect("handlers").get(&id).cloned();
+    if let Some(handler) = handler {
         handler(value);
     }
 }
