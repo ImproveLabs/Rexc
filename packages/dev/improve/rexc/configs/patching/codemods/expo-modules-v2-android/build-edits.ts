@@ -107,11 +107,11 @@ export const BUILD_EDITS: AnchoredEdits = {
       replacements: [
         {
           from: 'expo-modules-v2 = "0.3.2"\n',
-          to: 'expo-modules-v2 = "0.3.2-rexc.1"\n',
+          to: 'expo-modules-v2 = "0.3.2-rexc.2"\n',
         },
         {
           from: 'compiler-plugin = "0.3.2"\n',
-          to: 'compiler-plugin = "0.3.2-rexc.1"\n',
+          to: 'compiler-plugin = "0.3.2-rexc.2"\n',
         },
         {
           from: 'junit = "4.13.2"\n',
