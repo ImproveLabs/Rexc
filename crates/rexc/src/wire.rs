@@ -112,20 +112,31 @@ impl Text {
         self.open.pop();
     }
 
+    fn record_fields(&mut self, fields: &[(&str, Part)]) {
+        self.out.push_byte(b'{');
+        for (index, (field, part)) in fields.iter().enumerate() {
+            if index > 0 {
+                self.out.push_byte(b',');
+            }
+            self.out.push_str(field);
+            self.out.push_byte(b':');
+            part(self);
+        }
+        self.out.push_byte(b'}');
+    }
+
     /// A record: `Name{field:T,...}`.
     pub fn record(&mut self, name: &'static str, fields: &[(&str, Part)]) {
-        self.declared(name, |text| {
-            text.out.push_byte(b'{');
-            for (index, (field, part)) in fields.iter().enumerate() {
-                if index > 0 {
-                    text.out.push_byte(b',');
-                }
-                text.out.push_str(field);
-                text.out.push_byte(b':');
-                part(text);
-            }
-            text.out.push_byte(b'}');
-        });
+        self.declared(name, |text| text.record_fields(fields));
+    }
+
+    /// A multi-field named union case's inline record: `Case{field:T,...}`.
+    ///
+    /// Unlike [`Self::record`], a case name is scoped to its enclosing union and is not pushed onto
+    /// `open`, matching `rexc-decl`'s canonical text when a field's type shares the case's name.
+    pub fn case_record(&mut self, name: &'static str, fields: &[(&str, Part)]) {
+        self.out.push_str(name);
+        self.record_fields(fields);
     }
 
     /// An enum: `Name{raw|raw}`.
@@ -388,5 +399,27 @@ mod tests {
         assert_eq!(Text::of::<crate::Closure<(i32, String), bool>>(), "fn(i32,string)->bool");
         assert_eq!(function(true, &[<&str as Wire>::write], <() as Wire>::write), "async (string)->()");
         assert_eq!(format!("{:016x}", fingerprint("")), "cbf29ce484222325");
+    }
+
+    #[test]
+    fn case_record_does_not_shadow_nested_type_name() {
+        let mut text = Text::default();
+        text.union(
+            "Dispatch",
+            &[(
+                "WindowAction",
+                Some(|t| {
+                    t.case_record(
+                        "WindowAction",
+                        &[("action", |inner| inner.enumeration("WindowAction", &["close", "undo"]))],
+                    );
+                }),
+            )],
+        );
+        let out = match text.out {
+            Sink::String(s) => s,
+            Sink::Hash(_) => unreachable!(),
+        };
+        assert_eq!(out, "Dispatch(WindowAction:WindowAction{action:WindowAction{close|undo}})");
     }
 }

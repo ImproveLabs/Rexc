@@ -24,6 +24,33 @@ fn signatures_are_the_declarations() {
     assert_eq!(signatures.iter().find(|s| s.name == "reset").unwrap().text, "(Start{at:i32,label:string})->string");
 }
 
+#[test]
+fn union_case_sharing_nested_type_name_matches_declaration() {
+    #[derive(rexc::Enum)]
+    enum WindowAction {
+        Close,
+        Undo,
+    }
+
+    #[derive(rexc::Union)]
+    enum Dispatch {
+        WindowAction { window: Option<i32>, action: WindowAction },
+    }
+
+    let source = r#"
+        #[derive(rexc::Enum)]
+        pub enum WindowAction { Close, Undo }
+        #[derive(rexc::Union)]
+        pub enum Dispatch { WindowAction { window: Option<i32>, action: WindowAction } }
+    "#;
+    let declarations = rexc_decl::read_file(source).unwrap();
+    let find = |n: &str| declarations.find(n);
+    let expected = rexc_decl::canonical::type_text(&rexc_decl::TypeRef::Named("Dispatch".into()), &find);
+    let actual = rexc::wire::Text::of::<Dispatch>();
+    assert_eq!(actual, expected);
+    assert_eq!(actual, "Dispatch(WindowAction:WindowAction{window:i32?,action:WindowAction{close|undo}})");
+}
+
 #[cfg(feature = "mock")]
 mod mocked {
     use super::*;

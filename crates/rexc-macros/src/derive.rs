@@ -257,7 +257,7 @@ pub fn expand(input: &DeriveInput, kind: Derive) -> syn::Result<TokenStream> {
                         } else {
                             quote! {
                                 (#case_name, Some((|text: &mut rexc::wire::Text| {
-                                    text.record(#case_name, &[#((#labels, #types::write)),*])
+                                    text.case_record(#case_name, &[#((#labels, #types::write)),*])
                                 }) as rexc::wire::Part))
                             }
                         });
