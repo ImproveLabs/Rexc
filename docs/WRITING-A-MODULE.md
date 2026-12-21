@@ -552,6 +552,40 @@ pub trait Frame {
   closures: calling `install_<name>` on web returns `ERR_REXC_UNSUPPORTED_PLATFORM`, and `web/<Module>Spec.ts`
   omits them.
 
+### State the platform reads often
+
+Don't give Kotlin or Swift a closure that returns the current state (`snapshot: rexc::Closure<(), State>`) when it
+reads that state every frame. Each call crosses into Rust, takes Rust's lock and encodes and decodes the whole record,
+even when the caller wants one field and nothing changed: about 500 ns and one allocation a call on a Quest 3, once
+for every reader. Send the state when it changes instead, through a plain Rust-only member:
+
+```rust
+#[rexc(rs)]
+fn state_changed(&self, state: &FrameState);
+```
+
+```kotlin
+/** Rust's state, as it last sent it. Read on any thread. */
+@Volatile var state = FrameState()
+  private set
+
+override fun stateChanged(state: FrameState) {
+  this.state = state
+}
+```
+
+A read is then a field load, and one frame's readers all see the same record. In Rust:
+
+- Compare with what was last sent and send only a difference. Send the first state right after installing the
+  closures, before anything reads it.
+- Send in the order the changes were made: compare and send under one lock, or on the thread that owns the state. Two
+  threads that each send after unlocking can leave the older state in place.
+- The member runs inside Rust's change, so it only stores the record. If it could call back into Rust, send after
+  the lock or `RefCell` borrow is released.
+
+Keep a closure for a question whose answer depends on its arguments, and for reads that must see a change made
+earlier in the same call.
+
 ## 8. Main-actor members (Apple)
 
 A member declared `#[rexc(main_actor)]` is `@MainActor` in the Spec, and the class implements it on the main actor.
