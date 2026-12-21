@@ -765,10 +765,18 @@ index e753508..ab4406d 100644
     * [type], its converter looked up now: a type with no bridge type fails the registration, not the
     * first time JavaScript reads the module. The lookup is cached on the type's descriptor; its codes
 diff --git a/api/src/main/kotlin/io/github/expo/modules/v2/modules/ModuleRegistry.kt b/api/src/main/kotlin/io/github/expo/modules/v2/modules/ModuleRegistry.kt
-index 712fac2..aa37a7c 100644
+index 712fac2..cc547f5 100644
 --- a/api/src/main/kotlin/io/github/expo/modules/v2/modules/ModuleRegistry.kt
 +++ b/api/src/main/kotlin/io/github/expo/modules/v2/modules/ModuleRegistry.kt
-@@ -24,6 +24,9 @@ class ModuleRegistry internal constructor(private val context: ExpoContext) {
+@@ -10,6 +10,7 @@ import io.github.expo.modules.v2.core.ExpoModulesV2
+ import io.github.expo.modules.v2.views.ModuleView
+ import io.github.expo.modules.v2.views.ViewType
+ import java.nio.BufferOverflowException
++import java.util.concurrent.ConcurrentHashMap
+ 
+ @CalledFromNative(by = "expo-modules-v2/jni/JModuleRegistry.h")
+ class ModuleRegistry internal constructor(private val context: ExpoContext) {
+@@ -24,6 +25,9 @@ class ModuleRegistry internal constructor(private val context: ExpoContext) {
      lateinit var sharedClasses: List<ModuleSharedClassDefinition>
        private set
      lateinit var events: List<ModuleEventDefinition>
@@ -778,7 +786,7 @@ index 712fac2..aa37a7c 100644
        private set
  
      init {
-@@ -49,11 +52,14 @@ class ModuleRegistry internal constructor(private val context: ExpoContext) {
+@@ -49,17 +53,23 @@ class ModuleRegistry internal constructor(private val context: ExpoContext) {
        }
      }
  
@@ -796,7 +804,26 @@ index 712fac2..aa37a7c 100644
      }
    }
  
-@@ -108,7 +114,11 @@ class ModuleRegistry internal constructor(private val context: ExpoContext) {
+   /** Guarded by itself: the context reads it from any thread, and JavaScript from the JS thread. */
+   private val modules = LinkedHashMap<String, Entry>()
+ 
++  /** Rexc: what [module] found. Kotlin looks modules up many times a frame, and none is ever removed. */
++  private val found = ConcurrentHashMap<Class<*>, Module>()
++
+   fun register(name: String, module: Module, build: ModuleBuilder.() -> Unit) {
+     add(name, module, ModuleBuilder().apply(build))
+   }
+@@ -100,7 +110,9 @@ class ModuleRegistry internal constructor(private val context: ExpoContext) {
+ 
+   /** The registered module of [type], or null when there is none. */
+   internal fun <T : Module> module(type: Class<T>): T? {
++    found[type]?.let { return type.cast(it) }
+     val module = synchronized(modules) { modules.values.firstOrNull { type.isInstance(it.module) }?.module }
++    if (module != null) found[type] = module
+     return module?.let(type::cast)
+   }
+ 
+@@ -108,7 +120,11 @@ class ModuleRegistry internal constructor(private val context: ExpoContext) {
      synchronized(modules) {
        require(name !in modules) { "Module '$name' is already registered" }
  
@@ -809,7 +836,7 @@ index 712fac2..aa37a7c 100644
        modules[name] = Entry(module, definition)
      }
    }
-@@ -119,13 +129,14 @@ class ModuleRegistry internal constructor(private val context: ExpoContext) {
+@@ -119,13 +135,14 @@ class ModuleRegistry internal constructor(private val context: ExpoContext) {
      val entry = synchronized(modules) { modules[name] } ?: return null
      entry.define(name)
      try {

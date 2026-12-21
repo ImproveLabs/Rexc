@@ -847,6 +847,40 @@ export const API_EDITS: AnchoredEdits = {
   ],
   "api/src/main/kotlin/io/github/expo/modules/v2/modules/ModuleRegistry.kt": [
     {
+      replacements: [
+        {
+          from: "import java.nio.BufferOverflowException\n",
+          to:
+            "import java.nio.BufferOverflowException\n" +
+            "import java.util.concurrent.ConcurrentHashMap\n",
+        },
+        {
+          from: "  private val modules = LinkedHashMap<String, Entry>()\n",
+          to:
+            "  private val modules = LinkedHashMap<String, Entry>()\n" +
+            "\n" +
+            "  /** Rexc: what [module] found. Kotlin looks modules up many times a frame, and none is ever removed. */\n" +
+            "  private val found = ConcurrentHashMap<Class<*>, Module>()\n",
+        },
+      ],
+    },
+    {
+      kind: "function_declaration",
+      startsWith: "internal fun <T : Module> module(type: Class<T>): T? {",
+      replacements: [
+        {
+          from:
+            "    val module = synchronized(modules) { modules.values.firstOrNull { type.isInstance(it.module) }?.module }\n" +
+            "    return module?.let(type::cast)\n",
+          to:
+            "    found[type]?.let { return type.cast(it) }\n" +
+            "    val module = synchronized(modules) { modules.values.firstOrNull { type.isInstance(it.module) }?.module }\n" +
+            "    if (module != null) found[type] = module\n" +
+            "    return module?.let(type::cast)\n",
+        },
+      ],
+    },
+    {
       kind: "class_declaration",
       startsWith: "private class Entry(",
       replacements: [
