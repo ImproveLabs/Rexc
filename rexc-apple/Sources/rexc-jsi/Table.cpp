@@ -31,7 +31,7 @@ template <auto fn>
 constexpr auto safe = guard<fn>(fn);
 
 Handle argument(Call* c, size_t i) { return i < c->count ? &c->args[i] : c->keep(Value::undefined()); }
-uint8_t kind(Call*, Handle h) {
+uint8_t kind(Call*, Handle h) noexcept {
   const auto& v = value(h);
   if (v.isUndefined()) return 0;
   if (v.isNull()) return 1;
@@ -42,12 +42,12 @@ uint8_t kind(Call*, Handle h) {
   if (v.isObject()) return 6;
   return 7;
 }
-bool number(Call*, Handle h, double* result) {
+bool number(Call*, Handle h, double* result) noexcept {
   if (!value(h).isNumber()) return false;
   *result = value(h).getNumber();
   return true;
 }
-bool boolean(Call*, Handle h, bool* result) {
+bool boolean(Call*, Handle h, bool* result) noexcept {
   if (!value(h).isBool()) return false;
   *result = value(h).getBool();
   return true;
@@ -62,25 +62,24 @@ bool bigint(Call* c, Handle h, uint64_t* result) {
 bool date(Call* c, Handle h, double* result) {
   if (!value(h).isObject()) return false;
   auto& rt = c->rt;
-  auto obj = value(h).getObject(rt);
+  auto& obj = c->objectOf(h);
   if (!obj.instanceOf(rt, c->scope.getDateConstructor())) return false;
   *result = obj.getPropertyAsFunction(rt, "getTime").callWithThis(rt, obj).asNumber();
   return true;
 }
 bool object(Call* c, Handle h) {
   if (!value(h).isObject()) return false;
-  auto obj = value(h).getObject(c->rt);
+  auto& obj = c->objectOf(h);
   return !obj.isArray(c->rt) && !obj.isFunction(c->rt);
 }
 bool length(Call* c, Handle h, size_t* len) {
   if (!value(h).isObject()) return false;
-  auto array = value(h).getObject(c->rt);
-  if (!array.isArray(c->rt)) return false;
-  *len = std::move(array).getArray(c->rt).size(c->rt);
+  if (!c->objectOf(h).isArray(c->rt)) return false;
+  *len = c->arrayOf(h).size(c->rt);
   return true;
 }
 bool numbers(Call* c, Handle h, double* dest, size_t len, Handle* invalid) {
-  auto array = value(h).getObject(c->rt).getArray(c->rt);
+  auto& array = c->arrayOf(h);
   for (size_t i = 0; i < len; ++i) {
     auto item = array.getValueAtIndex(c->rt, i);
     if (!item.isNumber()) {
@@ -92,21 +91,19 @@ bool numbers(Call* c, Handle h, double* dest, size_t len, Handle* invalid) {
   return true;
 }
 Handle item(Call* c, Handle h, size_t i) {
-  return c->keep(value(h).getObject(c->rt).getArray(c->rt).getValueAtIndex(c->rt, i));
+  return c->keep(c->arrayOf(h).getValueAtIndex(c->rt, i));
 }
 size_t intern(Call*, Span name) { return Keys::intern(name); }
 Handle get(Call* c, Handle h, size_t i) {
   if (!value(h).isObject()) return nullptr;
-  return c->keep(value(h).getObject(c->rt).getProperty(c->rt, c->keys.get(c->rt, i)));
+  return c->keep(c->objectOf(h).getProperty(c->rt, c->keys.get(c->rt, i)));
 }
 Handle keys(Call* c, Handle h) {
-  auto& rt = c->rt;
-  return c->keep(
-      rt.global().getPropertyAsObject(rt, "Object").getPropertyAsFunction(rt, "keys").call(rt, value(h)));
+  return c->keep(c->scope.getObjectKeys().call(c->rt, value(h)));
 }
 Handle lookup(Call* c, Handle h, Span key) {
   return c->keep(
-      value(h).getObject(c->rt).getProperty(c->rt, String::createFromUtf8(c->rt, key.data, key.len)));
+      c->objectOf(h).getProperty(c->rt, String::createFromUtf8(c->rt, key.data, key.len)));
 }
 
 Handle undefined(Call* c) { return c->keep(Value::undefined()); }
@@ -184,31 +181,31 @@ Handle make_record(Call* c, size_t* slot, const Span* keySpans, size_t keysLen, 
   if (len <= 16) {
     Value stackArgs[16];
     for (size_t i = 0; i < len; ++i) {
-      stackArgs[i] = Value(rt, value(values[i]));
+      stackArgs[i] = c->takeResult(values[i]);
     }
     return c->keep(factory.call(rt, static_cast<const Value*>(stackArgs), len));
   }
   std::vector<Value> heapArgs(len);
   for (size_t i = 0; i < len; ++i) {
-    heapArgs[i] = Value(rt, value(values[i]));
+    heapArgs[i] = c->takeResult(values[i]);
   }
   return c->keep(factory.call(rt, static_cast<const Value*>(heapArgs.data()), len));
 }
 Handle make_object(Call* c) { return c->keep(Object(c->rt)); }
 Handle make_list(Call* c, size_t len) { return c->keep(Array(c->rt, len)); }
 bool set_item(Call* c, Handle h, size_t i, Handle child) {
-  value(h).getObject(c->rt).getArray(c->rt).setValueAtIndex(c->rt, i, value(child));
+  c->arrayOf(h).setValueAtIndex(c->rt, i, value(child));
   return true;
 }
 bool set(Call* c, Handle h, size_t i, Handle child) {
   if (!value(h).isObject()) return false;
-  value(h).getObject(c->rt).setProperty(c->rt, c->keys.get(c->rt, i), value(child));
+  c->objectOf(h).setProperty(c->rt, c->keys.get(c->rt, i), value(child));
   return true;
 }
 bool insert(Call* c, Handle h, Span key, Handle child) {
   auto& rt = c->rt;
   if (!(key.len == 9 && std::memcmp(key.data, "__proto__", 9) == 0)) {
-    value(h).getObject(rt).setProperty(rt, String::createFromUtf8(rt, key.data, key.len), value(child));
+    c->objectOf(h).setProperty(rt, String::createFromUtf8(rt, key.data, key.len), value(child));
     return true;
   }
   // Define an own data property when the input has a "__proto__" key.
@@ -249,9 +246,9 @@ const RexcJsApi api = {
     .size = sizeof(RexcJsApi),
     .version = REXC_JS_VERSION,
     .argument = safe<argument>,
-    .kind = safe<kind>,
-    .number = safe<number>,
-    .boolean = safe<boolean>,
+    .kind = kind,
+    .number = number,
+    .boolean = boolean,
     .bigint = safe<bigint>,
     .string = safe<readString>,
     .date = safe<date>,

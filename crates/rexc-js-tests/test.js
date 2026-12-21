@@ -37,7 +37,9 @@ import { RustCounter } from "../rexc-counter/generated/typescript/RustCounter.ge
   throws(() => bench.add(1), "ERR_REXC_ARGUMENT", "b", "undefined");
   throws(() => bench.sum([1, "2"]), "ERR_REXC_ARGUMENT", "values", "number", "string");
   assert(bench.sum([]) === 0 && bench.sum([1, 2.5]) === 3.5, "numbers");
-  for (const s of ["", "a\0b", "é日💡", "a".repeat(2048), "ab".repeat(512) + "💡"]) {
+  for (const s of ["", "a\0b", "é日💡", "a".repeat(2048), "ab".repeat(512) + "💡",
+    // ASCII runs converted a block at a time, broken by every other width at and beside a block's edges.
+    ...[15, 16, 17, 31, 32, 33].flatMap(n => ["é", "日", "💡"].map(c => "x".repeat(n) + c + "y".repeat(n) + c + "z"))]) {
     assert(m.text(s) === s, "string");
   }
   const bytes = new Uint8Array([1, 255, 0, 10]);

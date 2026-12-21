@@ -46,7 +46,7 @@ bool notify(RexcJsCall* c, const RexcJsHandle* handles, size_t n) {
   std::unique_ptr<Value[]> heap;
   if (n > 8) heap = std::make_unique<Value[]>(n);
   auto args = heap ? heap.get() : small;
-  for (size_t i = 0; i < n; i++) args[i] = Value(c->rt, value(handles[i]));
+  for (size_t i = 0; i < n; i++) args[i] = c->takeResult(handles[i]);
   auto values = static_cast<const Value*>(args);
   if (cb.receiver)
     fn.callWithThis(c->rt, *cb.receiver, values, n);

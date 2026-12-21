@@ -7,7 +7,8 @@ std::shared_ptr<State> stateOf(Runtime& rt, const Value& v) {
   if (!v.isObject()) return {};
   auto obj = v.getObject(rt);
   if (!obj.hasNativeState(rt)) return {};
-  return std::static_pointer_cast<State>(obj.getNativeState(rt));
+  // Another library's object may carry native state of its own.
+  return std::dynamic_pointer_cast<State>(obj.getNativeState(rt));
 }
 void getter(Runtime& rt, const Object& proto, const std::string& name, Function fn) {
   Object descriptor(rt);

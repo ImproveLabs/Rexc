@@ -22,6 +22,33 @@ inline void appendUtf8(std::string& out, uint32_t cp) {
   }
 }
 
+// How many units from `data` are ASCII, counted in whole blocks, which the compiler checks with vector instructions.
+template <typename Unit>
+size_t asciiRun(const Unit* data, size_t len) {
+  constexpr size_t block = 16;
+  size_t run = 0;
+  while (run + block <= len) {
+    Unit bits = 0;
+    for (size_t i = 0; i < block; ++i) bits |= data[run + i];
+    if (bits >= 0x80) break;
+    run += block;
+  }
+  return run;
+}
+
+// Appends the ASCII run at `data`, whose length it returns: most text is one, and unit by unit it costs far more.
+template <typename Unit, typename Out>
+size_t appendAsciiRun(const Unit* data, size_t len, Out& out) {
+  const size_t run = asciiRun(data, len);
+  if (run) {
+    const size_t at = out.size();
+    out.resize(at + run);
+    auto* to = out.data() + at;
+    for (size_t i = 0; i < run; ++i) to[i] = static_cast<typename Out::value_type>(data[i]);
+  }
+  return run;
+}
+
 void utf8ToUtf16(const uint8_t* data, size_t len, std::u16string& out) {
   out.clear();
   out.reserve(len);
@@ -29,6 +56,10 @@ void utf8ToUtf16(const uint8_t* data, size_t len, std::u16string& out) {
   while (i < len) {
     uint8_t b0 = data[i];
     if (b0 < 0x80) {
+      if (size_t run = appendAsciiRun(data + i, len - i, out)) {
+        i += run;
+        continue;
+      }
       out.push_back(static_cast<char16_t>(b0));
       ++i;
     } else if ((b0 & 0xE0) == 0xC0 && i + 1 < len) {
@@ -85,6 +116,10 @@ bool readString(RexcJsCall* c, RexcJsHandle h, RexcJsSpan* out, bool* wide) {
         pending_high = 0;
       }
       if (u < 0x80) {
+        if (size_t run = appendAsciiRun(units + i, count - i, storage)) {
+          i += run - 1;
+          continue;
+        }
         storage.push_back(static_cast<char>(u));
       } else if (u >= 0xD800 && u <= 0xDBFF) {
         pending_high = u;

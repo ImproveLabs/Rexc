@@ -41,6 +41,32 @@ Value Scope::begin(const RexcJsMember* member, RexcJsCall& call) {
   if (!promiseConstructor) {
     promiseConstructor.emplace(rt.global().getPropertyAsFunction(rt, "Promise"));
   }
+  // With no signal to inspect, let the worker poll while JSI constructs
+  // the promise. Delivery always waits for a later JavaScript turn.
+  auto& deferred = promises.try_emplace(id).first->second;
+  const bool options = call.count > member->arity && !call.args[member->arity].isUndefined();
+  auto result = !options && queue->schedule ? member->invoke(&api, &call) : nullptr;
+  // Fast path: if the future resolved synchronously on the JS thread without
+  // calling start(), settle immediately via cached Promise.resolve / Promise.reject.
+  if (!options && queue->schedule && !call.started) {
+    promises.erase(id);
+    if (call.exception) {
+      try {
+        std::rethrow_exception(call.exception);
+      } catch (const JSError& e) {
+        return getPromiseReject().callWithThis(rt, *promiseConstructor, e.value());
+      } catch (const std::exception& e) {
+        // An engine or host failure is not a JSError. An async member still reports it through its promise.
+        return getPromiseReject().callWithThis(rt, *promiseConstructor, JSError(rt, e.what()).value());
+      }
+    }
+    if (!result) {
+      return getPromiseReject().callWithThis(
+          rt, *promiseConstructor,
+          rt.global().getPropertyAsFunction(rt, "Error").callAsConstructor(rt, "invalid Rexc future"));
+    }
+    return getPromiseResolve().callWithThis(rt, *promiseConstructor, value(result));
+  }
   if (!deferredName) {
     deferredName.emplace(PropNameID::forAscii(rt, "deferred"));
   }
@@ -60,29 +86,6 @@ Value Scope::begin(const RexcJsMember* member, RexcJsCall& call) {
         }
         return Value::undefined();
       });
-  // With no signal to inspect, let the worker poll while JSI constructs
-  // the promise. Delivery always waits for a later JavaScript turn.
-  auto& deferred = promises.try_emplace(id).first->second;
-  const bool options = call.count > member->arity && !call.args[member->arity].isUndefined();
-  auto result = !options && queue->schedule ? member->invoke(&api, &call) : nullptr;
-  // Fast path: if the future resolved synchronously on the JS thread without
-  // calling start(), settle immediately via cached Promise.resolve / Promise.reject.
-  if (!options && queue->schedule && !call.started) {
-    promises.erase(id);
-    if (call.exception) {
-      try {
-        std::rethrow_exception(call.exception);
-      } catch (const JSError& e) {
-        return getPromiseReject().callWithThis(rt, *promiseConstructor, e.value());
-      }
-    }
-    if (!result) {
-      return getPromiseReject().callWithThis(
-          rt, *promiseConstructor,
-          rt.global().getPropertyAsFunction(rt, "Error").callAsConstructor(rt, "invalid Rexc future"));
-    }
-    return getPromiseResolve().callWithThis(rt, *promiseConstructor, value(result));
-  }
   Value promise;
   try {
     promise = promiseConstructor->callAsConstructor(rt, std::move(executor));
@@ -123,6 +126,8 @@ Value Scope::begin(const RexcJsMember* member, RexcJsCall& call) {
     }
   } catch (const JSError& e) {
     settle(id, e.value(), true);
+  } catch (const std::exception& e) {
+    settle(id, JSError(rt, e.what()).value(), true);
   }
   return promise;
 }

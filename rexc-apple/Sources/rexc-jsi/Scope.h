@@ -44,6 +44,7 @@ struct Scope : std::enable_shared_from_this<Scope> {
   std::optional<jsi::Function> promiseResolve;
   std::optional<jsi::Function> promiseReject;
   std::optional<jsi::Function> dateConstructor;
+  std::optional<jsi::Function> objectKeys;
   std::unordered_map<uint64_t, Callback> listeners;
   std::unordered_map<uint64_t, Deferred> promises;
   std::unordered_map<void*, Wrapper> wrappers;
@@ -63,6 +64,7 @@ struct Scope : std::enable_shared_from_this<Scope> {
   jsi::Object& prototype(const RexcJsModule*);
   jsi::Function& constructor(const RexcJsModule*);
   jsi::Function& getDateConstructor();
+  jsi::Function& getObjectKeys();
   jsi::Function& getPromiseResolve();
   jsi::Function& getPromiseReject();
 };
