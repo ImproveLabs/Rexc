@@ -148,6 +148,12 @@ pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "a Rust closure panicked".into())
 }
 
+/// What `run` gives, or `ERR_REXC_PANIC` when it panics: for a call from the platform that owes someone an answer.
+pub(crate) fn catch_panic<R>(run: impl FnOnce() -> Result<R>) -> Result<R> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+        .unwrap_or_else(|payload| Err(Error::new("ERR_REXC_PANIC", panic_message(&*payload))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

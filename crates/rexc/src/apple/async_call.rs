@@ -53,7 +53,9 @@ pub(super) extern "C" fn complete<R>(context: *mut c_void, status: i32, ptr: *co
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let shared = unsafe { Arc::from_raw(context as *const Shared<R>) };
         let bytes: &[u8] = if ptr.is_null() || len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(ptr, len) } };
-        let result = if status == REXC_OK { (shared.decode)(bytes) } else { Err(error_from_status(status, bytes)) };
+        let result = crate::error::catch_panic(|| {
+            if status == REXC_OK { (shared.decode)(bytes) } else { Err(error_from_status(status, bytes)) }
+        });
         let waker = {
             let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
             state.result = Some(result);
@@ -174,5 +176,24 @@ pub(super) fn end_task(handle: *mut c_void, finished: bool) {
             rexc_apple_task_cancel(handle);
         }
         rexc_apple_task_release(handle);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Undecodable;
+
+    fn decode(_bytes: &[u8]) -> Result<Undecodable> {
+        panic!("a decoder's bug")
+    }
+
+    #[test]
+    fn a_result_whose_decoding_panics_fails_the_call_instead_of_leaving_it_waiting() {
+        let shared = Shared::new(decode);
+        complete::<Undecodable>(Arc::into_raw(shared.clone()) as *mut c_void, REXC_OK, std::ptr::null(), 0);
+        let error = shared.state.lock().unwrap().result.take().expect("the call was answered").err().unwrap();
+        assert_eq!((&*error.code, &*error.message), ("ERR_REXC_PANIC", "a decoder's bug"));
     }
 }

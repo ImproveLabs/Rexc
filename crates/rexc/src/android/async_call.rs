@@ -34,16 +34,17 @@ pub(super) unsafe extern "C" fn complete<T: Decode>(
 ) {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let shared = Arc::from_raw(ctx as *const Shared<T>);
-        let outcome = if ok != 0 {
-            let bytes: &[u8] = if len == 0 { &[] } else { std::slice::from_raw_parts(data, len) };
-            T::decode(&mut Reader::new(bytes))
-        } else {
+        let outcome = crate::error::catch_panic(|| {
+            if ok != 0 {
+                let bytes: &[u8] = if len == 0 { &[] } else { std::slice::from_raw_parts(data, len) };
+                return T::decode(&mut Reader::new(bytes));
+            }
             Err(Error::new(
                 CStr::from_ptr(code).to_string_lossy().into_owned(),
                 CStr::from_ptr(message).to_string_lossy().into_owned(),
             )
             .with_fields(super::error_fields(data, len)))
-        };
+        });
         let waker = {
             let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
             state.outcome = Some(outcome);
