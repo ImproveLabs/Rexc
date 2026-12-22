@@ -7,7 +7,7 @@ import org.gradle.api.initialization.Settings
 import org.gradle.api.initialization.resolve.RepositoriesMode
 
 class RexcAutolinkingSettingsPlugin implements Plugin<Settings> {
-  private static final String DEFAULT_MAVEN_VERSION = "0.3.2-rexc.3"
+  private static final String DEFAULT_MAVEN_VERSION = "0.3.2-rexc.4"
 
   @Override
   void apply(Settings settings) {

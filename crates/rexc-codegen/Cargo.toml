@@ -1,6 +1,6 @@
 [package]
 name = "rexc-codegen"
-version = "0.13.0"
+version = "0.14.0"
 description = "Writes the Kotlin, Swift and TypeScript of Rexc modules declared in Rust (generated/), and checks it"
 edition = "2021"
 license = "MIT"
@@ -15,4 +15,4 @@ syn = { version = "3", features = ["full"] }
 proc-macro2 = "1"
 # Reads and renders the crates of one run in parallel.
 rayon = "1"
-rexc-decl = { version = "0.13.0", path = "../rexc-decl", features = ["codegen"] }
+rexc-decl = { version = "0.14.0", path = "../rexc-decl", features = ["codegen"] }
