@@ -248,7 +248,7 @@
       "web": "WebFixturePlatform"
     },
     {
-      "fingerprint": "4809ee586141b57f",
+      "fingerprint": "dd0a6be8b31b5b49",
       "implementation": "rust",
       "javascriptName": "WebRust",
       "js": false,
@@ -757,6 +757,120 @@
           ],
           "rs": false,
           "text": "endRustTickListen()->()",
+          "typescriptReturnType": "void"
+        },
+        {
+          "arity": 1,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "6887bf792160c843",
+          "javascriptName": "keepClosure",
+          "js": false,
+          "kind": "function",
+          "minArity": 1,
+          "name": "keep_closure",
+          "parameters": [
+            {
+              "name": "isAsync",
+              "typescriptType": "boolean"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "keepClosure(isAsync:bool)->i32",
+          "typescriptReturnType": "number"
+        },
+        {
+          "arity": 2,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "fbf7ee6ef3080670",
+          "javascriptName": "letGoOfClosures",
+          "js": false,
+          "kind": "function",
+          "minArity": 2,
+          "name": "let_go_of_closures",
+          "parameters": [
+            {
+              "name": "detach",
+              "typescriptType": "boolean"
+            },
+            {
+              "name": "hold",
+              "typescriptType": "boolean"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "letGoOfClosures(detach:bool,hold:bool)->()",
+          "typescriptReturnType": "void"
+        },
+        {
+          "arity": 0,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "f198828b165067a1",
+          "javascriptName": "dropHeldClosures",
+          "js": false,
+          "kind": "function",
+          "minArity": 0,
+          "name": "drop_held_closures",
+          "parameters": [],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "dropHeldClosures()->i32",
+          "typescriptReturnType": "number"
+        },
+        {
+          "arity": 0,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "96a59ea2222bf475",
+          "javascriptName": "liveClosures",
+          "js": false,
+          "kind": "function",
+          "minArity": 0,
+          "name": "live_closures",
+          "parameters": [],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "liveClosures()->i32",
+          "typescriptReturnType": "number"
+        },
+        {
+          "arity": 1,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "e6c7671388517d14",
+          "javascriptName": "setClosureGate",
+          "js": false,
+          "kind": "function",
+          "minArity": 1,
+          "name": "set_closure_gate",
+          "parameters": [
+            {
+              "name": "open",
+              "typescriptType": "boolean"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "setClosureGate(open:bool)->()",
           "typescriptReturnType": "void"
         },
         {

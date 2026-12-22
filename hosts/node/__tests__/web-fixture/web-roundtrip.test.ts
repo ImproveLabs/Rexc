@@ -4,6 +4,7 @@ import {
   rexcWebClosureTableSize,
   rexcWebRustSyncClosureTableSize,
 } from "../../src/web/index.ts";
+import { rexcWebCallClosureAsync, rexcWebReleaseClosure } from "../../src/web/closures.ts";
 import { RexcWebHost } from "../../src/web/host.ts";
 import { WebFixture } from "./stubs/typescript/WebFixture.gen.web.ts";
 import { WorkspaceShell } from "./stubs/typescript/WorkspaceShell.gen.web.ts";
@@ -247,6 +248,97 @@ describe("rexc web wasm", () => {
     } finally {
       item.dispose();
     }
+  });
+
+  test("dropping a Rust closure frees it, and a later call says so", async () => {
+    await rexcWebReady({ glueUrl, platform: WebFixturePlatform });
+    const dropped = { code: "ERR_REXC_CLOSURE_DROPPED" };
+    WebRust.setClosureGate(true);
+    for (const isAsync of [false, true]) {
+      const start = [rexcWebClosureTableSize(), rexcWebRustSyncClosureTableSize(), WebRust.liveClosures()];
+      for (let i = 0; i < 100; ++i) {
+        const id = WebRust.keepClosure(isAsync);
+        expect(await rexcWebCallClosureAsync(id, [i])).toBe(i + 1);
+        await expect(rexcWebCallClosureAsync(id, [-1])).rejects.toMatchObject({ code: "ERR_NEGATIVE" });
+        WebRust.letGoOfClosures(false, i % 2 === 0);
+        await expect(rexcWebCallClosureAsync(id, [i])).rejects.toMatchObject(dropped);
+      }
+      expect(WebRust.dropHeldClosures()).toBe(0);
+      expect([rexcWebClosureTableSize(), rexcWebRustSyncClosureTableSize(), WebRust.liveClosures()]).toEqual(start);
+    }
+  });
+
+  test("a call running when Rust drops its async closure settles", async () => {
+    await rexcWebReady({ glueUrl, platform: WebFixturePlatform });
+    const start = [rexcWebClosureTableSize(), rexcWebRustSyncClosureTableSize(), WebRust.liveClosures()];
+    WebRust.setClosureGate(false);
+    const id = WebRust.keepClosure(true);
+    const running = rexcWebCallClosureAsync(id, [1]);
+    const failing = rexcWebCallClosureAsync(id, [-1]);
+    WebRust.letGoOfClosures(false, false);
+    WebRust.setClosureGate(true);
+    expect(await running).toBe(2);
+    await expect(failing).rejects.toMatchObject({ code: "ERR_NEGATIVE" });
+    expect([rexcWebClosureTableSize(), rexcWebRustSyncClosureTableSize(), WebRust.liveClosures()]).toEqual(start);
+  });
+
+  test("a detached Rust closure lives until JavaScript releases it", async () => {
+    await rexcWebReady({ glueUrl, platform: WebFixturePlatform });
+    WebRust.setClosureGate(true);
+    for (const isAsync of [false, true]) {
+      const start = [rexcWebClosureTableSize(), rexcWebRustSyncClosureTableSize(), WebRust.liveClosures()];
+      for (let i = 0; i < 100; ++i) {
+        const hold = i % 2 === 0;
+        const id = WebRust.keepClosure(isAsync);
+        WebRust.letGoOfClosures(true, hold);
+        expect(await rexcWebCallClosureAsync(id, [i])).toBe(i + 1);
+        rexcWebReleaseClosure(id);
+        // A held reference keeps its own hold on the function.
+        expect(WebRust.dropHeldClosures()).toBe(hold ? 1 : 0);
+      }
+      expect([rexcWebClosureTableSize(), rexcWebRustSyncClosureTableSize(), WebRust.liveClosures()]).toEqual(start);
+    }
+  });
+
+  test("Rust objects nobody disposes are freed with their wrappers", async () => {
+    await rexcWebReady({ glueUrl, platform: WebFixturePlatform });
+    const { rexc_web_object_count: objects } = await import(glueUrl);
+    const collect = async () => {
+      Bun.gc(true);
+      await Bun.sleep(5);
+    };
+    for (let i = 0; i < 10; ++i) await collect();
+    const start = objects();
+    const kept = WebRust.makeCounter(3).bump;
+    for (let i = 0; i < 2000; ++i) WebRust.makeCounter(i).bump();
+    for (let i = 0; i < 100 && objects() > start + 10; ++i) await collect();
+    // The collector may still see a few on the stack.
+    expect(objects()).toBeLessThanOrEqual(start + 10);
+    // A method taken off a wrapper keeps the object.
+    expect(kept()).toBe(4);
+  });
+
+  test("disposing twice leaves other objects alone", async () => {
+    await rexcWebReady({ glueUrl, platform: WebFixturePlatform });
+    const disposed = expect.objectContaining({ code: "ERR_REXC_DISPOSED" });
+    const first = WebRust.makeCounter(1);
+    first.dispose();
+    const second = WebRust.makeCounter(2);
+    first.dispose();
+    expect(second.bump()).toBe(3);
+    expect(() => first.bump()).toThrow(disposed);
+    expect(() => WorkspaceShell.echoCounters([first])).toThrow(disposed);
+    await expect(first.addLater(1)).rejects.toMatchObject({ code: "ERR_REXC_DISPOSED" });
+    second.dispose();
+  });
+
+  test("the keys of dictionaries are not kept", async () => {
+    await rexcWebReady({ glueUrl, platform: WebFixturePlatform });
+    const { rexc_web_field_name_count: names } = await import(glueUrl);
+    expect(WorkspaceShell.nested({ first: [] })).toEqual({ first: [] });
+    const start = names();
+    for (let i = 0; i < 1000; ++i) WorkspaceShell.nested({ [`key-${i}`]: [] });
+    expect(names()).toBe(start);
   });
 
   test("async handle unions validate the record and discriminant", async () => {

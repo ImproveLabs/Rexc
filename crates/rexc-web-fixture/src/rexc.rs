@@ -184,6 +184,49 @@ impl WebRust {
         tick_subscription().lock().expect("tick subscription").take();
     }
 
+    /// Makes a closure that Rust keeps until `let_go_of_closures`: the id JavaScript calls it by.
+    pub fn keep_closure(is_async: bool) -> i32 {
+        #[cfg(target_arch = "wasm32")]
+        return crate::kept::keep(is_async);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = is_async;
+            0
+        }
+    }
+
+    /// Drops or detaches what `keep_closure` kept, leaving a held reference to each when `hold`.
+    pub fn let_go_of_closures(detach: bool, hold: bool) {
+        #[cfg(target_arch = "wasm32")]
+        crate::kept::let_go(detach, hold);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (detach, hold);
+    }
+
+    /// Drops the held references: how many could still be called.
+    pub fn drop_held_closures() -> i32 {
+        #[cfg(target_arch = "wasm32")]
+        return crate::kept::drop_held();
+        #[cfg(not(target_arch = "wasm32"))]
+        0
+    }
+
+    /// The Rust functions of kept closures that are still alive.
+    pub fn live_closures() -> i32 {
+        #[cfg(target_arch = "wasm32")]
+        return crate::kept::live();
+        #[cfg(not(target_arch = "wasm32"))]
+        0
+    }
+
+    /// Whether the futures of kept async closures finish or wait.
+    pub fn set_closure_gate(open: bool) {
+        #[cfg(target_arch = "wasm32")]
+        crate::kept::set_gate(open);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = open;
+    }
+
     /// Rust creates a closure, passes it to the web platform, then drops it.
     pub fn pass_closure_to_platform() -> i32 {
         #[cfg(target_arch = "wasm32")]

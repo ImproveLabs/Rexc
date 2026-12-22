@@ -29,6 +29,16 @@ export const WebRust: WebRustModule = {
   beginRustTickListen() { rexcWebInvoke("WebRust", "beginRustTickListen"); },
   drainRustTicks() { const __out = rexcWebInvoke("WebRust", "drainRustTicks"); return (__out as number[]); },
   endRustTickListen() { rexcWebInvoke("WebRust", "endRustTickListen"); },
+  /** Makes a closure that Rust keeps until `let_go_of_closures`: the id JavaScript calls it by. */
+  keepClosure(isAsync: boolean) { const __out = rexcWebInvoke("WebRust", "keepClosure", isAsync); return (__out as number); },
+  /** Drops or detaches what `keep_closure` kept, leaving a held reference to each when `hold`. */
+  letGoOfClosures(detach: boolean, hold: boolean) { rexcWebInvoke("WebRust", "letGoOfClosures", detach, hold); },
+  /** Drops the held references: how many could still be called. */
+  dropHeldClosures() { const __out = rexcWebInvoke("WebRust", "dropHeldClosures"); return (__out as number); },
+  /** The Rust functions of kept closures that are still alive. */
+  liveClosures() { const __out = rexcWebInvoke("WebRust", "liveClosures"); return (__out as number); },
+  /** Whether the futures of kept async closures finish or wait. */
+  setClosureGate(open: boolean) { rexcWebInvoke("WebRust", "setClosureGate", open); },
   /** Rust creates a closure, passes it to the web platform, then drops it. */
   passClosureToPlatform() { const __out = rexcWebInvoke("WebRust", "passClosureToPlatform"); return (__out as number); },
 };
