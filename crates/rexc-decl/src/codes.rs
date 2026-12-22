@@ -110,7 +110,7 @@ pub const ALL: &[(&str, &str)] = &[
     (NO_KOTLIN_TYPE, "`rexc::Url` and `rexc::Date` have no Kotlin form: pass a string or milliseconds."),
     (CLOSURE_POSITION, "Pass a closure as a separate borrowed member parameter. Keep any accompanying data in a record."),
     (MAP_KEY, "A map's keys are strings."),
-    (NO_KOTLIN_SLOT, "Android buffer slots require a non-null buffer. Write `&rexc::RexcBuffer` for a parameter or `rexc::RexcBuffer` for a result, and use an empty buffer for absence if the API reserves that value."),
+    (NO_KOTLIN_SLOT, "Android buffer slots require a non-null buffer. Write `&rexc::RexcBuffer` for a parameter or `rexc::RexcBuffer` for a result, and use an empty buffer for absence if the API reserves that value. A closure takes a buffer and never returns one there."),
     (JAVASCRIPT_UNION, "A member JavaScript calls reaches a union JavaScript cannot tell the cases of apart."),
     (
         SHARED_REF_POSITION,

@@ -588,6 +588,31 @@ fn nullable_kotlin_buffer_results_suggest_an_empty_buffer() {
 }
 
 #[test]
+fn a_closure_that_returns_a_buffer_is_refused_for_kotlin_only() {
+    let dir = scratch("made-buffer");
+    let source = |attributes: &str, closure: &str| {
+        format!(
+            "#[rexc::module(kotlin = \"a.DoorModule\", swift = \"Door\")] pub trait Door {{ {attributes} fn frame(&self, make: &rexc::{closure}); }}"
+        )
+    };
+    for closure in ["Closure<(), rexc::RexcBuffer>", "AsyncClosure<(i32,), rexc::RexcBuffer>"] {
+        let manifest = door(&dir, "", &source("", closure));
+        let error = project::generate(&manifest, false).unwrap_err();
+        assert!(error.contains("REXC0209") && error.contains("Door::frame"), "{error}");
+        assert!(error.contains("that a Rust closure returns") && error.contains("#[rexc(apple)]"), "{error}");
+    }
+    for allowed in
+        [source("#[rexc(apple)]", "Closure<(), rexc::RexcBuffer>"), source("", "Closure<(rexc::RexcBuffer,), i32>")]
+    {
+        let manifest = door(&dir, "", &allowed);
+        if let Err(error) = project::files(&project::read(&manifest).unwrap()) {
+            panic!("{allowed}: {error}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn types_from_distinct_crates_collide_only_in_a_shared_output_namespace() {
     let dir = scratch("crate-type-names");
     write(&dir.join("swift/Package.swift"), "// Targets use the default Sources layout.\n");

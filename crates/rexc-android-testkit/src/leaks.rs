@@ -71,12 +71,6 @@ pub fn run(host: &Host, scenario: &str, times: i32) -> rexc::Result<String> {
                 drop(Call::new(&member).arg(&list));
                 list.len().to_string()
             }
-            // A buffer Kotlin can't take: a closure's result.
-            "buffer from a closure" => {
-                let frame = buffers.frame()?;
-                let make = Closure::new_in(host, move || frame.clone());
-                buffers.with_made_frame(&make).unwrap_err().to_string()
-            }
             // The event's start hook throws (`RexcTestModule.whenObserved`).
             "failed subscribe" => {
                 format!("{:?}", rexc.on_tick(|_| {}).map(|_| ()).map_err(|e| e.code.clone()))

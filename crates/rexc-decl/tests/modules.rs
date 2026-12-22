@@ -157,6 +157,9 @@ fn every_code_is_raised_at_the_declaration() {
         ),
         (codes::MAP_KEY, module_error("    fn f(&self, m: &HashMap<i32, i32>);")),
         (codes::NO_KOTLIN_SLOT, module_error("    fn f(&self, b: Option<&rexc::RexcBuffer>);")),
+        (codes::NO_KOTLIN_SLOT, module_error("    fn f(&self, make: &rexc::Closure<(), rexc::RexcBuffer>);")),
+        (codes::NO_KOTLIN_SLOT, module_error("    fn f(&self, make: &rexc::Closure<(), Vec<rexc::RexcBuffer>>);")),
+        (codes::NO_KOTLIN_SLOT, module_error("    fn f(&self, make: &rexc::AsyncClosure<(i32,), rexc::RexcBuffer>);")),
         (
             codes::DUPLICATE_MEMBER,
             module_error("    fn send_tick(&self);\n    #[rexc(name = \"sendTick\")]\n    fn other(&self);"),

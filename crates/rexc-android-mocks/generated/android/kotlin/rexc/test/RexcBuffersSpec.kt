@@ -95,8 +95,4 @@ abstract class RexcBuffersSpec : Module() {
 
   @Rexc @RexcPin(fingerprint = "d8923167272c12e7", shape = "a(f)b")
   abstract suspend fun withFrameLater(through: RexcAsyncCallback_RexcBuffer_To_Int_469ca1f0aacd1d92): Int
-
-  /** Kotlin can't take a RexcBuffer from a closure, so the call fails. */
-  @Rexc @RexcPin(fingerprint = "2c5c7a56743eae3b", shape = "(f)I")
-  abstract fun withMadeFrame(make: RexcCallback_Unit_To_RexcBuffer_a9eb8720e49375ef): Int
 }

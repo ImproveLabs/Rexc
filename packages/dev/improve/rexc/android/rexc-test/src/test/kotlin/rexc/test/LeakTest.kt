@@ -155,13 +155,6 @@ class LeakTest {
   }
 
   @Test
-  fun `a buffer a closure returns is refused by name and released`() {
-    val error = scenario("buffer from a closure")
-    assertTrue(error.startsWith("ERR_REXC_BUFFER_POSITION: 'withMadeFrame': "), error)
-    assertNothingPilesUp("buffer from a closure") { scenario("buffer from a closure") }
-  }
-
-  @Test
   fun `an event whose start hook throws leaves no subscription`() {
     module.whenObserved = { throw RexcTestError("E_HOOK", "no ticks") }
     assertEquals("Err(\"E_HOOK\")", scenario("failed subscribe"))

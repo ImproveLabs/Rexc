@@ -101,6 +101,12 @@ abstract class RexcChecked : Module() {
     fun <!REXC_MEMBER_WITH_JS_ONLY_TYPE!>bufferPromise<!>(): Promise<RexcBuffer> = TODO()
 
     @Rexc
+    fun <!REXC_MEMBER_WITH_JS_ONLY_TYPE!>makesBuffer<!>(make: () -> RexcBuffer): Int = make().size
+
+    @Rexc
+    suspend fun <!REXC_MEMBER_WITH_JS_ONLY_TYPE!>makesBufferLater<!>(make: suspend () -> RexcBuffer): Int = make().size
+
+    @Rexc
     fun <!REXC_MEMBER_WITH_JS_ONLY_TYPE!>refInSuspendCallback<!>(callback: suspend (SharedRef<Canvas>) -> Unit) = Unit
 
     @Rexc

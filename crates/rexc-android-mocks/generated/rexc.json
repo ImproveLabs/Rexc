@@ -570,19 +570,6 @@
           ],
           "rs": false,
           "text": "async (async fn(buffer)->i32)->i32"
-        },
-        {
-          "async": false,
-          "fingerprint": "2c5c7a56743eae3b",
-          "javascriptName": "withMadeFrame",
-          "js": false,
-          "kind": "function",
-          "name": "with_made_frame",
-          "platforms": [
-            "android"
-          ],
-          "rs": false,
-          "text": "(fn()->buffer)->i32"
         }
       ],
       "name": "RexcBuffers",

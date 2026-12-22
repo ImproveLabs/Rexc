@@ -717,7 +717,8 @@ fn read_member(method: &syn::TraitItemFn, module: &ModuleDecl) -> Result<Member>
     Ok(member)
 }
 
-/// What a Kotlin implementation cannot take: widths with no slot, `Url` and `Date`, an optional buffer.
+/// What a Kotlin implementation cannot take: widths with no slot, `Url` and `Date`, an optional buffer, a buffer that a
+/// closure returns.
 fn check_kotlin(member: &Member) -> Result<()> {
     let types = member.parameters.iter().map(|p| (&p.ty, p.span, true)).chain([(&member.returns, member.span, false)]);
     for (ty, span, parameter) in types {
@@ -741,6 +742,14 @@ fn check_kotlin(member: &Member) -> Result<()> {
                 "a nullable `rexc::RexcBuffer` has no Kotlin slot that carries buffer ownership",
             )
             .help(help));
+        }
+        if ty.any(&|t| matches!(t, TypeRef::Closure { result, .. } if result.any(&|r| *r == TypeRef::Buffer))) {
+            return Err(Diagnostic::new(
+                codes::NO_KOTLIN_SLOT,
+                span,
+                "Kotlin cannot take the `rexc::RexcBuffer` that a Rust closure returns",
+            )
+            .help("have Kotlin pass the closure a `rexc::RexcBuffer` to fill, give the member a `&rexc::RexcBuffer` parameter, or mark it `#[rexc(apple)]`"));
         }
     }
     Ok(())

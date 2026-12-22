@@ -180,8 +180,6 @@ pub trait RexcBuffers {
     fn with_frame(&self, through: &rexc::Closure<(rexc::RexcBuffer, i32), i32>, tick: i32) -> i32;
     fn with_frames(&self, through: &rexc::Closure<(Vec<rexc::RexcBuffer>,), i32>) -> i32;
     async fn with_frame_later(&self, through: &rexc::AsyncClosure<(rexc::RexcBuffer,), i32>) -> i32;
-    /// Kotlin can't take a RexcBuffer from a closure, so the call fails.
-    fn with_made_frame(&self, make: &rexc::Closure<(), rexc::RexcBuffer>) -> i32;
 }
 
 #[rexc::module(kotlin = "rexc.test.ChangesModule")]
