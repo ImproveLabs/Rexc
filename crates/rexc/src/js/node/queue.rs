@@ -87,13 +87,21 @@ impl Queue {
         }
         state.pending.push(event);
         if state.pending.len() == 1 {
-            unsafe {
+            let status = unsafe {
                 sys::napi_call_threadsafe_function(
                     state.function,
                     std::ptr::null_mut(),
                     ThreadsafeFunctionCallMode::nonblocking,
                 )
             };
+            if status == sys::Status::napi_closing {
+                // The environment is going, and nothing will drain the queue again. The function may not be used after
+                // this status, which also counts as this thread's release of it.
+                state.function = std::ptr::null_mut();
+                let discarded = std::mem::take(&mut state.pending);
+                drop(state);
+                drop(discarded);
+            }
         }
     }
 

@@ -255,7 +255,12 @@ impl Scope {
             let snapshot = {
                 let mut expected = self.expected.borrow_mut();
                 let entry = expected.entry(name.clone()).or_default();
-                entry.extend(list);
+                // Every evaluation of a generated file names its members again.
+                for name in list {
+                    if !entry.contains(&name) {
+                        entry.push(name);
+                    }
+                }
                 entry.clone()
             };
             let matching: Vec<_> = self

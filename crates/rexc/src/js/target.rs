@@ -37,6 +37,11 @@ impl Target {
         (!ptr.is_null()).then(|| Self { ptr, post: c.api.post, release: c.api.release })
     }
 
+    #[cfg(test)]
+    pub(super) fn to(ptr: Raw, post: unsafe extern "C" fn(Raw, u32, Job), release: unsafe extern "C" fn(Raw)) -> Self {
+        Self { ptr, post, release }
+    }
+
     pub(super) fn send<F>(&self, method: u32, f: F)
     where
         F: for<'a> FnOnce(Call<'a>) -> Result<Value<'a>> + Send + 'static,
