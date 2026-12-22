@@ -16,7 +16,7 @@ fn expo_registers_every_rexc_module_of_the_package() {
     let names = unsafe { CStr::from_ptr(pointer) }.to_string_lossy().into_owned();
     unsafe { rexc_check_free(pointer) };
     // The modules declared in `rexc-apple-fixture`, `rexc-counter` and `rexc-apple-fixture-expo`, by name.
-    let expected = "Adder,BuildInfo,Callbacks,Clipboard,Counter,Handles,Inventory,MainThread,RexcBuffers,Shapes";
+    let expected = "Adder,BuildInfo,Callbacks,Clipboard,Counter,Handles,Inventory,Leaks,MainThread,RexcBuffers,Shapes";
     assert_eq!(names, expected);
     // Expo's registry asked Rexc for the instances; Rust gets the same ones.
     rexc_apple_fixture::Clipboard::try_get().unwrap();

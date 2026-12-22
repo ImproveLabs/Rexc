@@ -152,7 +152,12 @@ mod apple {
 
     fn table<const N: usize>(members: [MemberEntry; N]) -> *const VTable {
         let members: &'static [MemberEntry; N] = Box::leak(Box::new(members));
-        Box::leak(Box::new(VTable { abi_version: 2, count: N as u32, instance, members: members.as_ptr() }))
+        Box::leak(Box::new(VTable {
+            abi_version: rexc::apple::ABI_VERSION,
+            count: N as u32,
+            instance,
+            members: members.as_ptr(),
+        }))
     }
 
     #[no_mangle]

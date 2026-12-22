@@ -2269,6 +2269,237 @@
       "source": "src/rexc.rs",
       "swift": "Shapes",
       "web": null
+    },
+    {
+      "javascriptName": "Leaks",
+      "js": false,
+      "kotlin": null,
+      "members": [
+        {
+          "async": false,
+          "fingerprint": "42cba56ba4928d13",
+          "javascriptName": "pass",
+          "js": false,
+          "kind": "function",
+          "name": "pass",
+          "parameters": [
+            {
+              "name": "times",
+              "swiftType": "Int"
+            },
+            {
+              "name": "buffer",
+              "swiftType": "RexcBuffer"
+            },
+            {
+              "name": "change",
+              "swiftType": "@escaping @Sendable (RexcBuffer) throws -> RexcBuffer"
+            }
+          ],
+          "platforms": [
+            "apple"
+          ],
+          "rs": true,
+          "swiftReturnType": "Int",
+          "text": "(i64,buffer,fn(buffer)->buffer)->i64"
+        },
+        {
+          "async": false,
+          "fingerprint": "0004750b894facb2",
+          "javascriptName": "refuse",
+          "js": false,
+          "kind": "function",
+          "name": "refuse",
+          "parameters": [
+            {
+              "name": "first",
+              "swiftType": "RexcBuffer"
+            },
+            {
+              "name": "second",
+              "swiftType": "RexcBuffer"
+            },
+            {
+              "name": "call",
+              "swiftType": "@escaping @Sendable (Int) throws -> Int"
+            }
+          ],
+          "platforms": [
+            "apple"
+          ],
+          "rs": true,
+          "swiftReturnType": "Void",
+          "text": "(buffer,buffer,fn(i64)->i64)->()"
+        },
+        {
+          "async": false,
+          "fingerprint": "a25f3268d93d54b0",
+          "javascriptName": "refuseDirect",
+          "js": false,
+          "kind": "function",
+          "name": "refuse_direct",
+          "parameters": [
+            {
+              "name": "first",
+              "swiftType": "RexcBuffer"
+            },
+            {
+              "name": "second",
+              "swiftType": "RexcBuffer"
+            }
+          ],
+          "platforms": [
+            "apple"
+          ],
+          "rs": true,
+          "swiftReturnType": "Void",
+          "text": "(buffer,buffer)->()"
+        },
+        {
+          "async": true,
+          "fingerprint": "d25a531bb0e8825a",
+          "javascriptName": "refuseLater",
+          "js": false,
+          "kind": "function",
+          "name": "refuse_later",
+          "parameters": [
+            {
+              "name": "first",
+              "swiftType": "RexcBuffer"
+            },
+            {
+              "name": "second",
+              "swiftType": "RexcBuffer"
+            },
+            {
+              "name": "call",
+              "swiftType": "@escaping @Sendable (Int) throws -> Int"
+            }
+          ],
+          "platforms": [
+            "apple"
+          ],
+          "rs": true,
+          "swiftReturnType": "Void",
+          "text": "async (buffer,buffer,fn(i64)->i64)->()"
+        },
+        {
+          "async": false,
+          "fingerprint": "e8100713dd52ba69",
+          "javascriptName": "onMain",
+          "js": false,
+          "kind": "function",
+          "name": "on_main",
+          "parameters": [
+            {
+              "name": "label",
+              "swiftType": "String"
+            },
+            {
+              "name": "buffer",
+              "swiftType": "RexcBuffer"
+            }
+          ],
+          "platforms": [
+            "apple"
+          ],
+          "rs": true,
+          "swiftReturnType": "Int",
+          "text": "(string,buffer)->i64"
+        },
+        {
+          "async": false,
+          "fingerprint": "3b6bb326636f63f0",
+          "javascriptName": "onMainDirect",
+          "js": false,
+          "kind": "function",
+          "name": "on_main_direct",
+          "parameters": [
+            {
+              "name": "buffer",
+              "swiftType": "RexcBuffer"
+            }
+          ],
+          "platforms": [
+            "apple"
+          ],
+          "rs": true,
+          "swiftReturnType": "Int",
+          "text": "(buffer)->i64"
+        },
+        {
+          "async": false,
+          "fingerprint": "321f7c4288706a27",
+          "javascriptName": "send",
+          "js": false,
+          "kind": "function",
+          "name": "send",
+          "parameters": [
+            {
+              "name": "times",
+              "swiftType": "Int"
+            }
+          ],
+          "platforms": [
+            "apple"
+          ],
+          "rs": true,
+          "swiftReturnType": "Void",
+          "text": "(i64)->()"
+        },
+        {
+          "async": true,
+          "fingerprint": "07ff779e4323644d",
+          "javascriptName": "run",
+          "js": false,
+          "kind": "function",
+          "name": "run",
+          "parameters": [
+            {
+              "name": "text",
+              "swiftType": "String"
+            },
+            {
+              "name": "hook",
+              "swiftType": "@escaping @Sendable (String) async throws -> String"
+            }
+          ],
+          "platforms": [
+            "apple"
+          ],
+          "rs": true,
+          "swiftReturnType": "String",
+          "text": "async (string,async fn(string)->string)->string"
+        },
+        {
+          "async": false,
+          "fingerprint": "d86c0af0b398153b",
+          "javascriptName": "frame",
+          "js": false,
+          "kind": "event",
+          "name": "frame",
+          "parameters": [
+            {
+              "name": "payload",
+              "swiftType": "RexcBuffer"
+            }
+          ],
+          "platforms": [
+            "apple"
+          ],
+          "rs": true,
+          "swiftReturnType": "Void",
+          "text": "buffer"
+        }
+      ],
+      "name": "Leaks",
+      "platforms": [
+        "apple"
+      ],
+      "rs": true,
+      "source": "src/rexc.rs",
+      "swift": "Leaks",
+      "web": null
     }
   ],
   "package": "rexc_apple_fixture",

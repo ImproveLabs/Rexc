@@ -27,6 +27,10 @@ name = "main_actor"
 harness = false
 
 [[test]]
+name = "leaks"
+harness = false
+
+[[test]]
 name = "shared_refs"
 harness = false
 

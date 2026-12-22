@@ -24,6 +24,7 @@ pub const REXC_DROPPED: i32 = 4;
 type CallFn = extern "C" fn(*mut c_void, *const u8, usize, *mut RexcBuf) -> i32;
 type AsyncFn = extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, CompleteFn);
 type DropFn = extern "C" fn(*mut c_void);
+type RetainFn = extern "C" fn(*mut c_void);
 type SlotsFn = extern "C" fn(*mut c_void, *const i64, *mut i64, *mut RexcBuf) -> i32;
 
 extern "C" {
@@ -96,6 +97,8 @@ trait SyncSlot<A, R>: Send + Sync {
     fn revoke(&self);
     fn detach(&self);
     fn is_revoked(&self) -> bool;
+    /// Adds the reference that a given closure carries.
+    fn retain(&self);
     fn encode(&self, writer: &mut Writer);
 }
 
@@ -125,13 +128,16 @@ impl<A: Args, R: Encode + 'static, F: Fn(A) -> Result<R> + Send + Sync + 'static
         ClosureSlot::is_revoked(self)
     }
 
+    fn retain(&self) {
+        unsafe { Arc::increment_strong_count(self as *const Self) };
+    }
+
     fn encode(&self, writer: &mut Writer) {
-        let raw = self as *const ClosureSlot<F>;
-        unsafe { Arc::increment_strong_count(raw) };
-        (raw as usize as u64).encode(writer);
+        (self as *const Self as usize as u64).encode(writer);
         (call_sync::<A, R, F> as CallFn as usize as u64).encode(writer);
         (release::<ClosureSlot<F>> as DropFn as usize as u64).encode(writer);
         (call_slots::<A, R, F> as SlotsFn as usize as u64).encode(writer);
+        (retain::<ClosureSlot<F>> as RetainFn as usize as u64).encode(writer);
     }
 }
 
@@ -231,13 +237,17 @@ impl<A, R> Clone for HeldClosure<A, R> {
     }
 }
 
-/// Each encoding hands Swift one reference to the closure, which Swift releases when it lets go of the closure. If
-/// Swift never decodes it (its arguments failed to decode before it, which bind-time signature checks rule out),
-/// that reference leaks: the closure's memory, not a crash.
+/// A call lends Swift the closure: Swift takes a reference of its own as it reads the argument, and releases it when it
+/// lets go of the closure. A call refused before it read the closure leaves nothing behind.
 impl<A: Args, R: Encode + 'static> Encode for Closure<A, R> {
     fn encode(&self, writer: &mut Writer) {
+        writer.handle(|| self.slot.retain(), || self.slot.clone());
         self.slot.encode(writer);
     }
+}
+
+extern "C" fn retain<S>(context: *mut c_void) {
+    unsafe { Arc::increment_strong_count(context as *const S) };
 }
 
 extern "C" fn release<S>(context: *mut c_void) {
@@ -322,7 +332,7 @@ extern "C" fn call_sync<A: Args, R: Encode, F: Fn(A) -> Result<R> + Send + Sync>
         return write_error_out(out, REXC_DROPPED, "ERR_REXC_CLOSURE_DROPPED", "the Rust closure was dropped by its owner");
     };
     let input = if args.is_null() || len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, len) } };
-    let decoded = catch_unwind(AssertUnwindSafe(|| A::decode_args(&mut Reader::new(input))));
+    let decoded = catch_unwind(AssertUnwindSafe(|| A::decode_args(&mut Reader::of_lent(input))));
     match decoded {
         Err(payload) => write_error_out(out, REXC_ERROR, "ERR_REXC_PANIC", &crate::panic_message(&*payload)),
         Ok(Err(error)) => write_error_out(out, REXC_DECODE_ERROR, &error.code, &error.message),
@@ -372,6 +382,7 @@ trait AsyncSlot<A, R>: Send + Sync {
     fn revoke(&self);
     fn detach(&self);
     fn is_revoked(&self) -> bool;
+    fn retain(&self);
     fn encode(&self, writer: &mut Writer);
 }
 
@@ -398,14 +409,17 @@ impl<A: Args, R: Encode + Send + 'static, F: AsyncCallable<A, R>> AsyncSlot<A, R
         ClosureSlot::is_revoked(self)
     }
 
+    fn retain(&self) {
+        unsafe { Arc::increment_strong_count(self as *const Self) };
+    }
+
     fn encode(&self, writer: &mut Writer) {
-        let raw = self as *const ClosureSlot<F>;
-        unsafe { Arc::increment_strong_count(raw) };
-        (raw as usize as u64).encode(writer);
+        (self as *const Self as usize as u64).encode(writer);
         (call_async::<A, R, F> as AsyncFn as usize as u64).encode(writer);
         (release::<ClosureSlot<F>> as DropFn as usize as u64).encode(writer);
         // No slot function: Swift calls an async closure with encoded arguments.
         0u64.encode(writer);
+        (retain::<ClosureSlot<F>> as RetainFn as usize as u64).encode(writer);
     }
 }
 
@@ -481,6 +495,7 @@ impl<A, R> Clone for HeldAsyncClosure<A, R> {
 
 impl<A: Args, R: Encode + Send + 'static> Encode for AsyncClosure<A, R> {
     fn encode(&self, writer: &mut Writer) {
+        writer.handle(|| self.slot.retain(), || self.slot.clone());
         self.slot.encode(writer);
     }
 }
@@ -578,7 +593,7 @@ extern "C" fn call_async<A: Args, R: Encode + Send + 'static, F: AsyncCallable<A
         return finish_error(completion, REXC_DROPPED, "ERR_REXC_CLOSURE_DROPPED", "the Rust closure was dropped by its owner");
     };
     let input = if args.is_null() || len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, len) } };
-    let arguments = match catch_unwind(AssertUnwindSafe(|| A::decode_args(&mut Reader::new(input)))) {
+    let arguments = match catch_unwind(AssertUnwindSafe(|| A::decode_args(&mut Reader::of_lent(input)))) {
         Ok(Ok(arguments)) => arguments,
         Ok(Err(error)) => {
             return finish_error(completion, REXC_DECODE_ERROR, &error.code, &error.message);

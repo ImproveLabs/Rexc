@@ -278,3 +278,29 @@ pub trait Shapes {
     #[rexc(event)]
     fn drawn(payload: Shape);
 }
+
+#[rexc::module(swift = "Leaks", rs)]
+pub trait Leaks {
+    fn pass(
+        &self,
+        times: i64,
+        buffer: &rexc::RexcBuffer,
+        change: &rexc::Closure<(rexc::RexcBuffer,), rexc::RexcBuffer>,
+    ) -> i64;
+    fn refuse(&self, first: &rexc::RexcBuffer, second: &rexc::RexcBuffer, call: &rexc::Closure<(i64,), i64>);
+    fn refuse_direct(&self, first: &rexc::RexcBuffer, second: &rexc::RexcBuffer);
+    async fn refuse_later(
+        &self,
+        first: &rexc::RexcBuffer,
+        second: &rexc::RexcBuffer,
+        call: &rexc::Closure<(i64,), i64>,
+    );
+    #[rexc(main_actor)]
+    fn on_main(&self, label: &str, buffer: &rexc::RexcBuffer) -> i64;
+    #[rexc(main_actor)]
+    fn on_main_direct(&self, buffer: &rexc::RexcBuffer) -> i64;
+    fn send(&self, times: i64);
+    async fn run(&self, text: &str, hook: &rexc::AsyncClosure<(String,), String>) -> String;
+    #[rexc(event)]
+    fn frame(payload: rexc::RexcBuffer);
+}

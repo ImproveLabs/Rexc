@@ -85,11 +85,10 @@ impl RexcBuffer {
         unsafe { rexc_buffer_live_blocks() }
     }
 
-    /// Retains the block (+1) and returns its address for `REXC_ABI_DIRECT`.
+    /// The block's address, lent: an argument of a `REXC_ABI_DIRECT` call.
     #[doc(hidden)]
     #[inline]
-    pub fn retain_raw(&self) -> u64 {
-        unsafe { rexc_buffer_retain(self.block.as_ptr()) };
+    pub fn lend_raw(&self) -> u64 {
         self.block.as_ptr() as usize as u64
     }
 
@@ -121,10 +120,11 @@ impl std::fmt::Debug for RexcBuffer {
     }
 }
 
-/// A buffer crosses as its block address with one reference, which the receiver adopts.
+/// A buffer crosses as its block address: lent in a call's arguments and an event's payload, given with a reference in a
+/// result (DESIGN.md, "Buffers").
 impl Encode for RexcBuffer {
     fn encode(&self, writer: &mut Writer) {
-        unsafe { rexc_buffer_retain(self.block.as_ptr()) };
+        writer.handle(|| unsafe { rexc_buffer_retain(self.block.as_ptr()) }, || self.clone());
         (self.block.as_ptr() as usize as u64).encode(writer);
     }
 }
@@ -133,6 +133,9 @@ impl Decode for RexcBuffer {
     fn decode(reader: &mut Reader<'_>) -> Result<Self> {
         let raw = u64::decode(reader)? as usize;
         let block = NonNull::new(raw as *mut c_void).ok_or_else(|| Error::decode("a null RexcBuffer"))?;
+        if reader.is_lent() {
+            unsafe { rexc_buffer_retain(block.as_ptr()) };
+        }
         Ok(unsafe { RexcBuffer::adopt(block) })
     }
 }

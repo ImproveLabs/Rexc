@@ -27,7 +27,9 @@ enum {
 };
 
 /// The version of `rexc_vtable` (REXC.md, Appendix B).
-#define REXC_VTABLE_ABI_VERSION 2
+/// 3: buffers and Rust closures among a call's arguments, a closure's arguments and an event's payload are lent, as
+/// platform objects are; a closure carries its retain function.
+#define REXC_VTABLE_ABI_VERSION 3
 
 /// What a `rexc_member` is.
 enum {
@@ -80,8 +82,10 @@ typedef void (*rexc_complete_fn)(void *ctx, int32_t status, const uint8_t *ptr, 
 typedef void (*rexc_event_fn)(void *ctx, const uint8_t *ptr, size_t len);
 typedef void (*rexc_drop_fn)(void *ctx);
 
-/// A Rust closure that a `@Rexc` member takes, as Swift calls it. `ctx` is the closure, which `drop` releases. The
-/// arguments are encoded like a call's; the result (or the error: code, message) is written into `out`, allocated
+typedef void (*rexc_retain_fn)(void *ctx);
+
+/// A Rust closure that a `@Rexc` member takes, as Swift calls it. `ctx` is the closure, lent for the member's call:
+/// Swift retains it with a `rexc_retain_fn` to keep it, and releases it with a `rexc_drop_fn`. The arguments are encoded like a call's; the result (or the error: code, message) is written into `out`, allocated
 /// with malloc, which Swift frees.
 typedef int32_t (*rexc_closure_call_fn)(void *ctx, const uint8_t *args, size_t len, rexc_buf *out);
 /// The same closure called with primitive arguments and result, when every one is a Bool, Int32, Int, Int64, Float or

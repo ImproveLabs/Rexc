@@ -22,10 +22,11 @@ import ExpoModulesCore
 // Non-ASCII text costs a UTF-8 to UTF-16 transcoding each way (DESIGN.md, "The manifest"); bulk text such as
 // terminal output should cross as `Data`.
 
-/// How a platform object (`SharedRef<T>`) crosses in a buffer: arguments and payloads are lent, results are given
-/// (DESIGN.md, "Platform objects"). A lent pointer is +0, valid while the writer's side keeps the object for the call,
-/// and the reader takes a retain of its own; a given pointer carries a retain that the reader adopts. The defaults
-/// (writers give, readers take their own) leak an object, never free one early, when a site forgets to say.
+/// How a reference (a `SharedRef<T>`, a `RexcBuffer`, a Rust closure) crosses in a buffer: arguments and payloads are
+/// lent, results are given (DESIGN.md, "Platform objects"). A lent pointer is +0, valid while the writer's side keeps
+/// the object for the call, and the reader takes a retain of its own; a given pointer carries a retain that the reader
+/// adopts. The defaults (writers give, readers take their own) leak an object, never free one early, when a site forgets
+/// to say.
 public enum RexcHandles: Sendable {
   case lent
   case given
@@ -39,7 +40,7 @@ public struct RexcWriter: ~Copyable {
   @usableFromInline var cap: Int = 0
   @usableFromInline var ownsBuffer: Bool = true
   @usableFromInline var inlineBase: UnsafeMutablePointer<UInt8>? = nil
-  /// How the platform objects written here cross.
+  /// How the references written here cross.
   public let handles: RexcHandles
 
   @inlinable public init() { handles = .given }
@@ -165,7 +166,7 @@ public struct RexcReader: ~Copyable {
   @usableFromInline let base: UnsafePointer<UInt8>?
   @usableFromInline let count: Int
   @usableFromInline var offset: Int = 0
-  /// How the platform objects read here crossed.
+  /// How the references read here crossed.
   public let handles: RexcHandles
 
   @inlinable

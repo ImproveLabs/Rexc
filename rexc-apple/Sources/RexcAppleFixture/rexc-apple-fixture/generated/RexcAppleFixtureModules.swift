@@ -13,6 +13,7 @@ nonisolated public enum RexcAppleFixtureModules {
       _rexcVTable_Inventory(),
       _rexcVTable_MainThread(),
       _rexcVTable_Shapes(),
+      _rexcVTable_Leaks(),
     ]
   }
 }

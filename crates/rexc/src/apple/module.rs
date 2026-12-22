@@ -6,7 +6,7 @@ use super::rexc_core::{rexc_apple_event_subscribe, rexc_apple_event_unsubscribe}
 use super::shared_ref;
 use super::status::{error_from_status, REXC_DECODE_ERROR, REXC_ERROR, REXC_OK};
 use super::{Abi, AsyncThunk, BufferThunk, Kind, RexcBuf, SharedRef, VTable, ABI_VERSION, MAIN_ACTOR};
-use crate::codec::{decode_all, Decode, Writer};
+use crate::codec::{decode_all, decode_lent, Decode, Writer};
 use crate::{Error, Result};
 
 /// A bound member's thunk, which a call casts to its convention.
@@ -159,16 +159,17 @@ impl Module {
     /// Calls a buffer thunk on the main queue and resolves with its result: the async form of a synchronous
     /// `@MainActor` member. It runs when the main thread next drains its queue (its run loop, or `dispatch_main`); the
     /// thunk then finds itself on the main thread. Dropping the future first doesn't stop the call.
-    pub fn call_on_main<R: Decode>(&self, entry: Entry, arguments: &Writer) -> AsyncCall<R> {
+    pub fn call_on_main<R: Decode>(&self, entry: Entry, arguments: &mut Writer) -> AsyncCall<R> {
         self.call_on_main_keeping(entry, arguments, Vec::new())
     }
 
     /// [`Module::call_on_main`] for arguments that lend platform objects ([`lend`](super::lend)): `kept` holds a
-    /// retain of each until the member has run, since the call outlives the caller's borrow.
+    /// retain of each until the member has run, since the call outlives the caller's borrow. The buffers and closures
+    /// among the arguments are kept by `arguments` ([`Writer::keep_handles`]).
     pub fn call_on_main_keeping<R: Decode>(
         &self,
         entry: Entry,
-        arguments: &Writer,
+        arguments: &mut Writer,
         kept: Vec<Option<SharedRef>>,
     ) -> AsyncCall<R> {
         self.on_main(entry, arguments, kept, decode_all::<R>)
@@ -178,7 +179,7 @@ impl Module {
     pub fn call_on_main_shared_ref(
         &self,
         entry: Entry,
-        arguments: &Writer,
+        arguments: &mut Writer,
         kept: Vec<Option<SharedRef>>,
     ) -> AsyncCall<SharedRef> {
         self.on_main(entry, arguments, kept, |bytes| decode_all::<shared_ref::Given>(bytes).map(|given| given.0))
@@ -188,7 +189,7 @@ impl Module {
     pub fn call_on_main_opt_shared_ref(
         &self,
         entry: Entry,
-        arguments: &Writer,
+        arguments: &mut Writer,
         kept: Vec<Option<SharedRef>>,
     ) -> AsyncCall<Option<SharedRef>> {
         self.on_main(entry, arguments, kept, |bytes| {
@@ -199,7 +200,7 @@ impl Module {
     fn on_main<R>(
         &self,
         entry: Entry,
-        arguments: &Writer,
+        arguments: &mut Writer,
         kept: Vec<Option<SharedRef>>,
         decode: fn(&[u8]) -> Result<R>,
     ) -> AsyncCall<R> {
@@ -209,7 +210,7 @@ impl Module {
             instance: usize,
             arguments: Vec<u8>,
             context: *mut c_void,
-            _kept: Vec<Option<SharedRef>>,
+            _kept: (Vec<Option<SharedRef>>, Vec<Box<dyn std::any::Any + Send>>),
         }
         extern "C" fn run(job: *mut c_void) {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -233,7 +234,7 @@ impl Module {
             instance: self.instance as usize,
             arguments: arguments.bytes().to_vec(),
             context: Arc::into_raw(shared.clone()) as *mut c_void,
-            _kept: kept,
+            _kept: (kept, arguments.take_kept()),
         });
         unsafe { dispatch_async_f(&_dispatch_main_q, Box::into_raw(job) as *mut c_void, run) };
         AsyncCall::remote(shared, std::ptr::null_mut(), None)
@@ -288,7 +289,7 @@ impl Module {
             let listener = unsafe { &*(context as *const F) };
             let bytes = if ptr.is_null() || len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(ptr, len) } };
             // A panic must not unwind into Swift.
-            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener(decode_all::<P>(bytes)))).is_err() {
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener(decode_lent::<P>(bytes)))).is_err() {
                 eprintln!("Rexc: an event listener panicked");
             }
         }

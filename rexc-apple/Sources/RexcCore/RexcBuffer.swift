@@ -74,11 +74,12 @@ public final class RexcBuffer: @unchecked Sendable, RexcCodable, CustomStringCon
     }
   }
 
-  // The codec: a buffer crosses as its block address, carrying one reference that the decoder adopts. A
-  // closed buffer is refused where it is decoded, so no member receives one.
+  // The codec: a buffer crosses as its block address, lent or given as a platform object is (`RexcHandles`): the
+  // reader takes a reference of its own, or adopts the one that came with it. A closed buffer is refused where it is
+  // decoded, so no member receives one.
   @inlinable
   public func rexcEncode(into writer: inout RexcWriter) {
-    rexc_buffer_retain(block)
+    if writer.handles == .given { rexc_buffer_retain(block) }
     writer.writeFixed(UInt64(UInt(bitPattern: block)))
   }
 
@@ -96,6 +97,7 @@ public final class RexcBuffer: @unchecked Sendable, RexcCodable, CustomStringCon
   public convenience init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
     let raw = try reader.readFixed(UInt64.self)
     guard let block = OpaquePointer(bitPattern: UInt(raw)) else { throw RexcDecodeError.invalid("a null RexcBuffer") }
+    if reader.handles == .lent { rexc_buffer_retain(block) }
     try self.init(rexcAdopting: block)
   }
 
@@ -106,14 +108,17 @@ public final class RexcBuffer: @unchecked Sendable, RexcCodable, CustomStringCon
   }
 }
 
+/// A direct call's argument, lent.
 @inlinable
 public func _rexcDirectBufferFromRaw(_ raw: UInt64) throws(RexcDecodeError) -> RexcBuffer {
   guard let block = OpaquePointer(bitPattern: UInt(raw)) else {
     throw RexcDecodeError.invalid("a null RexcBuffer")
   }
+  rexc_buffer_retain(block)
   return try RexcBuffer(rexcAdopting: block)
 }
 
+/// A direct call's result, given.
 @inlinable
 public func _rexcDirectBufferToRaw(_ buffer: RexcBuffer) -> UInt64 {
   buffer._rexcRetainRaw()

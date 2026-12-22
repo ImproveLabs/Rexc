@@ -22,7 +22,7 @@ pub struct MemberEntry {
 }
 
 /// The vtable version this crate speaks.
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 
 /// What a member is (`rexc_member.kind`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

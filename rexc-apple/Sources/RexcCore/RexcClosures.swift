@@ -7,8 +7,9 @@ import Foundation
 /// decodes the result. Rust's closure lives while Swift keeps this object; its Rust owner can still revoke it
 /// (`Callback` dropped), and then a call fails with `RexcRustError` (`ERR_REXC_CLOSURE_DROPPED`) instead of crashing.
 ///
-/// In the arguments it is four little-endian u64: the context, the call function (sync or async, by the parameter's
-/// type), the drop function and the slot function (0 for an async closure), which takes primitives as they are.
+/// In the arguments it is five little-endian u64: the context, the call function (sync or async, by the parameter's
+/// type), the drop function, the slot function (0 for an async closure), which takes primitives as they are, and the
+/// retain function. A call lends the closure, so this takes a reference of its own.
 public final class RexcRustFunction: RexcDecodable, @unchecked Sendable {
   @usableFromInline let context: UnsafeMutableRawPointer?
   @usableFromInline let function: UnsafeRawPointer?
@@ -20,11 +21,15 @@ public final class RexcRustFunction: RexcDecodable, @unchecked Sendable {
     let function = try reader.readFixed(UInt64.self)
     let drop = try reader.readFixed(UInt64.self)
     let slots = try reader.readFixed(UInt64.self)
+    let retain = try reader.readFixed(UInt64.self)
     guard function != 0 else { throw RexcDecodeError.invalid("a Rust closure without a function") }
     self.context = UnsafeMutableRawPointer(bitPattern: UInt(context))
     self.function = UnsafeRawPointer(bitPattern: UInt(function))
     self.drop = drop == 0 ? nil : unsafeBitCast(UnsafeRawPointer(bitPattern: UInt(drop))!, to: rexc_drop_fn.self)
     self.slots = slots == 0 ? nil : unsafeBitCast(UnsafeRawPointer(bitPattern: UInt(slots))!, to: rexc_closure_slots_fn.self)
+    if reader.handles == .lent, let retain = UnsafeRawPointer(bitPattern: UInt(retain)) {
+      unsafeBitCast(retain, to: rexc_retain_fn.self)(self.context)
+    }
   }
 
   deinit {

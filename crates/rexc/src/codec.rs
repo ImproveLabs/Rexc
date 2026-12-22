@@ -16,6 +16,19 @@ pub struct Writer {
     /// Set by [Writer::spilling] writers once they outgrow the buffer: everything written so far, then the rest.
     spill: Option<Vec<u8>>,
     can_spill: bool,
+    #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    handles: Handles,
+}
+
+/// How a [`Writer`] on Apple passes the references it writes (a buffer's, a closure's): DESIGN.md, "Platform objects".
+#[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+enum Handles {
+    /// Each carries a reference that the reader adopts: a closure's result.
+    Given,
+    /// Each is the caller's own, and the reader takes a reference if it wants one: a call's arguments.
+    Lent,
+    /// As `Lent`, for a call that outlives the caller's borrow: this keeps a reference to each until it has run.
+    Kept(Vec<Box<dyn std::any::Any + Send>>),
 }
 
 impl Default for Writer {
@@ -40,6 +53,8 @@ impl Writer {
             overflow: false,
             spill: Some(Vec::with_capacity(capacity)),
             can_spill: true,
+            #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+            handles: Handles::Given,
         }
     }
 
@@ -78,6 +93,8 @@ impl Writer {
             overflow: false,
             spill: Some(buf),
             can_spill: true,
+            #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+            handles: Handles::Given,
         };
         let result = f(&mut writer);
         if let Some(mut buf) = writer.spill.take() {
@@ -96,7 +113,16 @@ impl Writer {
     /// `ptr` must be valid for `capacity` bytes for the writer's lifetime, on this thread.
     #[inline]
     pub unsafe fn fixed(ptr: *mut u8, capacity: usize) -> Self {
-        Writer { ptr, capacity, position: 0, overflow: false, spill: None, can_spill: false }
+        Writer {
+            ptr,
+            capacity,
+            position: 0,
+            overflow: false,
+            spill: None,
+            can_spill: false,
+            #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+            handles: Handles::Given,
+        }
     }
 
     /// Like [Writer::new], but past `capacity` it moves to a heap vector instead of failing: the
@@ -107,6 +133,41 @@ impl Writer {
     #[inline]
     pub unsafe fn spilling(ptr: *mut u8, capacity: usize) -> Self {
         Writer { can_spill: true, ..Writer::fixed(ptr, capacity) }
+    }
+
+    /// Lends the references written from here on, for a call that borrows its arguments.
+    #[doc(hidden)]
+    #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    #[inline]
+    pub fn lend_handles(&mut self) {
+        self.handles = Handles::Lent;
+    }
+
+    /// Lends them for a call that runs later, which takes what they point to with [`Writer::take_kept`].
+    #[doc(hidden)]
+    #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    pub fn keep_handles(&mut self) {
+        self.handles = Handles::Kept(Vec::new());
+    }
+
+    #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    pub(crate) fn take_kept(&mut self) -> Vec<Box<dyn std::any::Any + Send>> {
+        match std::mem::replace(&mut self.handles, Handles::Given) {
+            Handles::Kept(kept) => kept,
+            _ => Vec::new(),
+        }
+    }
+
+    /// Accounts for one reference about to be written: `give` adds the one the reader adopts, `keep` makes the value
+    /// that holds one until a later call has run.
+    #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    #[inline]
+    pub(crate) fn handle<K: Send + 'static>(&mut self, give: impl FnOnce(), keep: impl FnOnce() -> K) {
+        match &mut self.handles {
+            Handles::Given => give(),
+            Handles::Lent => {}
+            Handles::Kept(kept) => kept.push(Box::new(keep())),
+        }
     }
 
     /// The bytes written, when they outgrew the buffer.
@@ -267,6 +328,11 @@ impl Writer {
 pub struct Reader<'a> {
     data: &'a [u8],
     position: usize,
+    /// Whether the references read here are lent (a closure's arguments, an event's payload), so reading one takes a
+    /// reference of its own. Else they are given (a member's result, or what [`Writer::new`] wrote), and reading one
+    /// adopts it.
+    #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    lent: bool,
 }
 
 #[cold]
@@ -278,7 +344,25 @@ fn underflow() -> Error {
 impl<'a> Reader<'a> {
     #[inline]
     pub fn new(data: &'a [u8]) -> Self {
-        Reader { data, position: 0 }
+        Reader {
+            data,
+            position: 0,
+            #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+            lent: false,
+        }
+    }
+
+    /// A reader of values whose references stay the sender's.
+    #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    #[inline]
+    pub(crate) fn of_lent(data: &'a [u8]) -> Self {
+        Reader { lent: true, ..Reader::new(data) }
+    }
+
+    #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+    #[inline]
+    pub(crate) fn is_lent(&self) -> bool {
+        self.lent
     }
 
     #[inline]
@@ -789,7 +873,18 @@ impl Decode for Date {
 /// Decodes a whole buffer as one value: bytes left after it are an error, because the two sides disagree.
 #[inline]
 pub fn decode_all<T: Decode>(bytes: &[u8]) -> Result<T> {
-    let mut reader = Reader::new(bytes);
+    decode_whole(Reader::new(bytes))
+}
+
+/// [`decode_all`] for an event's payload, whose references are lent.
+#[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
+#[inline]
+pub(crate) fn decode_lent<T: Decode>(bytes: &[u8]) -> Result<T> {
+    decode_whole(Reader::of_lent(bytes))
+}
+
+#[inline]
+fn decode_whole<T: Decode>(mut reader: Reader<'_>) -> Result<T> {
     let value = T::decode(&mut reader)?;
     if reader.remaining() != 0 {
         return Err(Error::decode(format!("{} bytes left after the value", reader.remaining())));

@@ -991,6 +991,7 @@ fn method(member: &Member, gate: &Gate) -> TokenStream {
                 },
                 Platform::Apple => quote! {
                     rexc::Writer::with_tls_scratch(|arguments| {
+                        arguments.lend_handles();
                         #(rexc::Encode::encode(&#arguments, arguments);)*
                         self.inner.module.call::<()>(self.inner.#field, arguments)
                     })?;
@@ -1115,8 +1116,14 @@ fn android_setter(member: &Member) -> TokenStream {
 // MARK: - Apple calls
 
 /// The statements that encode arguments into `arguments`: each value in Expo's binary format, and each platform object
-/// lent, since the call borrows it.
-fn apple_arguments<'a>(values: impl Iterator<Item = (TokenStream, &'a TypeRef)>) -> TokenStream {
+/// lent, since the call borrows it. So are the buffers and closures inside the values; with `keep`, for a call that runs
+/// later, `arguments` keeps a reference to each.
+fn apple_arguments<'a>(values: impl Iterator<Item = (TokenStream, &'a TypeRef)>, keep: bool) -> TokenStream {
+    let handles = if keep {
+        quote! { keep_handles }
+    } else {
+        quote! { lend_handles }
+    };
     let statements = values.map(|(name, ty)| {
         if is_shared_ref(ty).is_some() {
             quote! { rexc::apple::lend(#name, arguments); }
@@ -1124,7 +1131,10 @@ fn apple_arguments<'a>(values: impl Iterator<Item = (TokenStream, &'a TypeRef)>)
             quote! { rexc::Encode::encode(&#name, arguments); }
         }
     });
-    quote! { #(#statements)* }
+    quote! {
+        arguments.#handles();
+        #(#statements)*
+    }
 }
 
 fn c_type(ty: &TypeRef) -> TokenStream {
@@ -1145,7 +1155,7 @@ fn direct_arg_expr(name: &TokenStream, ty: &TypeRef) -> TokenStream {
     match ty {
         TypeRef::Scalar(_) => quote! { #name },
         TypeRef::Date => quote! { #name.0 },
-        TypeRef::Buffer => quote! { #name.retain_raw() },
+        TypeRef::Buffer => quote! { #name.lend_raw() },
         TypeRef::SharedRef => quote! { rexc::apple::SharedRefArg::raw_object(#name) },
         TypeRef::Optional(inner) if matches!(inner.as_ref(), TypeRef::SharedRef) => {
             quote! { rexc::apple::SharedRefArg::raw_object(#name) }
@@ -1219,6 +1229,12 @@ fn apple_direct_on_main(field: &Ident, values: &[(TokenStream, &TypeRef)], resul
                 call_args.push(quote! { #raw as *mut std::ffi::c_void });
                 drops.push(quote! { drop(#kept); });
             }
+            TypeRef::Buffer => {
+                let kept = format_ident!("_rexc_kept_{index}");
+                prepares.push(quote! { let #kept = #name.clone(); });
+                call_args.push(quote! { #kept.lend_raw() });
+                drops.push(quote! { drop(#kept); });
+            }
             _ => {
                 let expr = direct_arg_expr(name, ty);
                 prepares.push(quote! { let #raw = #expr; });
@@ -1257,7 +1273,7 @@ fn apple_call(member: &Member, on_main: bool) -> TokenStream {
         }
         return apple_direct(&field, &values, &member.returns);
     }
-    let encode = apple_arguments(values.iter().cloned());
+    let encode = apple_arguments(values.iter().cloned(), on_main);
     let shared = is_shared_ref(&member.returns);
     if on_main {
         let kept = member.parameters.iter().filter(|p| is_shared_ref(&p.ty).is_some()).map(|p| {
@@ -1311,7 +1327,7 @@ fn apple_setter(member: &Member) -> TokenStream {
     if is_direct(&[&member.returns], &TypeRef::Unit, member) {
         return apple_direct(&field, &values, &TypeRef::Unit);
     }
-    let encode = apple_arguments(values.iter().cloned());
+    let encode = apple_arguments(values.iter().cloned(), false);
     quote! {
         return rexc::Writer::with_tls_scratch(|arguments| {
             #encode
