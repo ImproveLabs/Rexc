@@ -167,7 +167,7 @@ impl<'f> Call<'f> {
                         (api.overflow_arguments)(self.function.raw, spill.as_ptr(), spill.len() as i64, &mut error)
                     };
                     if status != 0 {
-                        return Err(unsafe { Error::take(api, error) });
+                        return Err(self.function.failure(error));
                     }
                     -1
                 }
@@ -190,7 +190,7 @@ impl<'f> Call<'f> {
             (api.call)(self.function.raw, self.slots.as_ptr() as *const rexc_jvalue, &mut result, &mut error)
         };
         if status != 0 {
-            return Err(unsafe { Error::take(api, error) });
+            return Err(self.function.failure(error));
         }
         let generation = if self.function.borrows_scratch {
             CALLS.with(|calls| {
@@ -231,7 +231,7 @@ impl<'f> Call<'f> {
         };
         if id == 0 {
             unsafe { release::<T>(ctx) };
-            return Err(unsafe { Error::take(api, error) });
+            return Err(self.function.failure(error));
         }
         Ok(Pending { api, id, shared, done: false, _result: PhantomData })
     }

@@ -16,9 +16,16 @@ interface BufferedFunction {
   /**
    * Calls the closure with the bytes written to [buffer]. Returns the result's length on this
    * thread's buffer, or throws on error. Releases the handles (a `SharedRef`'s, a `RexcBuffer`'s) the
-   * arguments lent since [beginBuffered], as [invokeBufferedLarge] does.
+   * arguments lent since [beginBuffered], as [invokeBufferedLarge] and [failBuffered] do: one of the three ends every
+   * call.
    */
   fun invokeBuffered(buffer: BinaryBuffer): Int
+
+  /**
+   * Ends a call whose arguments could not be written, or whose closure threw: releases what the arguments lent, and
+   * throws [failure]. Never returns; its type is the call's.
+   */
+  fun failBuffered(failure: Throwable): Int
 
   /** This thread's shared [BinaryBuffer] rewound to `[0, written]` for reading the result. */
   fun resultBuffer(written: Int): BinaryBuffer

@@ -127,4 +127,13 @@ class RexcBuffer private constructor(
 }
 
 /** A buffer failure, with the same codes Rust and Swift use. */
-class RexcBufferException(override val code: String, message: String) : JavaScriptThrowable(message)
+class RexcBufferException(override val code: String, message: String) : JavaScriptThrowable(message) {
+  internal companion object {
+    /** Rust sent a buffer where Kotlin can't take one. Rust's side names the member (`Function::failure`). */
+    fun unsupportedPosition() = RexcBufferException(
+      "ERR_REXC_BUFFER_POSITION",
+      "Rust can't pass a RexcBuffer inside a list, a record or another value, or return one from a closure: " +
+        "give it a parameter of its own",
+    )
+  }
+}

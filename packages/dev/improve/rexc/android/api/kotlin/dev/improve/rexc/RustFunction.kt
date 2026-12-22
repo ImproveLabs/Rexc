@@ -70,6 +70,12 @@ class RustFunction @CalledFromNative(by = "rexc/RexcCore.cpp") private construct
     }
   }
 
+  override fun failBuffered(failure: Throwable): Int {
+    val view = view()
+    view.lent.releaseTo(view.mark)
+    throw failure
+  }
+
   override fun resultBuffer(written: Int): BinaryBuffer = view().buffer.also {
     it.position = 0
     it.limit = written

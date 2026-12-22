@@ -712,6 +712,7 @@ export const API_EDITS: AnchoredEdits = {
             "package io.github.expo.modules.v2.converters\n" +
             "\n" +
             "import dev.improve.rexc.RexcBuffer\n" +
+            "import dev.improve.rexc.RexcBufferException\n" +
             "import dev.improve.rexc.RexcRefs\n",
         },
       ],
@@ -737,6 +738,12 @@ export const API_EDITS: AnchoredEdits = {
             "      buf.writePresent(value) { putLong(RexcRefs.lend(it)) }\n" +
             "      return\n" +
             "    }\n",
+        },
+        {
+          from: "  override fun readFromBuffer(buf: BinaryBuffer): SharedObject? {\n",
+          to:
+            "  override fun readFromBuffer(buf: BinaryBuffer): SharedObject? {\n" +
+            "    if (sharedClass == RexcBuffer::class.java) throw RexcBufferException.unsupportedPosition()\n",
         },
       ],
     },

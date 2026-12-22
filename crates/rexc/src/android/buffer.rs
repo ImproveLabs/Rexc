@@ -115,7 +115,10 @@ impl RexcBuffer {
         let buffers = buffers(api);
         match buffers {
             Ok(buffers) => Ok(RexcBuffer { free_string: api.string_free, buffers, raw }),
-            Err(error) => Err(error),
+            Err(error) => {
+                unsafe { (api.ref_delete)(raw.r#ref) }; // The reference is the result's, and nobody takes it over.
+                Err(error)
+            }
         }
     }
 
@@ -136,11 +139,12 @@ impl RexcBuffer {
     }
 }
 
-/// In the binary buffer (a closure's result): a handle Kotlin adopts when it reads the value, with one more reference.
+/// In the binary buffer (inside a list or a record argument, a closure's result): this handle's own reference, lent.
+/// Kotlin reads a `RexcBuffer` only from a JNI slot (shape code `X`) and refuses one here ("No typed decoding"), so it
+/// would never adopt a reference made for it.
 impl crate::Encode for RexcBuffer {
     fn encode(&self, out: &mut crate::Writer) {
-        let r#ref = unsafe { (self.buffers.retain)(self.raw.r#ref) };
-        out.put_i64(r#ref as i64);
+        out.put_i64(self.raw.r#ref as i64);
     }
 }
 

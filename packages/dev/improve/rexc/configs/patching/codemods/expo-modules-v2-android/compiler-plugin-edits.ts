@@ -1621,7 +1621,9 @@ export const COMPILER_PLUGIN_EDITS: AnchoredEdits = {
             "  /**\n" +
             "   * Stage S7: `{ fn: BufferedFunction, params, returns, _ -> Sam { p0, p1 -> ... } }`.\n" +
             "   * Writes non-null primitive arguments directly with `buf.putX`, writes other arguments via `params[i].writeToBuffer`,\n" +
-            "   * invokes `@CriticalNative` `fn.invokeBuffered(buf)`, catches `BufferOverflowException` via `fn.invokeBufferedLarge`,\n" +
+            "   * invokes `@CriticalNative` `fn.invokeBuffered(buf)`, catches `BufferOverflowException` via `fn.invokeBufferedLarge`\n" +
+            "   * and anything else, such as a converter that refuses an argument, via `fn.failBuffered`, which releases what the\n" +
+            "   * arguments before it lent and rethrows,\n" +
             "   * and reads non-null primitive returns directly with `res.getX` (zero boxing, zero `FunctionN` wrapper).\n" +
             "   */\n" +
             "  private fun bufferedFactory(samType: IrType, sam: FunctionTypes.Sam): IrExpression {\n" +
@@ -1706,9 +1708,22 @@ export const COMPILER_PLUGIN_EDITS: AnchoredEdits = {
             "      listOf(paramsArr.get(), argsArray),\n" +
             "      irBuiltIns.intType,\n" +
             "    )\n" +
+            "    val failureParam = buildVariable(\n" +
+            "      parent = inner,\n" +
+            "      startOffset = SYNTHETIC_OFFSET,\n" +
+            "      endOffset = SYNTHETIC_OFFSET,\n" +
+            "      origin = IrDeclarationOrigin.CATCH_PARAMETER,\n" +
+            '      name = Name.identifier("failure"),\n' +
+            "      type = irBuiltIns.throwableType,\n" +
+            "      isVar = false,\n" +
+            "      isConst = false,\n" +
+            "      isLateinit = false,\n" +
+            "    )\n" +
+            '    val failCall = callOn(bufferedMethod("failBuffered"), fn.get(), listOf(failureParam.get()), irBuiltIns.intType)\n' +
             "    val tryExpr = IrSyntheticTryImpl(irBuiltIns.intType).apply {\n" +
             "      tryResult = tryBlock\n" +
             "      catches += IrCatchImpl(SYNTHETIC_OFFSET, SYNTHETIC_OFFSET, catchParam, largeCall)\n" +
+            "      catches += IrCatchImpl(SYNTHETIC_OFFSET, SYNTHETIC_OFFSET, failureParam, failCall)\n" +
             "    }\n" +
             "    val writtenVar = buildVariable(\n" +
             "      parent = inner,\n" +

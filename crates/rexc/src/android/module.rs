@@ -2,7 +2,7 @@ use std::ffi::c_void;
 use std::sync::Arc;
 
 use super::host::cstring;
-use super::sys::{rexc_api, rexc_function, rexc_module};
+use super::sys::{rexc_api, rexc_error, rexc_function, rexc_module};
 use crate::codec::{Decode, Reader};
 use crate::{Error, Result};
 
@@ -39,6 +39,7 @@ impl Module {
     /// it and the Kotlin module fails here, with ERR_REXC_DRIFT naming the member.
     pub fn bind(&self, kind: Kind, name: &str, signature: &str) -> Result<Function> {
         let api = self.inner.api;
+        let member = name;
         let name = cstring(name);
         // A RexcBuffer result (`...)X#...`) carries a global reference that an unread Outcome must release.
         let shape = signature.split('#').next().unwrap_or_default();
@@ -57,7 +58,8 @@ impl Module {
         if raw.is_null() {
             return Err(unsafe { Error::take(api, error) });
         }
-        Ok(Function { api, raw, buffer_result, ref_result, borrows_scratch, _module: self.inner.clone() })
+        let member = member.into();
+        Ok(Function { api, raw, member, buffer_result, ref_result, borrows_scratch, _module: self.inner.clone() })
     }
 
     pub fn function(&self, name: &str, signature: &str) -> Result<Function> {
@@ -145,10 +147,24 @@ impl Drop for Subscription {
 pub struct Function {
     pub(super) api: &'static rexc_api,
     pub(super) raw: *const rexc_function,
+    member: Box<str>,
     pub(super) buffer_result: bool,
     pub(super) ref_result: bool,
     pub(super) borrows_scratch: bool,
     _module: Arc<ModuleInner>,
+}
+
+impl Function {
+    /// The error a call of this member failed with. Kotlin's codec doesn't know which member refused a RexcBuffer it
+    /// can't take, so that error gets the name here.
+    #[cold]
+    pub(super) fn failure(&self, error: *mut rexc_error) -> Error {
+        let error = unsafe { Error::take(self.api, error) };
+        if error.code == "ERR_REXC_BUFFER_POSITION" {
+            return Error::new(&*error.code, format!("'{}': {}", self.member, error.message));
+        }
+        error
+    }
 }
 
 unsafe impl Send for Function {}
