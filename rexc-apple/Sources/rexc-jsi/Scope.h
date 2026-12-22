@@ -37,6 +37,8 @@ struct Scope : std::enable_shared_from_this<Scope> {
   decltype(Host::report) report;
   bool closed = false;
   uint64_t next = 1;
+  // For converting strings. One that outgrew `kScratchLimit` is let go before the next conversion.
+  static constexpr size_t kScratchLimit = 64 * 1024;
   std::string scratch;
   std::u16string wide;
   std::optional<jsi::Function> promiseConstructor;

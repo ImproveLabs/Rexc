@@ -21,9 +21,12 @@ struct Event {
 };
 
 // Tickets held on foreign threads must never keep JS handles alive.
-struct Queue {
+struct Queue : std::enable_shared_from_this<Queue> {
+  using Schedule = decltype(Host::post);
   std::weak_ptr<Scope> scope;
-  decltype(Host::post) schedule;
+  // Whether there is a host to deliver through. JS thread only.
+  bool attached = false;
+  void attach(Schedule);
   void push(Event);
   void close();
 
@@ -31,6 +34,8 @@ struct Queue {
   friend struct Inspect;
   std::mutex mutex;
   std::vector<Event> pending;
+  // Let go at close: a ticket Rust still holds keeps the queue, never the host.
+  std::shared_ptr<const Schedule> schedule;
   bool closed = false;
   void drain(Scope&);
 };

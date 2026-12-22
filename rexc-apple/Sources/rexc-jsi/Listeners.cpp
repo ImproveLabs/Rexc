@@ -5,7 +5,7 @@ using namespace facebook::jsi;
 void* listen(RexcJsCall* c, RexcJsHandle handle, const RexcJsSpan* names, size_t count) {
   auto& rt = c->rt;
   auto& s = c->scope;
-  if (!s.queue->schedule || !value(handle).isObject()) return nullptr;
+  if (!s.queue->attached || !value(handle).isObject()) return nullptr;
   Callback callback;
   auto obj = value(handle).getObject(rt);
   if (count == 1) {

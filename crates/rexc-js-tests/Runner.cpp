@@ -2,6 +2,7 @@
 #include <rexc-jsi/Modules.h>
 #include <rexc-jsi/Registry.h>
 
+#include <algorithm>
 #include <chrono>
 #include <jsi/instrumentation.h>
 #include <rexc-jsi/Scope.h>
@@ -18,6 +19,12 @@ struct Inspect {
         !s.wrappers.empty())
       throw std::runtime_error("live JSI resources after close");
   }
+  static size_t queued(Scope& s) {
+    std::lock_guard lock(s.queue->mutex);
+    return s.queue->pending.size();
+  }
+  static size_t scratch(Scope& s) { return std::max(s.scratch.capacity(), s.wide.capacity()); }
+  static size_t expected(Scope& s, const std::string& type) { return s.expected[type].size(); }
 };
 }  // namespace rexc::js
 
@@ -39,6 +46,8 @@ struct Instance {
 
   std::shared_ptr<EventLoop> loop = std::make_shared<EventLoop>();
   bool done = false, failed = false;
+  // A host whose runtime will run nothing more: it discards what it is given.
+  std::shared_ptr<bool> discarding = std::make_shared<bool>(false);
   int errors = 0;
   ~Instance() { bridge.close(*runtime); }
   void close() {
@@ -55,7 +64,10 @@ struct Instance {
   }
   Instance(int generation = 0) {
     auto& rt = *runtime;
-    bridge.attach(rt, {.post = [loop = loop](std::function<void()> task) { loop->post(std::move(task)); },
+    bridge.attach(rt, {.post =
+                           [loop = loop, discarding = discarding](std::function<void()> task) {
+                             if (!*discarding) loop->post(std::move(task));
+                           },
                        .report =
                            [this](Runtime&, const JSError& error) {
                              ++errors;
@@ -71,6 +83,20 @@ struct Instance {
     };
     install("held", [this](Runtime&, const Value&, const Value*, size_t) {
       return Value(double(rexc::js::Inspect::scope(bridge)->listeners.size()));
+    });
+    install("queued", [this](Runtime&, const Value&, const Value*, size_t) {
+      return Value(double(rexc::js::Inspect::queued(*rexc::js::Inspect::scope(bridge))));
+    });
+    install("scratch", [this](Runtime&, const Value&, const Value*, size_t) {
+      return Value(double(rexc::js::Inspect::scratch(*rexc::js::Inspect::scope(bridge))));
+    });
+    install("expected", [this](Runtime& rt, const Value&, const Value* args, size_t) {
+      auto type = args[0].asString(rt).utf8(rt);
+      return Value(double(rexc::js::Inspect::expected(*rexc::js::Inspect::scope(bridge), type)));
+    });
+    install("discard", [this](Runtime&, const Value&, const Value*, size_t) {
+      *discarding = true;
+      return Value::undefined();
     });
     install("reports", [this](Runtime&, const Value&, const Value*, size_t) { return Value(errors); });
     install("finish", [this](Runtime&, const Value&, const Value* args, size_t) {

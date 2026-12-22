@@ -45,10 +45,10 @@ Value Scope::begin(const RexcJsMember* member, RexcJsCall& call) {
   // the promise. Delivery always waits for a later JavaScript turn.
   auto& deferred = promises.try_emplace(id).first->second;
   const bool options = call.count > member->arity && !call.args[member->arity].isUndefined();
-  auto result = !options && queue->schedule ? member->invoke(&api, &call) : nullptr;
+  auto result = !options && queue->attached ? member->invoke(&api, &call) : nullptr;
   // Fast path: if the future resolved synchronously on the JS thread without
   // calling start(), settle immediately via cached Promise.resolve / Promise.reject.
-  if (!options && queue->schedule && !call.started) {
+  if (!options && queue->attached && !call.started) {
     promises.erase(id);
     if (call.exception) {
       try {
@@ -98,7 +98,7 @@ Value Scope::begin(const RexcJsMember* member, RexcJsCall& call) {
     throw JSError(rt, "Promise did not initialize");
   }
   try {
-    if (!queue->schedule) throw JSError(rt, "Rexc host not attached");
+    if (!queue->attached) throw JSError(rt, "Rexc host not attached");
     if (options) {
       auto input = call.args[member->arity].asObject(rt).getProperty(rt, "signal");
       if (!input.isUndefined()) {

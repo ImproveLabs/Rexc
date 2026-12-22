@@ -1,19 +1,46 @@
 #include "Scope.h"
 namespace rexc::js {
+namespace {
+// The one task that drains what is queued. A host discards it only when its runtime is gone (Host.h), and then nothing
+// would drain the queue again: it is closed, so events don't pile up in it.
+struct Drain {
+  std::weak_ptr<Queue> queue;
+  bool taken = false;
+  explicit Drain(std::weak_ptr<Queue> queue) : queue(std::move(queue)) {}
+  Drain(const Drain&) = delete;
+  Drain& operator=(const Drain&) = delete;
+  ~Drain() {
+    if (taken) return;
+    if (auto left = queue.lock()) left->close();
+  }
+};
+}  // namespace
+void Queue::attach(Schedule host) {
+  if (!host) return;
+  std::lock_guard guard(mutex);
+  schedule = std::make_shared<const Schedule>(std::move(host));
+  attached = true;
+}
 void Queue::close() {
+  // Destroyed after the lock is released: dropping a job runs Rust code, which can post.
   std::vector<Event> discard;
+  std::shared_ptr<const Schedule> host;
   std::lock_guard guard(mutex);
   closed = true;
   discard.swap(pending);
+  host.swap(schedule);
 }
 void Queue::push(Event event) {
+  std::shared_ptr<const Schedule> host;
   {
     std::lock_guard guard(mutex);
     if (closed) return;
     pending.push_back(std::move(event));
     if (pending.size() != 1) return;
+    host = schedule;
   }
-  schedule([weak = scope] {
+  (*host)([weak = scope, task = std::make_shared<Drain>(weak_from_this())] {
+    task->taken = true;
     if (auto owner = weak.lock(); owner && !owner->closed) owner->queue->drain(*owner);
   });
 }

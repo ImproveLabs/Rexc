@@ -9,8 +9,8 @@ void Modules::attach(Runtime& rt, Host host) {
   if (scope_) throw JSError(rt, "Rexc already attached");
   scope_ = std::make_shared<Scope>(rt);
   scope_->report = std::move(host.report);
-  scope_->queue->schedule = std::move(host.post);
   scope_->queue->scope = scope_;
+  scope_->queue->attach(std::move(host.post));
 }
 void Modules::close(Runtime&) {
   if (scope_) {

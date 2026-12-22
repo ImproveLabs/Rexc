@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "Registry.h"
 #include "Scope.h"
 namespace rexc::js {
@@ -43,8 +44,11 @@ void Scope::expect(const Object& object) {
     auto members = object.getProperty(rt, name).asObject(rt).asArray(rt);
     auto type = name.utf8(rt);
     auto& list = expected[type];
-    for (size_t j = 0; j < members.size(rt); j++)
-      list.push_back(members.getValueAtIndex(rt, j).asString(rt).utf8(rt));
+    for (size_t j = 0; j < members.size(rt); j++) {
+      auto member = members.getValueAtIndex(rt, j).asString(rt).utf8(rt);
+      // Every evaluation of a generated file names its members again.
+      if (std::find(list.begin(), list.end(), member) == list.end()) list.push_back(std::move(member));
+    }
     // Defining a getter can run JavaScript and re-enter expect or create prototypes.
     auto snapshot = list;
     std::vector<Object> matching;

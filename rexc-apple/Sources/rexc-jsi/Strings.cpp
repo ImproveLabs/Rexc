@@ -22,6 +22,16 @@ inline void appendUtf8(std::string& out, uint32_t cp) {
   }
 }
 
+// Empties a scratch string for reuse, without the memory of one large string kept for good.
+template <typename Text>
+void recycle(Text& text) {
+  if (text.capacity() > Scope::kScratchLimit) {
+    Text().swap(text);
+  } else {
+    text.clear();
+  }
+}
+
 // How many units from `data` are ASCII, counted in whole blocks, which the compiler checks with vector instructions.
 template <typename Unit>
 size_t asciiRun(const Unit* data, size_t len) {
@@ -50,7 +60,7 @@ size_t appendAsciiRun(const Unit* data, size_t len, Out& out) {
 }
 
 void utf8ToUtf16(const uint8_t* data, size_t len, std::u16string& out) {
-  out.clear();
+  recycle(out);
   out.reserve(len);
   size_t i = 0;
   while (i < len) {
@@ -89,7 +99,7 @@ bool readString(RexcJsCall* c, RexcJsHandle h, RexcJsSpan* out, bool* wide) {
   if (!value(h).isString()) return false;
   auto s = value(h).getString(c->rt);
   auto& storage = c->scope.scratch;
-  storage.clear();
+  recycle(storage);
   char16_t pending_high = 0;
   auto copy = [&](bool narrow, const void* data, size_t count) {
     if (narrow) {

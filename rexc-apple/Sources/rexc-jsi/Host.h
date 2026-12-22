@@ -9,7 +9,8 @@ namespace rexc::js {
 // Do not keep the engine alive through these callbacks.
 struct Host {
   // From any thread, enqueue for a later turn on this runtime's JavaScript thread.
-  // Never run inline or wait. A queued task is harmless after close and can be discarded.
+  // Never run inline or wait. A queued task is harmless after close. Discard one (destroy it unrun) only when the
+  // runtime will run nothing more: Rexc then stops queueing for it.
   std::function<void(std::function<void()>)> post;
 
   // On the JavaScript thread. Report a listener exception without throwing.
