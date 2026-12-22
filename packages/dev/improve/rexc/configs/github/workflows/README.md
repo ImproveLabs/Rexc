@@ -2,7 +2,7 @@
 
 Rexc's GitHub Actions workflows as code, with [wac-fest](https://github.com/ImproveLabs/wac-fest). `release.wac.ts`
 is the Release workflow (`.github/workflows/release.yml`); each of its jobs is a module of its own
-(`build-codegen-job.ts`, `build-apple-job.ts`, `stage-job.ts`, `publish-job.ts`, `publish-maven-central-job.ts`,
+(`check-android-version-job.ts`, `build-codegen-job.ts`, `build-apple-job.ts`, `stage-job.ts`, `publish-job.ts`, `publish-maven-central-job.ts`,
 `publish-crates-job.ts`).
 
 `vp install` writes the YAML (the root `postinstall` runs `wac-fest generate`), so edit the `.ts` sources, never

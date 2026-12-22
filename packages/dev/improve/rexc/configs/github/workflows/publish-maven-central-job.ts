@@ -15,6 +15,7 @@ import { workspaceSteps } from "#workspace-steps";
  */
 export const publishMavenCentralJob = {
   name: "Publish to Maven Central",
+  needs: "check-android-version",
   if: "github.event_name == 'push' && github.ref == 'refs/heads/production'",
   "runs-on": "ubuntu-24.04",
   "timeout-minutes": 45,

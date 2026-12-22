@@ -5,6 +5,7 @@
   "imports": {
     "#build-apple-job": "./build-apple-job.ts",
     "#build-codegen-job": "./build-codegen-job.ts",
+    "#check-android-version-job": "./check-android-version-job.ts",
     "#publish-crates-job": "./publish-crates-job.ts",
     "#publish-job": "./publish-job.ts",
     "#publish-maven-central-job": "./publish-maven-central-job.ts",

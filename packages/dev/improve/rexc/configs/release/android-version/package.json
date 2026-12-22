@@ -1,0 +1,22 @@
+{
+  "name": "@-/dev.improve.rexc.configs.release.android-version",
+  "version": "0.0.0",
+  "private": true,
+  "bin": {
+    "_check-android-version": "./_check-android-version.ts"
+  },
+  "type": "module",
+  "imports": {
+    "#check-android-version": "./check-android-version.ts",
+    "#check-android-version-command": "./check-android-version-command.ts"
+  },
+  "exports": {
+    ".": "./+.ts"
+  },
+  "dependencies": {
+    "@-/com.npmjs.citty-universal": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:"
+  }
+}

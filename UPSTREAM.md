@@ -133,7 +133,8 @@ The version is set in `gradle/libs.versions.toml` by the codemod (`packages/dev/
 `expo-modules-v2` and `compiler-plugin`, both `0.3.2-rexc.2` today. Bump both to the next `-rexc.N` for any release whose artifacts change, and `DEFAULT_MAVEN_VERSION`,
 `expo-modules-core-59.patch` and the docs with them. An app compiles `librexc-core` from the npm package but takes the
 Kotlin from Maven Central, and the Release workflow skips a version that is already there: 0.19.0 changed both sides
-without a bump, so its C++ registers natives the published Kotlin does not declare.
+without a bump, so its C++ registers natives the published Kotlin does not declare. The workflow now stops before publishing
+anything when that happens (`packages/dev/improve/rexc/configs/release/android-version`).
 
 `0.3.2-rexc.2` is published on Maven Central under `dev.improve.rexc`:
 

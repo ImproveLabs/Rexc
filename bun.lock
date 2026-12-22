@@ -84,6 +84,19 @@
         "codemod": "catalog:",
       },
     },
+    "packages/dev/improve/rexc/configs/release/android-version": {
+      "name": "@-/dev.improve.rexc.configs.release.android-version",
+      "version": "0.0.0",
+      "bin": {
+        "_check-android-version": "./_check-android-version.ts",
+      },
+      "dependencies": {
+        "@-/com.npmjs.citty-universal": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/bun": "catalog:",
+      },
+    },
   },
   "catalog": {
     "@codemod.com/jssg-types": "1.6.3",
@@ -113,6 +126,8 @@
     "@-/dev.improve.rexc.configs.patching.codemods.expo-modules-v2-android": ["@-/dev.improve.rexc.configs.patching.codemods.expo-modules-v2-android@workspace:packages/dev/improve/rexc/configs/patching/codemods/expo-modules-v2-android"],
 
     "@-/dev.improve.rexc.configs.patching.generator": ["@-/dev.improve.rexc.configs.patching.generator@workspace:packages/dev/improve/rexc/configs/patching/generator"],
+
+    "@-/dev.improve.rexc.configs.release.android-version": ["@-/dev.improve.rexc.configs.release.android-version@workspace:packages/dev/improve/rexc/configs/release/android-version"],
 
     "@babel/code-frame": ["@babel/code-frame@7.29.20", "", { "dependencies": { "@babel/helper-validator-identifier": "^7.29.20", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-ftjFDL2cqMzvvK/x59SijatQjZM4E3T3bPdE7SyLerjEKvoVwQ6KZHGNqadPM75GWCIWNf6oH5HhF+0zP1bVIA=="],
 

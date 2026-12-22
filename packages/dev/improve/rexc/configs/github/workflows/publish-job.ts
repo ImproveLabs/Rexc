@@ -14,7 +14,7 @@ import {
  */
 export const publishJob = {
   name: "Publish to npm",
-  needs: "stage",
+  needs: ["check-android-version", "stage"],
   if: "github.event_name == 'push' && github.ref == 'refs/heads/production'",
   "runs-on": "ubuntu-24.04",
   environment: "npm",

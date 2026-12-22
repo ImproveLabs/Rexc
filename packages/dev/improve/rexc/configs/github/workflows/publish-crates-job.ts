@@ -7,6 +7,7 @@ import { checkoutStep, requireCommitOnBranchStep, sh } from "wac-fest";
  */
 export const publishCratesJob = {
   name: "Publish to crates.io",
+  needs: "check-android-version",
   if: "github.event_name == 'push' && github.ref == 'refs/heads/production'",
   "runs-on": "ubuntu-24.04",
   "timeout-minutes": 30,
