@@ -3180,13 +3180,13 @@ index e8fce5c..d93a250 100644
 +    class Fit2D(val sized: Sized2D) : WrappedRecordsShadowed
 +}
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index f27cef0..75e1a9b 100644
+index f27cef0..ac8eb80 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -1,12 +1,12 @@
  [versions]
 -expo-modules-v2 = "0.3.2"
-+expo-modules-v2 = "0.3.2-rexc.3"
++expo-modules-v2 = "0.3.2-rexc.4"
  
  # expo-modules-v2-compiler-plugin keeps the version of the release that last changed it, so a
  # release that does not change it publishes none of its per-Kotlin builds (every file counts against
@@ -3194,7 +3194,7 @@ index f27cef0..75e1a9b 100644
  # output changes: the publish workflow fails a release whose plugin differs from what Central holds
  # under this version.
 -compiler-plugin = "0.3.2"
-+compiler-plugin = "0.3.2-rexc.3"
++compiler-plugin = "0.3.2-rexc.4"
  
  # https://github.com/expo/kolibri
  kolibri = "0.3.2"
