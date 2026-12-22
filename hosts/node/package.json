@@ -1,6 +1,6 @@
 {
   "name": "@improvelabs/rexc",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "private": true,
   "description": "Declare modules in Rust, generate Swift, Kotlin and TypeScript bindings, and autolink them in native apps. Includes the Bun and Node host.",
   "license": "MIT",
