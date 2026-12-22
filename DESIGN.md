@@ -225,6 +225,18 @@ mismatch, since a consumer compiles `librexc-core` from the AAR's C++ sources.
 - **A failed call.** When a closure call fails after its arguments were written, the handles they lent are deleted before
   the exception leaves Kotlin, on every path.
 
+### Apple: who ends an async closure's call
+
+- **Swift waits for Rust's future.** A call returns Rust's task to Swift, unless it completed at once. Whoever takes the
+  task's completion answers the call: the poll that finishes the future, or the cancel of the Swift task that awaits it.
+  The other then finds nothing to answer.
+- **A cancel only answers.** Swift runs a cancellation handler while it holds a lock of its own, so the app's code must
+  not run there. The future is dropped when Swift releases the task, once the call is answered. If another thread is
+  polling the future just then, that thread drops it. When the app's own executor runs the future (`set_spawner`), the
+  executor's task is woken too, and ends.
+- **Swift keeps no future alive.** Its reference to the task is weak until it cancels. A future that nothing can wake
+  again is dropped, and its call fails with `ERR_REXC_CANCELLED`.
+
 ### Apple: main-actor members
 
 Expo requires a `@MainActor` module function to be async and binds synchronous functions on the JavaScript thread, so
@@ -290,8 +302,8 @@ in arguments and payloads it is lent, and whoever reads it takes a reference of 
 the reader adopts it. So a buffer or a Rust closure in arguments that are only partly read, or refused, or read by
 several subscribers, is neither leaked nor released twice. The async form of a synchronous `@MainActor` member keeps what
 its arguments lend until the main queue has run it. On Android, Kotlin reads a `RexcBuffer` only from a parameter of its
-own: a member that takes one inside another value doesn't compile, and one a closure returns is refused with
-`ERR_REXC_BUFFER_POSITION`, naming the member.
+own. A member that takes one inside another value doesn't compile, and neither does the declaration of a closure that
+returns one (`REXC0209`). Code generated before Rexc refused that gets `ERR_REXC_BUFFER_POSITION`, naming the member.
 
 On Android a generated view's per-field access goes through `ByteBuffer`, which costs more than a bulk copy once a
 frame touches many fields of a record, hence the snapshot mode (`snapshot()`, `load()`, `commit()`), with phase checks
@@ -440,5 +452,4 @@ Rexc makes the two platforms look the same where they are the same, and does not
 - On Android, `legacyAppContext` is React-only for modules on Rexc's context: use `androidContext` and
   `currentActivity`.
 - On Android with minSdk below 29, C++ `thread_local`s go through emulated TLS.
-- A `Promise`-returning Kotlin lambda cannot be cancelled, because Expo's `Promise` has no cancel. On Apple, cancelling
-  the Swift task does not cancel a Rust future it awaits, so the call and what it holds stay until that future ends.
+- A `Promise`-returning Kotlin lambda cannot be cancelled, because Expo's `Promise` has no cancel.

@@ -8,7 +8,7 @@ import RexcNodeAPI
 @RexcSpec(
   name: "Leaks",
   implementation: Leaks.self,
-  fingerprints: ["pass": "42cba56ba4928d13", "refuse": "0004750b894facb2", "refuseDirect": "a25f3268d93d54b0", "refuseLater": "d25a531bb0e8825a", "onMain": "e8100713dd52ba69", "onMainDirect": "3b6bb326636f63f0", "send": "321f7c4288706a27", "run": "07ff779e4323644d", "frame": "d86c0af0b398153b"],
+  fingerprints: ["pass": "42cba56ba4928d13", "refuse": "0004750b894facb2", "refuseDirect": "a25f3268d93d54b0", "refuseLater": "d25a531bb0e8825a", "onMain": "e8100713dd52ba69", "onMainDirect": "3b6bb326636f63f0", "send": "321f7c4288706a27", "run": "07ff779e4323644d", "runCancelled": "21ef51c9c3feb9c7", "frame": "d86c0af0b398153b"],
   events: ["frame"],
   observed: [],
   rs: [],
@@ -24,5 +24,6 @@ nonisolated public protocol LeaksSpec: RexcModuleSpec {
   @MainActor func onMainDirect(buffer: RexcBuffer) throws -> Int
   func send(times: Int) throws
   func run(text: String, hook: @escaping @Sendable (String) async throws -> String) async throws -> String
+  func runCancelled(after: Int, hook: @escaping @Sendable (String) async throws -> String) async throws -> String
   func frame(_ payload: RexcBuffer)
 }

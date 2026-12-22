@@ -5,7 +5,7 @@
 //! as often as it likes and for as long as it keeps it. Dropping the `Closure` revokes it: Swift's later calls get
 //! the error `ERR_REXC_CLOSURE_DROPPED` and the closure is never called again, while the memory stays valid until
 //! Swift lets go. A panic in the closure becomes the error `ERR_REXC_PANIC`.
-use super::{CompleteFn, RexcBuf, REXC_DECODE_ERROR, REXC_ERROR, REXC_OK};
+use super::{CompleteFn, RexcBuf, REXC_CANCELLED, REXC_DECODE_ERROR, REXC_ERROR, REXC_OK};
 use crate::closure::{AsyncCallable, BoxFuture, Callable};
 use crate::codec::{Encode, Reader, Writer};
 use crate::{Args, Error, ErrorKind, Result};
@@ -15,14 +15,15 @@ use std::marker::PhantomData;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::pin::Pin;
 use std::sync::atomic::{fence, AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::task::{Context, Poll, Wake, Waker};
 
 /// The status of a call to a closure that its Rust owner dropped.
 pub const REXC_DROPPED: i32 = 4;
 
 type CallFn = extern "C" fn(*mut c_void, *const u8, usize, *mut RexcBuf) -> i32;
-type AsyncFn = extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, CompleteFn);
+type AsyncFn = extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, CompleteFn) -> *mut c_void;
+type TaskFn = extern "C" fn(*mut c_void, i32);
 type DropFn = extern "C" fn(*mut c_void);
 type RetainFn = extern "C" fn(*mut c_void);
 type SlotsFn = extern "C" fn(*mut c_void, *const i64, *mut i64, *mut RexcBuf) -> i32;
@@ -417,15 +418,15 @@ impl<A: Args, R: Encode + Send + 'static, F: AsyncCallable<A, R>> AsyncSlot<A, R
         (self as *const Self as usize as u64).encode(writer);
         (call_async::<A, R, F> as AsyncFn as usize as u64).encode(writer);
         (release::<ClosureSlot<F>> as DropFn as usize as u64).encode(writer);
-        // No slot function: Swift calls an async closure with encoded arguments.
-        0u64.encode(writer);
+        // In the place of a sync closure's slot function: Swift calls an async closure with encoded arguments.
+        (end_task::<R> as TaskFn as usize as u64).encode(writer);
         (retain::<ClosureSlot<F>> as RetainFn as usize as u64).encode(writer);
     }
 }
 
-/// An async Rust closure for a closure parameter `(A...) async throws -> R` of a Swift member. Rust polls the future
-/// inline first; if pending, it runs on the spawner (`set_spawner`) if set, otherwise with an executor-free wake
-/// task. Cancelling the Swift task doesn't cancel the future.
+/// An async Rust closure for a closure parameter `(A...) async throws -> R` of a Swift member. Its future runs on the
+/// spawner if one is set (`set_spawner`). Else it is first polled inline, then by whoever wakes it. Cancelling the
+/// Swift task that awaits it drops the future, and the call throws `CancellationError`.
 pub struct AsyncClosure<A, R> {
     slot: Arc<dyn AsyncSlot<A, R>>,
     _types: PhantomData<fn(A) -> R>,
@@ -528,55 +529,198 @@ impl Drop for Completion {
     }
 }
 
+/// One call of an async closure. Whoever takes `completion` answers the call, so it is answered once, whichever of its
+/// last poll and a cancel comes first.
 struct AsyncTask<R> {
     future: Mutex<Option<BoxFuture<R>>>,
+    /// A wake or a cancel arrived that no holder of `future` has seen yet.
     notified: AtomicBool,
+    cancelled: AtomicBool,
     completion: Mutex<Option<Completion>>,
+    /// The waker of the app's own task that polls this one, when there is a spawner. Only the future holds it: an
+    /// executor can free a task whose last waker is gone, and that answers a call which nothing can finish.
+    relay: Mutex<Weak<Relay>>,
+}
+
+/// The waker that a spawned [`AsyncTask`] gives its future.
+struct Relay(Waker);
+
+impl Wake for Relay {
+    fn wake(self: Arc<Self>) {
+        self.0.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.wake_by_ref();
+    }
+}
+
+/// What one look at an [`AsyncTask`]'s future came to. A future that is done comes out of the task here, and is dropped
+/// after the lock is released: until then it holds its waker, which can hold the task.
+enum Step<R> {
+    Pending,
+    Over(Option<BoxFuture<R>>),
+    Ready(Option<BoxFuture<R>>, std::thread::Result<Result<R>>),
+}
+
+/// Drops a future where a panic of its own must not go further.
+fn discard<R>(future: Option<BoxFuture<R>>) {
+    let _ = catch_unwind(AssertUnwindSafe(|| drop(future)));
 }
 
 impl<R: Encode + Send + 'static> AsyncTask<R> {
-    fn run(self: &Arc<Self>) {
+    fn new(future: BoxFuture<R>, completion: Completion) -> Arc<Self> {
+        Arc::new(AsyncTask {
+            future: Mutex::new(Some(future)),
+            notified: AtomicBool::new(false),
+            cancelled: AtomicBool::new(false),
+            completion: Mutex::new(Some(completion)),
+            relay: Mutex::new(Weak::new()),
+        })
+    }
+
+    /// Polls until the future is pending with no wake left unseen, ready or cancelled, and returns whether the task is
+    /// over. Only one thread holds the future at a time: a wake or a cancel that finds it held leaves a note, and the
+    /// holder looks again once it let go.
+    fn run(&self, waker: impl Fn() -> Waker) -> bool {
         self.notified.store(true, Ordering::Release);
-        // Either the `try_lock` below sees the future free, or the thread polling it sees this notice after it lets go:
-        // the two fences order each side's write before its read of the other's.
-        fence(Ordering::SeqCst);
         loop {
-            let Ok(mut slot) = self.future.try_lock() else { return };
-            if !self.notified.swap(false, Ordering::AcqRel) {
-                return;
-            }
-            let Some(future) = slot.as_mut() else { return };
-            let waker = Waker::from(self.clone());
-            let polled = catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(&mut Context::from_waker(&waker))));
-            let output = match polled {
-                Ok(Poll::Pending) => {
-                    drop(slot);
-                    fence(Ordering::SeqCst);
-                    if self.notified.load(Ordering::Acquire) {
-                        continue;
-                    }
-                    return;
-                }
-                Ok(Poll::Ready(output)) => Ok(output),
-                Err(payload) => Err(payload),
-            };
-            *slot = None;
+            // Pairs with the fence below: either the holder sees the note, or this sees the lock free.
+            fence(Ordering::SeqCst);
+            let Ok(mut slot) = self.future.try_lock() else { return false };
+            let step = self.step(&mut slot, &waker);
             drop(slot);
-            if let Some(completion) = self.completion.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                finish_outcome(completion, output);
+            match step {
+                Step::Pending => {}
+                Step::Over(future) => {
+                    // Found before the future goes, which can be the last to hold it. The spawner's task then ends.
+                    let relay = self.relay().upgrade();
+                    discard(future);
+                    if let Some(relay) = relay {
+                        relay.0.wake_by_ref();
+                    }
+                    return true;
+                }
+                Step::Ready(future, output) => {
+                    discard(future);
+                    if let Some(completion) = self.take_completion() {
+                        finish_outcome(completion, output);
+                    }
+                    return true;
+                }
             }
-            return;
+            fence(Ordering::SeqCst);
+            if !self.notified.load(Ordering::Acquire) {
+                return false;
+            }
         }
+    }
+
+    /// Handles the note left for the holder of `slot`: takes the future out if the call was cancelled, else polls it.
+    fn step(&self, slot: &mut Option<BoxFuture<R>>, waker: &impl Fn() -> Waker) -> Step<R> {
+        if !self.notified.swap(false, Ordering::AcqRel) {
+            return Step::Pending;
+        }
+        if self.cancelled.load(Ordering::Acquire) {
+            return Step::Over(slot.take());
+        }
+        let Some(future) = slot.as_mut() else { return Step::Over(None) };
+        match catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(&mut Context::from_waker(&waker())))) {
+            Ok(Poll::Pending) => Step::Pending,
+            Ok(Poll::Ready(output)) => Step::Ready(slot.take(), Ok(output)),
+            Err(panic) => Step::Ready(slot.take(), Err(panic)),
+        }
+    }
+
+    fn relay(&self) -> std::sync::MutexGuard<'_, Weak<Relay>> {
+        self.relay.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Never answer a call with the lock held: Swift can hold its own lock as it cancels, and answering takes that one.
+    fn take_completion(&self) -> Option<Completion> {
+        self.completion.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    /// Answers the call as cancelled, unless it was answered. Swift calls this from a cancellation handler, where it
+    /// can hold its own locks, so the future, whose drop is the app's code, is left to [`AsyncTask::release`].
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        if let Some(completion) = self.take_completion() {
+            let error = Error::cancelled("the Swift task waiting for it was cancelled");
+            finish_error(completion, REXC_CANCELLED, &error.code, &error.message);
+        }
+    }
+
+    /// Swift is done with a call it cancelled: drops the future, or leaves that to the thread polling it now.
+    fn release(&self) {
+        self.run(|| unreachable!("a cancelled future is not polled"));
     }
 }
 
 impl<R: Encode + Send + 'static> Wake for AsyncTask<R> {
     fn wake(self: Arc<Self>) {
-        self.run();
+        self.wake_by_ref();
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        self.run();
+        self.run(|| Waker::from(self.clone()));
+    }
+}
+
+/// An [`AsyncTask`] as the task that the app's spawner runs. It alone keeps the call's task: a spawner that drops it
+/// unfinished has the call answered as cancelled.
+struct Spawned<R>(Arc<AsyncTask<R>>);
+
+impl<R: Encode + Send + 'static> Future for Spawned<R> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let relay = {
+            let mut last = self.0.relay();
+            match last.upgrade() {
+                Some(relay) if relay.0.will_wake(cx.waker()) => relay,
+                _ => {
+                    let relay = Arc::new(Relay(cx.waker().clone()));
+                    *last = Arc::downgrade(&relay);
+                    relay
+                }
+            }
+        };
+        let over = self.0.run(|| Waker::from(relay.clone()));
+        // A cancel that holds the future right now, so that this look didn't get it, drops the future itself. The fence
+        // makes the flag it set before that visible here.
+        fence(Ordering::SeqCst);
+        if over || self.0.cancelled.load(Ordering::Acquire) {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    }
+}
+
+/// What Swift does with the task that [`call_async`] returned (rexc_apple.h, `rexc_closure_task_fn`).
+const TASK_CANCEL: i32 = 1;
+
+/// Swift's reference to a task is weak, so it doesn't keep a task alive that nothing else can finish. A cancel makes it
+/// strong: the future is then dropped by the release at the earliest, never inside Swift's cancellation handler.
+extern "C" fn end_task<R: Encode + Send + 'static>(task: *mut c_void, action: i32) {
+    let weak = std::mem::ManuallyDrop::new(unsafe { Weak::from_raw(task as *const AsyncTask<R>) });
+    let Some(task) = weak.upgrade() else {
+        if action != TASK_CANCEL {
+            drop(std::mem::ManuallyDrop::into_inner(weak));
+        }
+        return;
+    };
+    if action == TASK_CANCEL {
+        task.cancel();
+        std::mem::forget(task);
+        return;
+    }
+    drop(std::mem::ManuallyDrop::into_inner(weak));
+    if task.cancelled.load(Ordering::Acquire) {
+        // The cancel's own reference.
+        unsafe { Arc::decrement_strong_count(Arc::as_ptr(&task)) };
+        task.release();
     }
 }
 
@@ -586,58 +730,42 @@ extern "C" fn call_async<A: Args, R: Encode + Send + 'static, F: AsyncCallable<A
     len: usize,
     complete_context: *mut c_void,
     complete: CompleteFn,
-) {
+) -> *mut c_void {
+    let over = std::ptr::null_mut();
     let slot = unsafe { &*(context as *const ClosureSlot<F>) };
     let completion = Completion { context: complete_context as usize, complete };
     let Some(_guard) = slot.enter() else {
-        return finish_error(completion, REXC_DROPPED, "ERR_REXC_CLOSURE_DROPPED", "the Rust closure was dropped by its owner");
+        finish_error(completion, REXC_DROPPED, "ERR_REXC_CLOSURE_DROPPED", "the Rust closure was dropped by its owner");
+        return over;
     };
     let input = if args.is_null() || len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, len) } };
     let arguments = match catch_unwind(AssertUnwindSafe(|| A::decode_args(&mut Reader::of_lent(input)))) {
         Ok(Ok(arguments)) => arguments,
         Ok(Err(error)) => {
-            return finish_error(completion, REXC_DECODE_ERROR, &error.code, &error.message);
+            finish_error(completion, REXC_DECODE_ERROR, &error.code, &error.message);
+            return over;
         }
         Err(payload) => {
-            return finish_outcome::<R>(completion, Err(payload));
+            finish_outcome::<R>(completion, Err(payload));
+            return over;
         }
     };
     // Creating the future runs the closure up to its first await: a panic there is reported too.
     let future = match catch_unwind(AssertUnwindSafe(|| slot.func.call_async(arguments))) {
         Ok(future) => future,
         Err(payload) => {
-            return finish_outcome::<R>(completion, Err(payload));
+            finish_outcome::<R>(completion, Err(payload));
+            return over;
         }
     };
-    let boxed: BoxFuture<R> = Box::pin(future);
+    let task = AsyncTask::new(Box::pin(future), completion);
+    let swifts = Arc::downgrade(&task);
     if let Some(spawner) = SPAWNER.get() {
-        spawner(Box::pin(async move {
-            let output = CatchUnwind(boxed).await;
-            finish_outcome(completion, output);
-        }));
-    } else {
-        let task = Arc::new(AsyncTask {
-            future: Mutex::new(Some(boxed)),
-            notified: AtomicBool::new(false),
-            completion: Mutex::new(Some(completion)),
-        });
-        task.run();
+        spawner(Box::pin(Spawned(task)));
+    } else if task.run(|| Waker::from(task.clone())) {
+        return over;
     }
-}
-
-/// Polls a future, turning a panic into the error of `outcome`.
-struct CatchUnwind<O>(Pin<Box<dyn Future<Output = O> + Send>>);
-
-impl<O> Future for CatchUnwind<O> {
-    type Output = std::thread::Result<O>;
-
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        match catch_unwind(AssertUnwindSafe(|| self.0.as_mut().poll(cx))) {
-            Ok(Poll::Pending) => Poll::Pending,
-            Ok(Poll::Ready(value)) => Poll::Ready(Ok(value)),
-            Err(payload) => Poll::Ready(Err(payload)),
-        }
-    }
+    swifts.into_raw() as *mut c_void
 }
 
 /// A task that runs an async closure's future to completion.
@@ -678,6 +806,201 @@ mod tests {
         let answers = (AtomicUsize::new(0), AtomicI32::new(REXC_ERROR));
         call(&ClosureSlot::new(|x: i32| std::future::ready(Ok(x))), &answers);
         assert_eq!((answers.0.load(Ordering::SeqCst), answers.1.load(Ordering::SeqCst)), (1, REXC_OK));
+    }
+
+    /// What Swift got as the answers to one call: how many, and the last one's status.
+    #[derive(Default)]
+    struct Answers(AtomicUsize, std::sync::atomic::AtomicI32);
+
+    impl Answers {
+        extern "C" fn complete(context: *mut c_void, status: i32, _: *const u8, _: usize) {
+            let answers = unsafe { &*(context as *const Answers) };
+            answers.1.store(status, Ordering::SeqCst);
+            answers.0.fetch_add(1, Ordering::SeqCst);
+        }
+
+        fn completion(&self) -> Completion {
+            Completion { context: self as *const Answers as usize, complete: Answers::complete }
+        }
+
+        fn get(&self) -> (usize, i32) {
+            (self.0.load(Ordering::SeqCst), self.1.load(Ordering::SeqCst))
+        }
+    }
+
+    /// A future that is ready once its flag is set, and keeps its waker as a timer does. `Arc::strong_count` tells
+    /// whether it still lives.
+    struct Gate(Arc<(AtomicBool, Mutex<Option<Waker>>)>);
+
+    impl Future for Gate {
+        type Output = Result<i32>;
+
+        fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<i32>> {
+            *self.0 .1.lock().unwrap() = Some(cx.waker().clone());
+            if self.0 .0.load(Ordering::SeqCst) {
+                Poll::Ready(Ok(1))
+            } else {
+                Poll::Pending
+            }
+        }
+    }
+
+    const RELEASE: i32 = 0;
+
+    #[test]
+    fn a_cancel_answers_the_call_and_the_release_drops_its_future() {
+        let gate = Arc::new((AtomicBool::new(false), Mutex::new(None)));
+        let answers = Answers::default();
+        let task = AsyncTask::new(Box::pin(Gate(gate.clone())), answers.completion());
+        assert!(!task.run(|| Waker::from(task.clone())));
+        let swifts = Arc::downgrade(&task).into_raw() as *mut c_void;
+        // Only the future's waker holds the task now.
+        drop(task);
+
+        end_task::<i32>(swifts, TASK_CANCEL);
+        assert_eq!(answers.get(), (1, REXC_CANCELLED));
+        assert_eq!(Arc::strong_count(&gate), 2, "the future was dropped inside the cancellation handler");
+        end_task::<i32>(swifts, RELEASE);
+        assert_eq!(Arc::strong_count(&gate), 1, "the future of a cancelled call lives on");
+
+        // The timer fires after all: nothing is left for it to wake.
+        gate.0.store(true, Ordering::SeqCst);
+        let waker = gate.1.lock().unwrap().take();
+        waker.unwrap().wake();
+        assert_eq!(answers.get(), (1, REXC_CANCELLED));
+    }
+
+    #[test]
+    fn a_future_that_lost_its_waker_after_the_cancel_is_dropped_by_the_release() {
+        let gate = Arc::new((AtomicBool::new(false), Mutex::new(None)));
+        let answers = Answers::default();
+        let task = AsyncTask::new(Box::pin(Gate(gate.clone())), answers.completion());
+        assert!(!task.run(|| Waker::from(task.clone())));
+        let swifts = Arc::downgrade(&task).into_raw() as *mut c_void;
+        end_task::<i32>(swifts, TASK_CANCEL);
+        drop(task);
+        gate.1.lock().unwrap().take();
+        assert_eq!(Arc::strong_count(&gate), 2);
+        end_task::<i32>(swifts, RELEASE);
+        assert_eq!(Arc::strong_count(&gate), 1);
+        assert_eq!(answers.get().0, 1);
+    }
+
+    /// The waker of a spawner's task: counts its wakes.
+    struct Executor(AtomicUsize);
+
+    impl Wake for Executor {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn a_cancel_ends_the_task_of_a_spawner() {
+        let gate = Arc::new((AtomicBool::new(false), Mutex::new(None)));
+        let answers = Answers::default();
+        let task = AsyncTask::new(Box::pin(Gate(gate.clone())), answers.completion());
+        let swifts = Arc::downgrade(&task).into_raw() as *mut c_void;
+        let mut spawned = Box::pin(Spawned(task));
+        let executor = Arc::new(Executor(AtomicUsize::new(0)));
+        let waker = Waker::from(executor.clone());
+        let mut cx = Context::from_waker(&waker);
+        assert!(spawned.as_mut().poll(&mut cx).is_pending());
+        assert!(spawned.as_mut().poll(&mut cx).is_pending());
+
+        end_task::<i32>(swifts, TASK_CANCEL);
+        end_task::<i32>(swifts, RELEASE);
+        assert_eq!((answers.get(), Arc::strong_count(&gate)), ((1, REXC_CANCELLED), 1));
+        assert_eq!(executor.0.load(Ordering::SeqCst), 1, "the spawner doesn't learn that its task is over");
+        assert!(spawned.as_mut().poll(&mut cx).is_ready());
+        drop(spawned);
+        gate.1.lock().unwrap().take();
+        drop(waker);
+        assert_eq!(Arc::strong_count(&executor), 1, "something keeps the spawner's waker");
+    }
+
+    #[test]
+    fn a_spawned_task_does_not_keep_its_own_waker() {
+        let answers = Answers::default();
+        let task = AsyncTask::<i32>::new(Box::pin(std::future::pending()), answers.completion());
+        let mut spawned = Box::pin(Spawned(task));
+        let executor = Arc::new(Executor(AtomicUsize::new(0)));
+        let waker = Waker::from(executor.clone());
+        assert!(spawned.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
+        drop(waker);
+        assert_eq!(Arc::strong_count(&executor), 1, "an executor can't see that nothing will wake this task");
+        drop(spawned);
+        assert_eq!(answers.get(), (1, REXC_ERROR));
+    }
+
+    #[test]
+    fn a_call_polled_woken_and_cancelled_at_once_is_answered_once_and_leaves_nothing() {
+        const ROUNDS: usize = 20_000;
+        type Shared = (Arc<(AtomicBool, Mutex<Option<Waker>>)>, usize);
+        for spawned in [false, true] {
+            let turn = std::sync::Barrier::new(3);
+            let shared: Mutex<Option<Shared>> = Mutex::new(None);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    for _ in 0..ROUNDS {
+                        turn.wait();
+                        let gate = shared.lock().unwrap().as_ref().unwrap().0.clone();
+                        gate.0.store(true, Ordering::SeqCst);
+                        let waker = gate.1.lock().unwrap().take();
+                        if let Some(waker) = waker {
+                            waker.wake();
+                        }
+                        drop(gate);
+                        turn.wait();
+                    }
+                });
+                scope.spawn(|| {
+                    for _ in 0..ROUNDS {
+                        turn.wait();
+                        let swifts = shared.lock().unwrap().as_ref().unwrap().1;
+                        end_task::<i32>(swifts as *mut c_void, TASK_CANCEL);
+                        end_task::<i32>(swifts as *mut c_void, RELEASE);
+                        turn.wait();
+                    }
+                });
+                for round in 0..ROUNDS {
+                    let gate = Arc::new((AtomicBool::new(false), Mutex::new(None)));
+                    let answers = Answers::default();
+                    let task = AsyncTask::new(Box::pin(Gate(gate.clone())), answers.completion());
+                    let swifts = Arc::downgrade(&task).into_raw() as usize;
+                    let executor = Arc::new(Executor(AtomicUsize::new(0)));
+                    *shared.lock().unwrap() = Some((gate.clone(), swifts));
+                    turn.wait();
+                    let mut stuck = false;
+                    if spawned {
+                        let waker = Waker::from(executor.clone());
+                        let mut task = Box::pin(Spawned(task));
+                        let mut wakes = 0;
+                        let mut over = task.as_mut().poll(&mut Context::from_waker(&waker)).is_ready();
+                        turn.wait();
+                        // What an executor does: it polls once more for the wakes since the last poll.
+                        while !over && executor.0.load(Ordering::SeqCst) != wakes {
+                            wakes = executor.0.load(Ordering::SeqCst);
+                            over = task.as_mut().poll(&mut Context::from_waker(&waker)).is_ready();
+                        }
+                        stuck = !over;
+                    } else {
+                        task.run(|| Waker::from(task.clone()));
+                        drop(task);
+                        turn.wait();
+                    }
+                    *shared.lock().unwrap() = None;
+                    // A last poll that found the gate open left its waker there, as a timer that fired doesn't.
+                    gate.1.lock().unwrap().take();
+                    let left = (answers.get().0, Arc::strong_count(&gate), Arc::strong_count(&executor), stuck);
+                    if left != (1, 1, 1, false) {
+                        // The other threads wait at the barrier for good if this one unwinds.
+                        eprintln!("round {round}, spawned {spawned}: (answers, gate, executor, stuck) = {left:?}");
+                        std::process::exit(1);
+                    }
+                }
+            });
+        }
     }
 
     #[test]

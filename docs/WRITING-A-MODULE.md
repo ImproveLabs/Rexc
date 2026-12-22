@@ -474,8 +474,11 @@ let result = rexc::block_on(callbacks.map_async("hi", &later))?;
   that hands a module a closure for good compiles and runs the same on a Mac against its mock. On web, dropping an
   `AsyncClosure` releases it like a `Closure`: a call already running still settles its promise, and a later one fails.
   `detach()` leaves it to JavaScript, which frees it by releasing its id.
-- On Apple, an async closure's future runs on a spawner (`rexc::apple::set_spawner`; the default is a thread per
-  call). On Android it is polled once inline and then by whichever thread wakes it.
+- An async closure's future is polled once inline and then by whichever thread wakes it. On Apple,
+  `rexc::apple::set_spawner` runs these futures on an executor of the app's instead.
+- Cancelling the Swift task or the Kotlin coroutine that awaits an async closure drops the closure's future. The call
+  throws `CancellationError` in Swift and `CancellationException` in Kotlin. In a task or coroutine that is already
+  cancelled, the closure isn't called, so don't rely on one for cleanup there.
 - In a Swift Spec a closure parameter is `@escaping @Sendable` and `throws`. Optional closures, closures inside other
   types, and returned closures are errors in the Rust declaration.
 - **Arity.** A closure takes at most 8 arguments (`rexc::MAX_CLOSURE_ARGUMENTS`), and a member at most 8 (Expo's
@@ -689,9 +692,9 @@ Rules:
 - **Where.** A `RexcBuffer` is a member's parameter or result, on its own; an `async`/`suspend` member
   may return one too (`suspend fun frameLater(): RexcBuffer`, `func frameLater() async -> RexcBuffer`), and Rust gets
   it as an `AsyncCall<RexcBuffer>`. Rexc takes Rust's reference as the call completes, so a call that completes and is
-  dropped unawaited frees nothing early and leaks nothing. Not inside a record, list or map, a closure or a Kotlin
-  `Promise` result: to hand one over later, use `suspend`. Kotlin refuses one a closure returns with
-  `ERR_REXC_BUFFER_POSITION`, naming the member.
+  dropped unawaited frees nothing early and leaks nothing. Not inside a record, list or map, or a Kotlin `Promise`
+  result: to hand one over later, use `suspend`. A closure may take one. It may return one only to Swift: a member with
+  such a closure needs `#[rexc(apple)]`, else its declaration doesn't compile (`REXC0209`).
 - **Drift.** The first view records the layout's canonical text in the buffer; a later view with another layout
   fails with `ERR_REXC_LAYOUT_DRIFT`, naming the field.
 - **A view per call is cheap.** Keep a view while you use the buffer when you can, but making one each frame is fine:

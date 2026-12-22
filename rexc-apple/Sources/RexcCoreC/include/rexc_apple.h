@@ -29,7 +29,8 @@ enum {
 /// The version of `rexc_vtable` (REXC.md, Appendix B).
 /// 3: buffers and Rust closures among a call's arguments, a closure's arguments and an event's payload are lent, as
 /// platform objects are; a closure carries its retain function.
-#define REXC_VTABLE_ABI_VERSION 3
+/// 4: a call of an async Rust closure returns its task, which Swift can cancel.
+#define REXC_VTABLE_ABI_VERSION 4
 
 /// What a `rexc_member` is.
 enum {
@@ -93,8 +94,17 @@ typedef int32_t (*rexc_closure_call_fn)(void *ctx, const uint8_t *args, size_t l
 /// an integer or Bool as its value, a Float or Double as its IEEE bits, zero-extended. On REXC_OK `*result` is the
 /// result in the same form (0 for Void); otherwise `error` is the code and message, allocated with malloc.
 typedef int32_t (*rexc_closure_slots_fn)(void *ctx, const int64_t *slots, int64_t *result, rexc_buf *error);
-/// An async Rust closure: Rust runs the future and calls `complete(complete_ctx, status, ptr, len)` once.
-typedef void (*rexc_closure_async_fn)(void *ctx, const uint8_t *args, size_t len, void *complete_ctx, rexc_complete_fn complete);
+/// An async Rust closure: Rust runs the future and calls `complete(complete_ctx, status, ptr, len)` once. Returns the
+/// call's task for a `rexc_closure_task_fn`, or NULL when it completed at once.
+typedef void *(*rexc_closure_async_fn)(void *ctx, const uint8_t *args, size_t len, void *complete_ctx, rexc_complete_fn complete);
+/// What Swift does with the task of an async closure's call, through the function the closure carries for it. A cancel,
+/// at most one and before the release, completes the call with REXC_CANCELLED unless it completed already. Every task is
+/// released once, after its call completed, and that drops the future of a cancelled call.
+enum {
+  REXC_TASK_RELEASE = 0,
+  REXC_TASK_CANCEL = 1,
+};
+typedef void (*rexc_closure_task_fn)(void *task, int32_t action);
 
 /// Thread-local inline-completion marker used by `_rexcStartAsync` / `_rexcStartAsyncOnMain` to skip allocating
 /// `RexcTaskHandle` when `Task.immediate` completes synchronously on the caller's thread.

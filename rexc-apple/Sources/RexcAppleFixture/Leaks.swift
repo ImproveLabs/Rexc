@@ -47,4 +47,19 @@ public final class Leaks: LeaksSpec {
   public func run(text: String, hook: @escaping @Sendable (String) async throws -> String) async throws -> String {
     try await hook(text)
   }
+
+  /// Calls `hook` in a task of its own and cancels that `after` microseconds. Returns the hook's result, or
+  /// "cancelled" if the call threw `CancellationError`.
+  public func runCancelled(after: Int, hook: @escaping @Sendable (String) async throws -> String) async throws -> String {
+    let call = Task { try await hook("x") }
+    if after > 0 {
+      try await Task.sleep(for: .microseconds(after))
+    }
+    call.cancel()
+    do {
+      return try await call.value
+    } catch is CancellationError {
+      return "cancelled"
+    }
+  }
 }

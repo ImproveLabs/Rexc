@@ -132,6 +132,109 @@ fn checks() {
             assert_eq!(block_on(module.run("x", &hook)).unwrap_err().code, "ERR_REXC_CANCELLED");
         }
     });
+
+    // Dropping the call cancels the Swift task, which cancels the closure's future in turn.
+    leaves_nothing("futures of dropped calls", |owned| {
+        for _ in 0..TIMES {
+            let gate = Arc::new(Gate::default());
+            let hook = gate.hook(owned);
+            let call = module.run("x", &hook);
+            gate.wait_until_polled();
+            drop(call);
+        }
+    });
+
+    leaves_nothing("a cancelled task", |owned| {
+        // Cancelled before the closure is called, or while its future waits: nothing ever opens the gate.
+        let mut polled = 0;
+        for after in [0, 0, 0, 20_000, 20_000, 20_000] {
+            let gate = Arc::new(Gate::default());
+            let hook = gate.hook(owned);
+            assert_eq!(block_on(module.run_cancelled(after, &hook)).unwrap(), "cancelled");
+            polled += usize::from(gate.state.lock().unwrap().polled);
+        }
+        assert!(polled >= 3, "a call was cancelled before it began each time");
+
+        // A closure that takes no notice: the result it had ready before the cancel stands.
+        let ready = AsyncClosure::new(|text: String| async move { Ok(text) });
+        assert_eq!(block_on(module.run_cancelled(20_000, &ready)).unwrap(), "x");
+    });
+
+    leaves_nothing("a cancel that meets the result", |owned| {
+        let (mut cancelled, mut finished) = (0, 0);
+        for round in 0..TIMES * 5 {
+            let gate = Arc::new(Gate::default());
+            let hook = gate.hook(owned);
+            let opener = std::thread::spawn({
+                let gate = gate.clone();
+                move || {
+                    std::thread::sleep(std::time::Duration::from_micros(50 + round as u64 % 100));
+                    gate.open();
+                }
+            });
+            match &*block_on(module.run_cancelled(100, &hook)).unwrap() {
+                "cancelled" => cancelled += 1,
+                "open" => finished += 1,
+                other => panic!("{other}"),
+            }
+            opener.join().unwrap();
+        }
+        println!("{cancelled} calls were cancelled and {finished} finished first");
+    });
+}
+
+/// What a closure's future waits for, until `open`: it keeps the future's waker, as a socket or a timer does.
+#[derive(Default)]
+struct Gate {
+    state: Mutex<GateState>,
+}
+
+#[derive(Default)]
+struct GateState {
+    open: bool,
+    polled: bool,
+    waker: Option<std::task::Waker>,
+}
+
+impl Gate {
+    /// A closure whose future owns `owned` while it waits for the gate.
+    fn hook(self: &Arc<Self>, owned: &Owned) -> AsyncClosure<(String,), String> {
+        let (gate, owned) = (self.clone(), owned.clone());
+        AsyncClosure::new(move |_: String| {
+            let (gate, owned) = (gate.clone(), owned.clone());
+            async move {
+                let _owned = owned;
+                std::future::poll_fn(|cx| {
+                    let mut state = gate.state.lock().unwrap();
+                    state.polled = true;
+                    state.waker = Some(cx.waker().clone());
+                    if state.open {
+                        std::task::Poll::Ready(())
+                    } else {
+                        std::task::Poll::Pending
+                    }
+                })
+                .await;
+                Ok("open".to_string())
+            }
+        })
+    }
+
+    fn wait_until_polled(&self) {
+        while !self.state.lock().unwrap().polled {
+            std::thread::yield_now();
+        }
+    }
+
+    fn open(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.open = true;
+        let waker = state.waker.take();
+        drop(state);
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
 }
 
 fn main() {

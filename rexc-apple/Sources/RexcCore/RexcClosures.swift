@@ -1,4 +1,6 @@
 import Foundation
+import RexcCoreC
+import Synchronization
 
 // MARK: - Rust closures
 
@@ -8,8 +10,9 @@ import Foundation
 /// (`Callback` dropped), and then a call fails with `RexcRustError` (`ERR_REXC_CLOSURE_DROPPED`) instead of crashing.
 ///
 /// In the arguments it is five little-endian u64: the context, the call function (sync or async, by the parameter's
-/// type), the drop function, the slot function (0 for an async closure), which takes primitives as they are, and the
-/// retain function. A call lends the closure, so this takes a reference of its own.
+/// type), the drop function, the slot function, which takes primitives as they are (for an async closure the function
+/// that cancels and releases its calls instead), and the retain function. A call lends the closure, so this takes a
+/// reference of its own.
 public final class RexcRustFunction: RexcDecodable, @unchecked Sendable {
   @usableFromInline let context: UnsafeMutableRawPointer?
   @usableFromInline let function: UnsafeRawPointer?
@@ -130,22 +133,66 @@ public final class RexcRustFunction: RexcDecodable, @unchecked Sendable {
   }
 
   /// Calls an async Rust closure: Rust runs its future, and the call resumes when it completes. Cancelling the Swift
-  /// task doesn't cancel the Rust future: the call still waits for it.
+  /// task drops the future, and the call throws `CancellationError`. In a task that is already cancelled the closure
+  /// isn't called at all.
   public func callAsync<each A: RexcEncodable, R: RexcDecodable & Sendable>(_ arguments: repeat each A) async throws -> R {
+    try Task.checkCancellation()
     let call = unsafeBitCast(function, to: rexc_closure_async_fn.self)
     let context = self.context
-    // The completion keeps `self` alive until Rust completes: Rust's closure must outlive its future.
-    return try await withUnsafeThrowingContinuation { (continuation: UnsafeContinuation<R, any Error>) in
-      let box = _RexcAsyncClosureBox<R>(owner: self, continuation: continuation)
-      withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { scratch in
-        var writer = RexcWriter(stackScratch: scratch, handles: .lent)
-        for argument in repeat each arguments {
-          argument.rexcEncode(into: &writer)
-        }
-        writer.withBorrowedBytes { ptr, len in
-          call(context, ptr, len, Unmanaged.passRetained(box).toOpaque(), rexcClosureComplete)
+    let running = _RexcAsyncClosureCall(unsafeBitCast(slots, to: rexc_closure_task_fn?.self))
+    // By now the cancellation handler can no longer run.
+    defer { running.release() }
+    return try await withTaskCancellationHandler {
+      // The completion keeps `self` alive until Rust completes: Rust's closure must outlive its future.
+      try await withUnsafeThrowingContinuation { (continuation: UnsafeContinuation<R, any Error>) in
+        let box = _RexcAsyncClosureBox<R>(owner: self, continuation: continuation)
+        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { scratch in
+          var writer = RexcWriter(stackScratch: scratch, handles: .lent)
+          for argument in repeat each arguments {
+            argument.rexcEncode(into: &writer)
+          }
+          writer.withBorrowedBytes { ptr, len in
+            running.started(call(context, ptr, len, Unmanaged.passRetained(box).toOpaque(), rexcClosureComplete))
+          }
         }
       }
+    } onCancel: {
+      running.cancel()
+    }
+  }
+}
+
+/// One call of an async Rust closure: Rust's task for it, which a cancel can come before.
+private final class _RexcAsyncClosureCall: Sendable {
+  /// No task yet, `cancelledEarly`, or the task's address.
+  private let task = Synchronization.Atomic<UInt>(0)
+  private let end: rexc_closure_task_fn?
+  /// No task is at this address: they are aligned.
+  private static let cancelledEarly: UInt = 1
+
+  init(_ end: rexc_closure_task_fn?) {
+    self.end = end
+  }
+
+  func started(_ pointer: UnsafeMutableRawPointer?) {
+    guard let pointer else { return }
+    if task.exchange(UInt(bitPattern: pointer), ordering: .acquiringAndReleasing) == Self.cancelledEarly {
+      end?(pointer, Int32(REXC_TASK_CANCEL))
+    }
+  }
+
+  func cancel() {
+    let (exchanged, current) = task.compareExchange(
+      expected: 0, desired: Self.cancelledEarly, ordering: .acquiringAndReleasing)
+    if !exchanged, let pointer = UnsafeMutableRawPointer(bitPattern: current) {
+      end?(pointer, Int32(REXC_TASK_CANCEL))
+    }
+  }
+
+  func release() {
+    let current = task.load(ordering: .acquiring)
+    if current != Self.cancelledEarly, let pointer = UnsafeMutableRawPointer(bitPattern: current) {
+      end?(pointer, Int32(REXC_TASK_RELEASE))
     }
   }
 }
@@ -242,6 +289,7 @@ private final class _RexcAsyncClosureBox<R: RexcDecodable & Sendable>: _RexcAsyn
 
   override func finish(_ status: Int32, _ reader: inout RexcReader) {
     do {
+      guard status != Int32(REXC_CANCELLED) else { throw CancellationError() }
       guard status == Int32(REXC_OK) else {
         throw RexcRustError(status: status, reader: &reader)
       }

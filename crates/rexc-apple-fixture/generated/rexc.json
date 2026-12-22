@@ -2472,6 +2472,30 @@
           "text": "async (string,async fn(string)->string)->string"
         },
         {
+          "async": true,
+          "fingerprint": "21ef51c9c3feb9c7",
+          "javascriptName": "runCancelled",
+          "js": false,
+          "kind": "function",
+          "name": "run_cancelled",
+          "parameters": [
+            {
+              "name": "after",
+              "swiftType": "Int"
+            },
+            {
+              "name": "hook",
+              "swiftType": "@escaping @Sendable (String) async throws -> String"
+            }
+          ],
+          "platforms": [
+            "apple"
+          ],
+          "rs": true,
+          "swiftReturnType": "String",
+          "text": "async (i64,async fn(string)->string)->string"
+        },
+        {
           "async": false,
           "fingerprint": "d86c0af0b398153b",
           "javascriptName": "frame",

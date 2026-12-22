@@ -301,6 +301,7 @@ pub trait Leaks {
     fn on_main_direct(&self, buffer: &rexc::RexcBuffer) -> i64;
     fn send(&self, times: i64);
     async fn run(&self, text: &str, hook: &rexc::AsyncClosure<(String,), String>) -> String;
+    async fn run_cancelled(&self, after: i64, hook: &rexc::AsyncClosure<(String,), String>) -> String;
     #[rexc(event)]
     fn frame(payload: rexc::RexcBuffer);
 }

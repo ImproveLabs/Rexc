@@ -1592,7 +1592,7 @@ nonisolated public protocol CounterSpec: RexcModuleSpec {
   half without the `rs` members, each member carrying the fingerprint given.
 - The implementing class is `@RexcModule public final class X: XSpec`. Closure parameters are Swift closure types.
 
-## Appendix B. Apple's vtable (ABI version 3)
+## Appendix B. Apple's vtable (ABI version 4)
 
 The Swift macros and Rust's Apple backend are built separately and meet at the vtable each implementing class
 exports (`rexc_apple_<Class>_vtable`). `RexcCoreC`'s header is authoritative; this is its shape.
@@ -1607,7 +1607,7 @@ typedef struct rexc_member {
 } rexc_member;
 
 typedef struct rexc_vtable {
-  uint32_t abi_version;     // 3
+  uint32_t abi_version;     // 4
   uint32_t count;
   const void *(*instance)(void); // the module's one instance, created on first call
   const rexc_member *members; // in the Spec's requirement order, Rust-only members included, events last
