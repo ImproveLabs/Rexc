@@ -13,6 +13,7 @@ extern "C" {
     fn rexc_check_expo_listen(host: *mut c_void, event: *const c_char, listening: bool);
     fn rexc_check_expo_events(host: *mut c_void) -> *mut c_char;
     fn rexc_check_expo_creations() -> isize;
+    fn rexc_check_expo_same_buffer_twice(host: *mut c_void) -> *mut c_char;
     fn rexc_check_free(pointer: *mut c_char);
 }
 
@@ -93,4 +94,15 @@ fn javascript_and_rust_share_one_instance_across_reloads() {
     // Rust goes on without JavaScript.
     clipboard.write("after JavaScript").unwrap();
     assert_eq!(clipboard.change_count().unwrap(), 5);
+
+    // One module instance a process, so in turn with the above.
+    a_buffer_given_to_javascript_twice_stays_known_until_both_are_collected();
+}
+
+/// Before the fix, the first ArrayBuffer to be collected took the block's entry with it, and the second was refused.
+fn a_buffer_given_to_javascript_twice_stays_known_until_both_are_collected() {
+    let host = Host::start();
+    let outcome = Host::take(unsafe { rexc_check_expo_same_buffer_twice(host.0) });
+    assert_eq!(outcome, "taken, 0 left");
+    host.stop();
 }

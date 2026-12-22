@@ -205,6 +205,9 @@ public final class ArrayBuffer: @unchecked Sendable {
   // The stand-in runtime holds the buffers JavaScript has, by a number in the object.
   nonisolated(unsafe) static var held: [Double: ArrayBuffer] = [:]
   nonisolated(unsafe) static var next: Double = 1
+
+  /// JavaScript's garbage collector takes one.
+  public static func collect(_ id: Double) { held[id] = nil }
 }
 
 extension ArrayBuffer: AnyArgument, JavaScriptEncodable, JavaScriptDecodable {

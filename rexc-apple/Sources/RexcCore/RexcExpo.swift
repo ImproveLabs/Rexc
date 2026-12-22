@@ -138,13 +138,39 @@ extension RexcEventDispatcher {
 
 /// The buffers JavaScript holds, by base address.
 final class RexcGivenBuffers: @unchecked Sendable {
-  private let lock = NSLock()
-  private var given: [UnsafeMutableRawPointer: (block: OpaquePointer, count: Int)] = [:]
+  private struct Given {
+    let block: OpaquePointer
+    let count: Int
+    /// The ArrayBuffers over it: each time a buffer crosses, JavaScript gets another.
+    var holders = 0
+  }
 
-  func withLock<R>(_ body: (inout [UnsafeMutableRawPointer: (block: OpaquePointer, count: Int)]) -> R) -> R {
-    lock.lock()
-    defer { lock.unlock() }
-    return body(&given)
+  private let lock = NSLock()
+  private var given: [UnsafeMutableRawPointer: Given] = [:]
+
+  /// Takes a reference to the block for one more ArrayBuffer over it, until `leave`.
+  func enter(_ block: OpaquePointer, base: UnsafeMutableRawPointer, count: Int) {
+    rexc_buffer_retain(block)
+    lock.withLock { given[base, default: Given(block: block, count: count)].holders += 1 }
+  }
+
+  func leave(base: UnsafeMutableRawPointer) {
+    let block = lock.withLock { () -> OpaquePointer? in
+      guard var entry = given[base] else { return nil }
+      entry.holders -= 1
+      given[base] = entry.holders == 0 ? nil : entry
+      return entry.block
+    }
+    if let block { rexc_buffer_release(block) }
+  }
+
+  /// A new reference to the block an ArrayBuffer is over, or nil for one Rexc did not make.
+  func block(at bytes: UnsafeMutableRawBufferPointer) -> OpaquePointer? {
+    lock.withLock {
+      guard let base = bytes.baseAddress, let entry = given[base], entry.count == bytes.count else { return nil }
+      rexc_buffer_retain(entry.block)
+      return entry.block
+    }
   }
 }
 
@@ -160,14 +186,11 @@ extension RexcBuffer: JavaScriptEncodable, JavaScriptDecodable {
 
   
   public static func encode(_ value: borrowing RexcBuffer, in runtime: borrowing JavaScriptRuntime) throws -> JavaScriptValue {
-    let block = value.block
     let base = value.baseAddress
     let count = value.count
-    rexc_buffer_retain(block)
-    given.withLock { $0[base] = (block, count) }
+    given.enter(value.block, base: base, count: count)
     let arrayBuffer = try ArrayBuffer.wrap(dataWithoutCopy: UnsafeMutableRawBufferPointer(start: base, count: count)) {
-      given.withLock { _ = $0.removeValue(forKey: base) }
-      rexc_buffer_release(block)
+      given.leave(base: base)
     }
     return try ArrayBuffer.encode(arrayBuffer, in: runtime)
   }
@@ -175,13 +198,7 @@ extension RexcBuffer: JavaScriptEncodable, JavaScriptDecodable {
   
   public static func decode(_ value: borrowing JavaScriptBorrowedValue, in runtime: borrowing JavaScriptRuntime) throws -> RexcBuffer {
     let arrayBuffer = try ArrayBuffer.decode(value, in: runtime)
-    let found = arrayBuffer.withUnsafeMutableBytes { bytes in
-      given.withLock { given -> OpaquePointer? in
-        guard let base = bytes.baseAddress, let entry = given[base], entry.count == bytes.count else { return nil }
-        rexc_buffer_retain(entry.block)
-        return entry.block
-      }
-    }
+    let found = arrayBuffer.withUnsafeMutableBytes { given.block(at: $0) }
     guard let found else {
       throw RexcDecodeError.coded(code: "ERR_REXC_BUFFER_NOT_REXC", message: "This ArrayBuffer is not a RexcBuffer: pass one that a Rexc member returned")
     }

@@ -8,6 +8,7 @@ import ExpoModulesCore
 import Foundation
 import RexcAppleFixture
 import RexcCore
+import RexcCoreC
 
 
 final class ExpoHost: @unchecked Sendable {
@@ -121,6 +122,25 @@ public func rexc_check_expo_call_module(
   let arguments: [JSStorage] = argument.map { [.string(String(cString: $0))] } ?? []
   do {
     return strdup(string(try host.call(module.map { String(cString: $0) } ?? "Clipboard", String(cString: function), arguments)))
+  } catch {
+    return strdup("threw \(error)")
+  }
+}
+
+/// JavaScript gets the same Rexc buffer twice, as two ArrayBuffers, and the first is collected: what handing the second
+/// back gives, then how many blocks are left once it is collected too.
+@c(rexc_check_expo_same_buffer_twice)
+public func rexc_check_expo_same_buffer_twice(_ host: UnsafeMutableRawPointer) -> UnsafeMutablePointer<CChar> {
+  let host = Unmanaged<ExpoHost>.fromOpaque(host).takeUnretainedValue()
+  do {
+    _ = try host.call("RexcBuffers", "freshFrame", [])
+    let blocks = rexc_buffer_live_blocks()
+    guard case .number(let first) = try host.call("RexcBuffers", "frame", []),
+          case .number(let second) = try host.call("RexcBuffers", "frame", []) else { return strdup("no buffer") }
+    ArrayBuffer.collect(first)
+    let given = (try? host.call("RexcBuffers", "take", [.number(second)])).map { _ in "taken" } ?? "refused"
+    ArrayBuffer.collect(second)
+    return strdup("\(given), \(rexc_buffer_live_blocks() - blocks) left")
   } catch {
     return strdup("threw \(error)")
   }
