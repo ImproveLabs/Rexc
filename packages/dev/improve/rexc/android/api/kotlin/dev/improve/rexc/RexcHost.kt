@@ -62,10 +62,17 @@ class RexcHost private constructor(
   @CalledFromNative(by = "rexc/RexcCore.cpp")
   fun bind(name: String): RexcModuleBinding? = synchronized(bindings) { bindings[name] }
 
+  /** Whatever a module's hook throws on the way, the native host lets go of this one: its global reference roots it. */
   override fun close() {
-    events.close()
-    context.close()
-    RexcNatives.nativeDestroyHost(nativePointer)
+    try {
+      try {
+        events.close()
+      } finally {
+        context.close()
+      }
+    } finally {
+      RexcNatives.nativeDestroyHost(nativePointer)
+    }
   }
 
   companion object {
@@ -82,7 +89,13 @@ class RexcHost private constructor(
       // Before any Expo class: ModuleRegistry's initializer would otherwise load the JSI bridge.
       RexcNatives.ensureLoaded()
       val host = RexcHost(context())
-      modules.forEach(host::create)
+      try {
+        modules.forEach(host::create)
+      } catch (failure: Throwable) {
+        // Nobody else has this host: close it, with the modules already made.
+        runCatching(host::close).exceptionOrNull()?.let(failure::addSuppressed)
+        throw failure
+      }
       return host
     }
 

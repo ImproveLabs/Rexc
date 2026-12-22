@@ -39,7 +39,13 @@ internal class RexcEvents(private val host: RexcHost) : AsyncContext(InlineSched
       snapshot = HashMap(subscriptions)
       if (ids.isEmpty()) {
         // Rust's first subscriber: one more observer in the event's single count.
-        event.attach(this)
+        try {
+          event.attach(this)
+        } catch (failure: Throwable) {
+          // The module's start hook threw, so Rust gets no subscription: nothing would ever end this one.
+          runCatching { unsubscribe(subscription) }.exceptionOrNull()?.let(failure::addSuppressed)
+          throw failure
+        }
       }
     }
   }
@@ -100,10 +106,18 @@ internal class RexcEvents(private val host: RexcHost) : AsyncContext(InlineSched
 
   fun close() {
     synchronized(lock) {
-      subscriptions.keys.forEach { it.detach(this) }
+      val events = subscriptions.keys.toList()
       subscriptions.clear()
       owners.clear()
       snapshot = emptyMap()
+      // Every event lets go of this host, also when a module's stop hook throws.
+      var failure: Throwable? = null
+      events.forEach { event ->
+        runCatching { event.detach(this) }.exceptionOrNull()?.let { thrown ->
+          failure?.addSuppressed(thrown) ?: run { failure = thrown }
+        }
+      }
+      failure?.let { throw it }
     }
   }
 }

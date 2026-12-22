@@ -1240,9 +1240,12 @@ namespace rexc::android {
     }
 
     void unsubscribe(rexc_module* module, int64_t id) {
-      JNIEnv* env = expo::kolibri::getEnv();
-      env->CallVoidMethod(module->host->object, gClasses.hostUnsubscribe, static_cast<jlong>(id));
-      env->ExceptionClear();
+      // Null once the host is closed: it let go of every subscription then, and only the entry below is left.
+      if (module->host->object != nullptr) {
+        JNIEnv* env = expo::kolibri::getEnv();
+        env->CallVoidMethod(module->host->object, gClasses.hostUnsubscribe, static_cast<jlong>(id));
+        env->ExceptionClear();
+      }
       std::shared_ptr<Subscription> removed;
       {
         std::lock_guard lock(gSubscriptionLock);
