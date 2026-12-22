@@ -3146,7 +3146,7 @@ index e8fce5c..d93a250 100644
 +    class Fit2D(val sized: Sized2D) : WrappedRecordsShadowed
 +}
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index f27cef0..6e787de 100644
+index f27cef0..75e1a9b 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -1,12 +1,12 @@
