@@ -15,7 +15,7 @@ ln -s "$PWD/hosts/node" "$app/node_modules/@improvelabs/rexc"
 node hosts/node/bin/rexc.ts autolinking verify --project "$app"
 
 rustup target add aarch64-linux-android x86_64-linux-android aarch64-apple-ios-sim
-# `dev.improve.rexc:0.3.2-rexc.2` resolves from Maven Central; to test an unpublished local fork instead:
+# `dev.improve.rexc:0.3.2-rexc.3` resolves from Maven Central; to test an unpublished local fork instead:
 # ./gradlew -PskipHermesEnvBuild -PrexcMavenRepo="$PWD/hosts/node/android/maven" \
 #   :gradle-plugin:publishAllPublicationsToRexcLocalRepository \
 #   :compiler-plugin:publishAllPublicationsToRexcLocalRepository \

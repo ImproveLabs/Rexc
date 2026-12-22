@@ -5,7 +5,7 @@
  def reactNativeWorkletsRootDir = workletsProject?.projectDir?.parentFile
  
 -def expoModulesV2Version = "0.3.2"
-+def expoModulesV2Version = "0.3.2-rexc.2"
++def expoModulesV2Version = "0.3.2-rexc.3"
  
  configurations {
    // Artifact-only: the C++ sources, not something to put on any classpath.
@@ -49,7 +49,7 @@
    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
    implementation("io.github.expo.pika:pika-gradle:1.1.2")
 -  implementation("io.github.expo:expo-modules-v2-gradle-plugin:0.3.2")
-+  implementation("dev.improve.rexc:expo-modules-v2-gradle-plugin:0.3.2-rexc.2")
++  implementation("dev.improve.rexc:expo-modules-v2-gradle-plugin:0.3.2-rexc.3")
  
    if (isExpoAutolinkingSettingsPluginAvailable) {
      implementation("expo.modules:expo-autolinking-plugin-shared")

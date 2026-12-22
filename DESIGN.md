@@ -335,6 +335,7 @@ released `Surface` stays a valid Java object, and `ANativeWindow_fromSurface` on
   for Rust (a closure's argument, an event's payload) is valid until that call or emit returns; Kotlin deletes it
   then. Decoding it takes Rust's own reference, so any number of subscribers, or none, is fine. A handle Rust writes
   as a closure's result is a new reference that Kotlin adopts when it reads the result.
+  A `RexcBuffer` in a closure's arguments, on its own or inside a list, is lent the same way.
 - Nowhere else: not inside a record, list, map or union, not as an async member's result, and not in a `suspend` or
   `Promise` lambda. Each of those could leave a written handle unread (a cancelled call, a member that is not callable
   from Rust), which would leak it. The declaration refuses them (`REXC0220`), pointing at the position.

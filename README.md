@@ -168,7 +168,7 @@ vp check
 | Bun / Node | Bun 1.4.5 or later, Node 26 or later (macOS only). |
 
 Rexc's Android fork is published on Maven Central under the group `dev.improve.rexc` with Expo's artifact ids and the
-version `0.3.2-rexc.2` (see [UPSTREAM.md](UPSTREAM.md)).
+version `0.3.2-rexc.3` (see [UPSTREAM.md](UPSTREAM.md)).
 
 ## Documentation
 

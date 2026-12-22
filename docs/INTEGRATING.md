@@ -26,13 +26,13 @@ crates, the Swift package and the expo-modules-core patches must all come from t
 
 ## 2. Android artifacts from Maven Central
 
-Rexc's fork of expo-modules-v2 (`dev.improve.rexc`, version `0.3.2-rexc.2`) is published on Maven Central (see
+Rexc's fork of expo-modules-v2 (`dev.improve.rexc`, version `0.3.2-rexc.3`) is published on Maven Central (see
 [UPSTREAM.md](../UPSTREAM.md)), so Expo and React Native apps resolve it through `mavenCentral()` with no extra
 repository configuration.
 
 Configure the app:
 
-- **expo-modules-core**: apply the patch (section 4). It sets `expoModulesV2Version = "0.3.2-rexc.2"` and depends on
+- **expo-modules-core**: apply the patch (section 4). It sets `expoModulesV2Version = "0.3.2-rexc.3"` and depends on
   the `dev.improve.rexc` artifacts from Maven Central.
 - **Unpublished local forks (optional)**: to test local edits before publishing to Maven Central, build into a local
   directory with `-PrexcMavenRepo=<dir>` (see [UPSTREAM.md](../UPSTREAM.md)) and add `maven { url "<dir>" }` before
@@ -104,7 +104,7 @@ patch -p1 -d node_modules/expo-modules-core < rexc/rexc-apple/patches/expo-modul
 ```
 
 Apply them on every install: with patch-package, put them in `patches/` under its naming; or run them from a
-`postinstall` script. The Android patch resolves `dev.improve.rexc:0.3.2-rexc.2` from Maven Central. The iOS patch is
+`postinstall` script. The Android patch resolves `dev.improve.rexc:0.3.2-rexc.3` from Maven Central. The iOS patch is
 needed only for Rexc modules that subclass Expo's `Module`. See [UPSTREAM.md](../UPSTREAM.md) for what each patch
 changes.
 
@@ -156,7 +156,7 @@ git clone --recurse-submodules <app repository url> app && cd app
 npm install                                                    # or the app's package manager
 # Rexc's patched upstream repositories (repos.gen/)
 (cd rexc && vp install)
-# expo-modules-core (`dev.improve.rexc:0.3.2-rexc.2` resolves from Maven Central)
+# expo-modules-core (`dev.improve.rexc:0.3.2-rexc.3` resolves from Maven Central)
 patch -p1 -d node_modules/expo-modules-core < rexc/packages/dev/improve/rexc/android/rexc-expo-app/expo-modules-core-59.patch
 patch -p1 -d node_modules/expo-modules-core < rexc/rexc-apple/patches/expo-modules-core+59.0.3.patch
 # Rexc's Apple tools: the macros binary for autolinking, the macro plugin
