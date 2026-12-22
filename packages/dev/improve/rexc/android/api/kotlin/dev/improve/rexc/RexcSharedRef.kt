@@ -29,7 +29,7 @@ class RexcSharedRef<T : Any> @CalledFromNative(by = "rexc/RexcCore.cpp") constru
  *
  * - [lend] makes a global reference that is valid until the call or emit that carries it returns; the caller takes
  *   a [mark] before encoding and [releaseTo] it after the native call, and Rust takes its own reference if it keeps
- *   the object.
+ *   the object. Every caller does, whatever its arguments are: a [RexcBuffer] is lent too, also from inside a list.
  * - [take] adopts a global reference Rust gave as a closure's result.
  */
 @CalledFromNative(by = "rexc/RexcCore.cpp")
@@ -38,13 +38,23 @@ internal object RexcRefs {
     RexcNatives.ensureLoaded()
   }
 
-  /** The handles this thread has lent and not yet released, innermost call last. */
-  private class Lent {
-    var handles = LongArray(4)
-    var size = 0
+  /** The handles a thread has lent and not yet released, innermost call last. */
+  class Lent {
+    @JvmField var handles = LongArray(4)
+    @JvmField var size = 0
+
+    /** Deletes the handles lent since the size was [mark]. */
+    fun releaseTo(mark: Int) {
+      while (size > mark) {
+        nativeRefRelease(handles[--size])
+      }
+    }
   }
 
   private val lent = ThreadLocal.withInitial(::Lent)
+
+  /** This thread's handles, for a caller that keeps them beside the thread's buffer ([RustFunction]). */
+  fun ofThread(): Lent = lent.get()
 
   /** Where this thread's lent handles end now: what [releaseTo] returns to after the call. */
   fun mark(): Int = lent.get().size
@@ -61,12 +71,7 @@ internal object RexcRefs {
   }
 
   /** Deletes the handles lent since [mark] (a call's, once it has returned). */
-  fun releaseTo(mark: Int) {
-    val list = lent.get()
-    while (list.size > mark) {
-      nativeRefRelease(list.handles[--list.size])
-    }
-  }
+  fun releaseTo(mark: Int) = lent.get().releaseTo(mark)
 
   /** The object behind a handle Rust gave; the handle is deleted. */
   fun take(handle: Long): Any = checkNotNull(nativeRefTake(handle)) { "Rust gave a SharedRef handle to a collected object" }

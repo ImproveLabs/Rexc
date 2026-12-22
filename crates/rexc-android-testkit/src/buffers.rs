@@ -9,12 +9,12 @@ use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
 use std::ffi::c_void;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use rexc::android::{Call, Host, Kind};
 use rexc::rexc_buffer::{self, Bound, Region, RegionExt};
-use rexc::RexcBuffer;
+use rexc::{AsyncClosure, Closure, RexcBuffer};
 
 pub use crate::buffer_layouts::*;
 use crate::generated::RexcBuffers;
@@ -224,6 +224,34 @@ pub fn lifetime(host: &Host) -> rexc::Result<String> {
     drop(unawaited);
     line(&mut out, "async_result_unawaited_collected", module.frame_collected()?);
     line(&mut out, "async_result_closed", code(rexc::block_on(module.closed_later())));
+
+    // A buffer lent to a closure is held for the call alone, however it crosses: as an argument, inside a list, or
+    // to an async closure.
+    let size = Closure::new_in(host, |buffer: RexcBuffer, tick: i32| buffer.len() as i32 + tick);
+    line(&mut out, "closure_argument", module.with_frame(&size, 1)?);
+    module.forget_frame()?;
+    line(&mut out, "closure_argument_collected", module.frame_collected()?);
+    let sizes = Closure::new_in(host, |buffers: Vec<RexcBuffer>| buffers.iter().map(|b| b.len() as i32).sum::<i32>());
+    line(&mut out, "closure_list", module.with_frames(&sizes)?);
+    module.forget_frame()?;
+    line(&mut out, "closure_list_collected", module.frame_collected()?);
+    let later = AsyncClosure::new_in(host, |buffer: RexcBuffer| async move { Ok(buffer.len() as i32) });
+    line(&mut out, "async_closure_argument", rexc::block_on(module.with_frame_later(&later))?);
+    module.forget_frame()?;
+    line(&mut out, "async_closure_argument_collected", module.frame_collected()?);
+
+    // One Rust keeps from a closure's argument outlives the call, until Rust drops it.
+    let kept: Arc<Mutex<Option<RexcBuffer>>> = Arc::default();
+    let keep = kept.clone();
+    let hold = Closure::new_in(host, move |buffer: RexcBuffer, tick: i32| {
+        *keep.lock().unwrap() = Some(buffer);
+        tick
+    });
+    module.with_frame(&hold, 1)?;
+    module.forget_frame()?;
+    line(&mut out, "closure_argument_kept", !module.frame_collected()?);
+    drop(kept.lock().unwrap().take());
+    line(&mut out, "closure_argument_collected_after_drop", module.frame_collected()?);
     Ok(out)
 }
 

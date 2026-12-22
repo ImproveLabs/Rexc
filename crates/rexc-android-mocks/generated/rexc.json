@@ -531,6 +531,45 @@
           ],
           "rs": false,
           "text": "(buffer)->string"
+        },
+        {
+          "async": false,
+          "fingerprint": "86edd1f9dabc4d93",
+          "javascriptName": "withFrame",
+          "js": false,
+          "kind": "function",
+          "name": "with_frame",
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "(fn(buffer,i32)->i32,i32)->i32"
+        },
+        {
+          "async": false,
+          "fingerprint": "7f556d79b2450fa3",
+          "javascriptName": "withFrames",
+          "js": false,
+          "kind": "function",
+          "name": "with_frames",
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "(fn([buffer])->i32)->i32"
+        },
+        {
+          "async": true,
+          "fingerprint": "d8923167272c12e7",
+          "javascriptName": "withFrameLater",
+          "js": false,
+          "kind": "function",
+          "name": "with_frame_later",
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "async (async fn(buffer)->i32)->i32"
         }
       ],
       "name": "RexcBuffers",

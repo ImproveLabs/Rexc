@@ -177,6 +177,9 @@ pub trait RexcBuffers {
     fn view_status(&self, buffer: &rexc::RexcBuffer) -> String;
     fn stale_view(&self, buffer: &rexc::RexcBuffer) -> String;
     fn wrist_view(&self, buffer: &rexc::RexcBuffer) -> String;
+    fn with_frame(&self, through: &rexc::Closure<(rexc::RexcBuffer, i32), i32>, tick: i32) -> i32;
+    fn with_frames(&self, through: &rexc::Closure<(Vec<rexc::RexcBuffer>,), i32>) -> i32;
+    async fn with_frame_later(&self, through: &rexc::AsyncClosure<(rexc::RexcBuffer,), i32>) -> i32;
 }
 
 #[rexc::module(kotlin = "rexc.test.ChangesModule")]

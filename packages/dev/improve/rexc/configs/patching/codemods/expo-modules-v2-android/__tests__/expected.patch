@@ -583,7 +583,7 @@ index fcd4bbc..2231de7 100644
     * A shared class's exports, followed by whether its instances are asked for their memory
     * pressure. A shared class constructs no other classes, so it has none to describe.
 diff --git a/api/src/main/kotlin/io/github/expo/modules/v2/converters/FunctionConverter.kt b/api/src/main/kotlin/io/github/expo/modules/v2/converters/FunctionConverter.kt
-index 1104817..6fabed0 100644
+index 1104817..e2db5eb 100644
 --- a/api/src/main/kotlin/io/github/expo/modules/v2/converters/FunctionConverter.kt
 +++ b/api/src/main/kotlin/io/github/expo/modules/v2/converters/FunctionConverter.kt
 @@ -39,6 +39,8 @@ internal class FunctionConverter(
@@ -595,7 +595,7 @@ index 1104817..6fabed0 100644
    override val kind: CppType
      get() = CppType.FUNCTION
  
-@@ -52,7 +54,31 @@ internal class FunctionConverter(
+@@ -52,7 +54,30 @@ internal class FunctionConverter(
    override val isPassthrough: Boolean
      get() = false
  
@@ -605,16 +605,15 @@ index 1104817..6fabed0 100644
 +
 +  private val buffered = descriptor.buffered
 +
-+  private val lendsRefs = params.any { it is SharedRefConverter }
-+
    override fun fromJni(value: Any?): Any? = handleNullable(value) { handle ->
 +    if (primitive != null) {
 +      // A primitive `fun interface`: a Rust closure calls with nothing boxed; a JavaScript function boxes, as always.
 +      return@handleNullable primitive.factory(handle as? SlotFunction ?: BoxedSlotFunction(lambdaOf(handle), primitive))
 +    }
-+    if (buffered != null && !lendsRefs && handle is BufferedFunction) {
++    if (buffered != null && handle is BufferedFunction) {
 +      // Stage S7: a sync `fun interface` backed by a Rust closure: unboxed, @CriticalNative, zero FunctionN wrapper.
-+      return@handleNullable buffered.invoke(handle, params, returns, lendsRefs)
++      // The last argument is unused: every call releases the handles it lent, whatever its arguments are.
++      return@handleNullable buffered.invoke(handle, params, returns, false)
 +    }
 +    val lambda = lambdaOf(handle)
 +    wrap?.invoke(lambda) ?: lambda
@@ -627,7 +626,7 @@ index 1104817..6fabed0 100644
      handle as JavaScriptFunction
  
      val asyncContext = handle.asyncContext
-@@ -66,7 +92,7 @@ internal class FunctionConverter(
+@@ -66,7 +91,7 @@ internal class FunctionConverter(
        asyncContext
      )
  
@@ -637,7 +636,7 @@ index 1104817..6fabed0 100644
      } else {
        jsFunction(caller, params.size)
 diff --git a/api/src/main/kotlin/io/github/expo/modules/v2/converters/SharedObjectConverter.kt b/api/src/main/kotlin/io/github/expo/modules/v2/converters/SharedObjectConverter.kt
-index 9f1cc58..2243a98 100644
+index 9f1cc58..af1791e 100644
 --- a/api/src/main/kotlin/io/github/expo/modules/v2/converters/SharedObjectConverter.kt
 +++ b/api/src/main/kotlin/io/github/expo/modules/v2/converters/SharedObjectConverter.kt
 @@ -1,5 +1,7 @@
@@ -648,12 +647,13 @@ index 9f1cc58..2243a98 100644
  import io.github.expo.modules.v2.sharedobjects.SharedClassId
  import io.github.expo.modules.v2.SharedObject
  import io.github.expo.modules.v2.types.CppType
-@@ -24,7 +26,13 @@ internal class SharedObjectConverter(
+@@ -24,7 +26,14 @@ internal class SharedObjectConverter(
  
    override fun toJni(value: SharedObject?): Any? = value
  
-+  // Rexc: a RexcBuffer crosses the binary buffer to Rust only as an async member's result: its handle, lent until Rust
-+  // has read the result (RexcCalls.resolve), of which Rust takes a reference of its own (DESIGN.md, "Buffers").
++  // Rexc: a RexcBuffer crosses the binary buffer to Rust as an async member's result or in a closure's arguments: its
++  // handle, lent until Rust has read it (RexcCalls.resolve, RustFunction), of which Rust takes a reference of its own
++  // (DESIGN.md, "Buffers").
    override fun writeToBuffer(buf: BinaryBuffer, value: SharedObject?) {
 +    if (sharedClass == RexcBuffer::class.java) {
 +      buf.writePresent(value) { putLong(RexcRefs.lend(it)) }

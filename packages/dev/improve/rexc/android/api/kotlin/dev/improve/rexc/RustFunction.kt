@@ -9,7 +9,6 @@ import io.github.expo.modules.v2.args.Trampoline
 import io.github.expo.modules.v2.binary.newSharedView
 import io.github.expo.modules.v2.converters.BufferedFunction
 import io.github.expo.modules.v2.converters.ForeignFunction
-import io.github.expo.modules.v2.converters.SharedRefConverter
 import io.github.expo.modules.v2.converters.SlotFunction
 import io.github.expo.modules.v2.converters.TypeConverter
 import io.github.expo.modules.v2.converters.FunctionSignature
@@ -56,11 +55,20 @@ class RustFunction @CalledFromNative(by = "rexc/RexcCore.cpp") private construct
   override fun beginBuffered(): BinaryBuffer = view().let { view ->
     view.buffer.limit = view.capacity
     view.buffer.position = 0
+    view.mark = view.lent.size
     view.buffer
   }
 
-  override fun invokeBuffered(buffer: BinaryBuffer): Int =
-    RexcNatives.nativeCallClosureFast(this, ptr, buffer.position)
+  override fun invokeBuffered(buffer: BinaryBuffer): Int {
+    // Read before the call: Rust may call back into Kotlin, which begins calls of its own on this thread.
+    val view = view()
+    val mark = view.mark
+    try {
+      return RexcNatives.nativeCallClosureFast(this, ptr, buffer.position)
+    } finally {
+      view.lent.releaseTo(mark)
+    }
+  }
 
   override fun resultBuffer(written: Int): BinaryBuffer = view().buffer.also {
     it.position = 0
@@ -68,21 +76,24 @@ class RustFunction @CalledFromNative(by = "rexc/RexcCore.cpp") private construct
   }
 
   override fun invokeBufferedLarge(params: Array<TypeConverter<Any>>, args: Array<Any?>): Int {
-    var size = 2 * view().capacity
-    while (true) {
-      val candidate = BinaryBuffer.allocate(size)
-      try {
-        args.forEachIndexed { index, value -> params[index].writeToBuffer(candidate, value) }
-        return RexcNatives.nativeCallClosureBuffer(this, ptr, candidate, candidate.position)
-      } catch (_: BufferOverflowException) {
-        size *= 2
+    val view = view()
+    // The first attempt's mark: what it lent before it overflowed is released with what the last one lends.
+    val mark = view.mark
+    try {
+      var size = 2 * view.capacity
+      while (true) {
+        val candidate = BinaryBuffer.allocate(size)
+        try {
+          args.forEachIndexed { index, value -> params[index].writeToBuffer(candidate, value) }
+          return RexcNatives.nativeCallClosureBuffer(this, ptr, candidate, candidate.position)
+        } catch (_: BufferOverflowException) {
+          size *= 2
+        }
       }
+    } finally {
+      view.lent.releaseTo(mark)
     }
   }
-
-  override fun markRefs(): Int = RexcRefs.mark()
-
-  override fun releaseRefs(mark: Int) = RexcRefs.releaseTo(mark)
 
   override fun toLambda(signature: FunctionSignature): Function<Any?> {
     check(!(signature.isSuspend && signature.returnsPromise)) {
@@ -137,16 +148,11 @@ class RustFunction @CalledFromNative(by = "rexc/RexcCore.cpp") private construct
     private val params = signature.params
     private val returns = signature.returns
 
-    /** Whether an argument is a platform object, whose handle is lent to Rust for the call ([RexcRefs]). */
-    private val lends = params.any { it is SharedRefConverter }
-
-    /** Where this thread's lent handles end before the arguments are written, or -1 when none can be lent. */
-    fun mark(): Int = if (lends) RexcRefs.mark() else -1
+    /** Where this thread's lent handles ([RexcRefs]) end before the arguments are written. */
+    fun mark(): Int = view().lent.size
 
     /** Deletes the handles this call lent, once Rust has returned. */
-    fun release(mark: Int) {
-      if (mark >= 0) RexcRefs.releaseTo(mark)
-    }
+    fun release(mark: Int) = view().lent.releaseTo(mark)
 
     /** The thread's buffer from position 0, for the arguments. */
     fun begin(): BinaryBuffer = view().let { view ->
@@ -205,16 +211,22 @@ class RustFunction @CalledFromNative(by = "rexc/RexcCore.cpp") private construct
      * Starts the async Rust closure for the call [id] with [args]. Returns the result's length on
      * the thread's buffer when the future was ready at its first poll, or [PENDING]: then Rust
      * settles [id] later through [RexcClosureCalls.settle], on whichever thread wakes the future.
+     * Rust decodes the arguments before it returns, so what they lent is released here either way.
      */
     fun start(args: Array<Any?>, id: Long): Int {
-      val buffer = begin()
+      val mark = mark()
       try {
-        args.forEachIndexed { index, value -> params[index].writeToBuffer(buffer, value) }
-      } catch (_: BufferOverflowException) {
-        val large = encodeLarge(args)
-        return RexcNatives.nativeStartClosure(function, function.ptr, large, large.position, id)
+        val buffer = begin()
+        try {
+          args.forEachIndexed { index, value -> params[index].writeToBuffer(buffer, value) }
+        } catch (_: BufferOverflowException) {
+          val large = encodeLarge(args)
+          return RexcNatives.nativeStartClosure(function, function.ptr, large, large.position, id)
+        }
+        return RexcNatives.nativeStartClosure(function, function.ptr, null, buffer.position, id)
+      } finally {
+        release(mark)
       }
-      return RexcNatives.nativeStartClosure(function, function.ptr, null, buffer.position, id)
     }
 
     /** `suspend (A) -> R`: suspends until the Rust future settles; cancelling the coroutine drops the future. */
@@ -471,9 +483,17 @@ class RustFunction @CalledFromNative(by = "rexc/RexcCore.cpp") private construct
     /** What [RexcNatives.nativeStartClosure] returns while the Rust future is still pending. */
     const val PENDING = -2
 
-    /** One view of each thread's buffer, kept: a fresh view per call would allocate. */
+    /**
+     * One view of each thread's buffer, kept: a fresh view per call would allocate. Beside it, the handles the thread
+     * has lent, so that every call can release its own without looking them up or knowing what its arguments are.
+     */
     class View(val thread: Thread, val buffer: BinaryBuffer) {
       val capacity: Int = buffer.limit
+
+      @JvmField val lent: RexcRefs.Lent = RexcRefs.ofThread()
+
+      /** Where [lent] ended at the last [beginBuffered], for the call that follows it. */
+      @JvmField var mark = 0
     }
 
     private val views = ThreadLocal<View>()

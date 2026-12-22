@@ -138,6 +138,15 @@ class BufferModule : RexcBuffersSpec() {
     return weak.get() == null
   }
 
+  override fun withFrame(through: RexcCallback_RexcBuffer_Int_To_Int_bb55cd7d0e30b1d8, tick: Int): Int =
+    through(freshFrame(), tick)
+
+  override fun withFrames(through: RexcCallback_ListRexcBuffer_To_Int_255db29ac9ceebbc): Int =
+    through(listOf(freshFrame(), RexcBuffer.allocate(FrameView.BYTES)))
+
+  override suspend fun withFrameLater(through: RexcAsyncCallback_RexcBuffer_To_Int_469ca1f0aacd1d92): Int =
+    through(freshFrame())
+
   override fun viewStatus(buffer: RexcBuffer): String {
     buffer.close()
     return try { FrameView(buffer); "ok" } catch (e: RexcBufferException) { e.code }

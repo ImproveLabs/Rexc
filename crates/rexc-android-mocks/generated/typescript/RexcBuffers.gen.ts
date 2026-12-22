@@ -33,6 +33,9 @@ export type RexcBuffersModule = {
   viewStatus(buffer: object): string;
   staleView(buffer: object): string;
   wristView(buffer: object): string;
+  withFrame(through: (arg0: object, arg1: number) => number, tick: number): number;
+  withFrames(through: (arg0: object[]) => number): number;
+  withFrameLater(through: (arg0: object) => Promise<number>): Promise<number>;
 };
 
 /** JavaScript's name for `RexcBuffers`: `requireNativeModule<RexcBuffersModule>(RexcBuffers.name)`. */

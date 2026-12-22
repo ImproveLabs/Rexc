@@ -656,8 +656,6 @@ export const API_EDITS: AnchoredEdits = {
             "  private val wrap = descriptor.wrap\n" +
             "\n" +
             "  private val buffered = descriptor.buffered\n" +
-            "\n" +
-            "  private val lendsRefs = params.any { it is SharedRefConverter }\n" +
             "\n",
         },
         {
@@ -668,9 +666,10 @@ export const API_EDITS: AnchoredEdits = {
             "      // A primitive `fun interface`: a Rust closure calls with nothing boxed; a JavaScript function boxes, as always.\n" +
             "      return@handleNullable primitive.factory(handle as? SlotFunction ?: BoxedSlotFunction(lambdaOf(handle), primitive))\n" +
             "    }\n" +
-            "    if (buffered != null && !lendsRefs && handle is BufferedFunction) {\n" +
+            "    if (buffered != null && handle is BufferedFunction) {\n" +
             "      // Stage S7: a sync `fun interface` backed by a Rust closure: unboxed, @CriticalNative, zero FunctionN wrapper.\n" +
-            "      return@handleNullable buffered.invoke(handle, params, returns, lendsRefs)\n" +
+            "      // The last argument is unused: every call releases the handles it lent, whatever its arguments are.\n" +
+            "      return@handleNullable buffered.invoke(handle, params, returns, false)\n" +
             "    }\n" +
             "    val lambda = lambdaOf(handle)\n" +
             "    wrap?.invoke(lambda) ?: lambda\n" +
@@ -710,8 +709,9 @@ export const API_EDITS: AnchoredEdits = {
           to:
             "  override fun toJni(value: SharedObject?): Any? = value\n" +
             "\n" +
-            "  // Rexc: a RexcBuffer crosses the binary buffer to Rust only as an async member's result: its handle, lent until Rust\n" +
-            '  // has read the result (RexcCalls.resolve), of which Rust takes a reference of its own (DESIGN.md, "Buffers").\n',
+            "  // Rexc: a RexcBuffer crosses the binary buffer to Rust as an async member's result or in a closure's arguments: its\n" +
+            "  // handle, lent until Rust has read it (RexcCalls.resolve, RustFunction), of which Rust takes a reference of its own\n" +
+            '  // (DESIGN.md, "Buffers").\n',
         },
         {
           from: "  override fun writeToBuffer(buf: BinaryBuffer, value: SharedObject?) {\n",

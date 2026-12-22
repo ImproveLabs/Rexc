@@ -86,4 +86,13 @@ abstract class RexcBuffersSpec : Module() {
 
   @Rexc @RexcPin(fingerprint = "a087d4e008400262", shape = "(X)S")
   abstract fun wristView(buffer: RexcBuffer): String
+
+  @Rexc @RexcPin(fingerprint = "86edd1f9dabc4d93", shape = "(fI)I")
+  abstract fun withFrame(through: RexcCallback_RexcBuffer_Int_To_Int_bb55cd7d0e30b1d8, tick: Int): Int
+
+  @Rexc @RexcPin(fingerprint = "7f556d79b2450fa3", shape = "(f)I")
+  abstract fun withFrames(through: RexcCallback_ListRexcBuffer_To_Int_255db29ac9ceebbc): Int
+
+  @Rexc @RexcPin(fingerprint = "d8923167272c12e7", shape = "a(f)b")
+  abstract suspend fun withFrameLater(through: RexcAsyncCallback_RexcBuffer_To_Int_469ca1f0aacd1d92): Int
 }

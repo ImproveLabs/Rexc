@@ -30,8 +30,21 @@ export const RexcBuffers: RexcBuffersModule & { name: string } = {
   viewStatus(buffer: Uint8Array) { const __raw = rexcWebInvoke("RexcBuffers", "viewStatus", buffer) as [unknown, ...Uint8Array[]]; const __out = __raw[0]; buffer.set(__raw[1]!.subarray(0, buffer.length)); return (__out as string); },
   staleView(buffer: Uint8Array) { const __raw = rexcWebInvoke("RexcBuffers", "staleView", buffer) as [unknown, ...Uint8Array[]]; const __out = __raw[0]; buffer.set(__raw[1]!.subarray(0, buffer.length)); return (__out as string); },
   wristView(buffer: Uint8Array) { const __raw = rexcWebInvoke("RexcBuffers", "wristView", buffer) as [unknown, ...Uint8Array[]]; const __out = __raw[0]; buffer.set(__raw[1]!.subarray(0, buffer.length)); return (__out as string); },
+  withFrame(through: (arg0: object, arg1: number) => number, tick: number) { const __rexc_c0 = rexcWebRetainClosure((__args) => through(...(__args as Parameters<typeof through>)));
+    try {
+      const __out = rexcWebInvoke("RexcBuffers", "withFrame", __rexc_c0, tick); return (__out as number);
+    } finally {
+      rexcWebReleaseClosure(__rexc_c0);
+    } },
+  withFrames(through: (arg0: object[]) => number) { const __rexc_c0 = rexcWebRetainClosure((__arg) => through(__arg as Parameters<typeof through>[0]));
+    try {
+      const __out = rexcWebInvoke("RexcBuffers", "withFrames", __rexc_c0); return (__out as number);
+    } finally {
+      rexcWebReleaseClosure(__rexc_c0);
+    } },
   async sumLater(buffer: object) { const __out = await rexcWebInvokeAsync("RexcBuffers", "sumLater", buffer); return (__out as number); },
   async frameLater() { const __out = await rexcWebInvokeAsync("RexcBuffers", "frameLater"); return (__out as Uint8Array); },
   async frameNow() { const __out = await rexcWebInvokeAsync("RexcBuffers", "frameNow"); return (__out as Uint8Array); },
   async closedLater() { const __out = await rexcWebInvokeAsync("RexcBuffers", "closedLater"); return (__out as Uint8Array); },
+  async withFrameLater(through: (arg0: object) => Promise<number>) { throw Object.assign(new Error("through is not supported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); },
 };

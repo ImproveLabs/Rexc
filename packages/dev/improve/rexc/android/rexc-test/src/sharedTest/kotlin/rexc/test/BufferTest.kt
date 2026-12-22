@@ -230,6 +230,16 @@ class BufferTest {
     assertEquals("true", report["async_result_collected_after_drop"])
     assertEquals("true", report["async_result_unawaited_collected"])
     assertEquals("ERR_REXC_BUFFER_CLOSED", report["async_result_closed"])
+    // Lent to a Rust closure: nothing holds it once the call is over, unless Rust kept a reference of its own.
+    val size = rexc.test.buffers.FrameView.BYTES
+    assertEquals("${size + 1}", report["closure_argument"])
+    assertEquals("true", report["closure_argument_collected"])
+    assertEquals("${2 * size}", report["closure_list"])
+    assertEquals("true", report["closure_list_collected"])
+    assertEquals("$size", report["async_closure_argument"])
+    assertEquals("true", report["async_closure_argument_collected"])
+    assertEquals("true", report["closure_argument_kept"])
+    assertEquals("true", report["closure_argument_collected_after_drop"])
   }
 
   @Test

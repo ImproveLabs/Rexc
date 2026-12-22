@@ -15,7 +15,8 @@ interface BufferedFunction {
 
   /**
    * Calls the closure with the bytes written to [buffer]. Returns the result's length on this
-   * thread's buffer, or throws on error.
+   * thread's buffer, or throws on error. Releases the handles (a `SharedRef`'s, a `RexcBuffer`'s) the
+   * arguments lent since [beginBuffered], as [invokeBufferedLarge] does.
    */
   fun invokeBuffered(buffer: BinaryBuffer): Int
 
@@ -24,12 +25,6 @@ interface BufferedFunction {
 
   /** Re-encodes overflowed arguments into a direct buffer and invokes the closure. */
   fun invokeBufferedLarge(params: Array<TypeConverter<Any>>, args: Array<Any?>): Int
-
-  /** Where this thread's lent `SharedRef` handles end before arguments are written. */
-  fun markRefs(): Int
-
-  /** Deletes the `SharedRef` handles this call lent. */
-  fun releaseRefs(mark: Int)
 }
 
 /**
