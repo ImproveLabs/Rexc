@@ -494,6 +494,22 @@ export const API_EDITS: AnchoredEdits = {
       ],
     },
   ],
+  "api/src/main/kotlin/io/github/expo/modules/v2/args/Trampoline.kt": [
+    {
+      kind: "object_declaration",
+      startsWith: "@CalledFromNative",
+      replacements: [
+        {
+          from: "  fun takeOverflowResult(): Any? {\n" + "    return overflowResult\n" + "  }\n",
+          to:
+            "  fun takeOverflowResult(): Any? {\n" +
+            "    // Rexc: taken, so the thread does not keep a large value until its next one.\n" +
+            "    return overflowResult.also { overflowResult = null }\n" +
+            "  }\n",
+        },
+      ],
+    },
+  ],
   "api/src/main/kotlin/io/github/expo/modules/v2/async/AsyncContext.kt": [
     {
       kind: "class_declaration",

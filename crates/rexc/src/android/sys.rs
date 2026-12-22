@@ -139,7 +139,12 @@ pub struct rexc_api {
     /// closure_new with the primitive path (rexc_android.h, rexc_closure_slots_fn).
     pub closure_new_slots:
         unsafe extern "C" fn(*mut c_void, rexc_closure_fn, rexc_closure_slots_fn, rexc_drop_fn) -> *mut rexc_closure,
+    /// Frees the memory this thread's last result pointed into, once a result over [`REXC_RESULT_KEPT`] is read.
+    pub result_release: unsafe extern "C" fn(),
 }
+
+/// The length over which the memory a result points into is released once it is read (`result_release`).
+pub const REXC_RESULT_KEPT: i64 = 64 * 1024;
 
 // The versioning rule in rexc_android.h: every entry keeps its index; new ones are appended.
 const _: () = {
@@ -180,8 +185,9 @@ const _: () = {
     pin!(ref_new, 26);
     pin!(ref_delete, 27);
     pin!(closure_new_slots, 28);
+    pin!(result_release, 29);
     assert!(
-        std::mem::size_of::<rexc_api>() == 8 + 29 * std::mem::size_of::<usize>(),
+        std::mem::size_of::<rexc_api>() == 8 + 30 * std::mem::size_of::<usize>(),
         "rexc_api grew: pin the new entries"
     );
 };

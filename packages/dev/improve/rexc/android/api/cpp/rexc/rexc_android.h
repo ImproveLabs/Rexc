@@ -107,6 +107,8 @@ typedef int64_t (*rexc_async_closure_fn)(void* ctx, const uint8_t* args, size_t 
 /** The Kotlin coroutine waiting on `call` was cancelled: drop its future and do not settle it. */
 typedef void (*rexc_cancel_fn)(void* ctx, int64_t call);
 #define REXC_PENDING (-2)
+/** The length in bytes over which a result's memory is released (rexc_api.result_release). */
+#define REXC_RESULT_KEPT (64 * 1024)
 
 /** Rexc buffers, declared in rexc_buffers.h. */
 struct rexc_buffer_api;
@@ -236,6 +238,13 @@ typedef struct rexc_api {
    * not all primitives, which Kotlin never calls so.
    */
   rexc_closure* (*closure_new_slots)(void* ctx, rexc_closure_fn call, rexc_closure_slots_fn slots, rexc_drop_fn drop);
+
+  /**
+   * Frees the memory this thread's last call result points into (`rexc_result.data`), when it is not the thread's
+   * binary buffer and is worth freeing: a result over 256 KiB, a `String` or a `ByteArray` over 64 KiB. Call it once
+   * such a result (`len` over REXC_RESULT_KEPT) is read; until then the thread keeps it, up to its next one.
+   */
+  void (*result_release)(void);
 } rexc_api;
 
 const rexc_api* rexc_android_api(void);

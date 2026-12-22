@@ -467,7 +467,8 @@ REXC_PIN(activity_unsubscribe, 25);
 REXC_PIN(ref_new, 26);
 REXC_PIN(ref_delete, 27);
 REXC_PIN(closure_new_slots, 28);
-static_assert(sizeof(rexc_api) == 2 * sizeof(uint32_t) + 29 * sizeof(void*), "rexc_api grew: pin the new entries above");
+REXC_PIN(result_release, 29);
+static_assert(sizeof(rexc_api) == 2 * sizeof(uint32_t) + 30 * sizeof(void*), "rexc_api grew: pin the new entries above");
 #undef REXC_PIN
 
 struct rexc_function {
@@ -755,14 +756,66 @@ namespace rexc::android {
 #undef REXC_ARRAY
     }
 
+    /** What a thread's scratch memory may keep between calls (Rust's Writer::with_tls_scratch keeps as much). */
+    constexpr size_t kKeptScratch = 64 * 1024;
+
     /**
-     * Keeps the last overflow result of this thread alive until its next one: Rust reads it before
-     * making another call on the thread, the same rule as the thread's buffer.
+     * What this thread's last result points into when that is not its binary buffer. Rust reads a result before it
+     * makes another call on the thread, and calls result_release once it has read a large one, so a thread keeps at
+     * most kKeptScratch bytes of each between calls.
      */
-    struct OverflowResult {
-      // Global. Not freed at thread exit (JNI may be detached by then): one buffer per thread that
-      // ever received an overflow result.
-      jobject buffer = nullptr;
+    struct ResultMemory {
+      // Global: the direct buffer of a result over 256 KiB. Deleted by result_release; one that Rust built before
+      // that entry never releases stays until the thread's next, and is not freed at thread exit (JNI may be
+      // detached by then).
+      jobject overflow = nullptr;
+      std::string text;            // a String result, in UTF-8
+      std::vector<uint8_t> bytes;  // a ByteArray result
+
+      void release(JNIEnv* env) {
+        if (overflow != nullptr) {
+          env->DeleteGlobalRef(overflow);
+          overflow = nullptr;
+        }
+        if (text.capacity() > kKeptScratch) {
+          std::string().swap(text);
+        }
+        if (bytes.capacity() > kKeptScratch) {
+          std::vector<uint8_t>().swap(bytes);
+        }
+      }
+    };
+
+    ResultMemory& resultMemory() {
+      thread_local ResultMemory memory;
+      return memory;
+    }
+
+    void resultRelease() {
+      resultMemory().release(expo::kolibri::getEnv());
+    }
+
+    /**
+     * A thread's scratch vector for one use, with room for [size] elements: taken out of [kept] for as long as this
+     * lives, so a nested use on the same thread takes its own instead of resizing this one, and put back unless it is
+     * too large to keep.
+     */
+    template <typename T>
+    struct Scratch {
+      std::vector<T>& kept;
+      std::vector<T> own;
+
+      Scratch(std::vector<T>& kept, size_t size) : kept(kept), own(std::move(kept)) {
+        kept.clear();
+        own.resize(size);
+      }
+      Scratch(const Scratch&) = delete;
+      Scratch& operator=(const Scratch&) = delete;
+      ~Scratch() {
+        if (own.capacity() * sizeof(T) <= kKeptScratch) {
+          kept = std::move(own);
+        }
+      }
     };
 
     /**
@@ -796,11 +849,9 @@ namespace rexc::android {
         setError(error, "ERR_REXC_OVERFLOW", "overflowResult returned a non-direct ByteBuffer");
         return false;
       }
-      thread_local OverflowResult kept;
-      if (kept.buffer != nullptr) {
-        env->DeleteGlobalRef(kept.buffer);
-      }
-      kept.buffer = env->NewGlobalRef(buffer);
+      ResultMemory& memory = resultMemory();
+      memory.release(env);
+      memory.overflow = env->NewGlobalRef(buffer);
       out->data = data;
       out->len = len;
       env->DeleteLocalRef(buffer);
@@ -1002,11 +1053,11 @@ namespace rexc::android {
             }
             break;
           }
-          thread_local std::string scratch;
-          utf8FromJString(env, result, scratch);
+          std::string& text = resultMemory().text;
+          utf8FromJString(env, result, text);
           env->DeleteLocalRef(result);
-          out->data = reinterpret_cast<const uint8_t*>(scratch.data());
-          out->len = static_cast<int64_t>(scratch.size());
+          out->data = reinterpret_cast<const uint8_t*>(text.data());
+          out->len = static_cast<int64_t>(text.size());
           break;
         }
         case 'B': {
@@ -1017,7 +1068,7 @@ namespace rexc::android {
             }
             break;
           }
-          thread_local std::vector<uint8_t> bytes;
+          std::vector<uint8_t>& bytes = resultMemory().bytes;
           bytes.resize(static_cast<size_t>(env->GetArrayLength(result)));
           env->GetByteArrayRegion(result, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<jbyte*>(bytes.data()));
           env->DeleteLocalRef(result);
@@ -1407,6 +1458,7 @@ namespace rexc::android {
       .ref_new = refNew,
       .ref_delete = refDelete,
       .closure_new_slots = closureNewSlots,
+      .result_release = resultRelease,
     };
 
     // --- Natives of dev.improve.rexc.RexcNatives ---------------------------------------------------------
@@ -1462,23 +1514,23 @@ namespace rexc::android {
     void nativeEmit(JNIEnv* env, jclass, jlongArray ids, jint length) {
       const jsize count = env->GetArrayLength(ids);
       jlong stackIds[8];
-      thread_local std::vector<jlong> heapIds;
+      thread_local std::vector<jlong> keptIds;
+      std::optional<Scratch<jlong>> heapIds;
       jlong* targetIds = stackIds;
       if (count > 8) [[unlikely]] {
-        heapIds.resize(static_cast<size_t>(count));
-        targetIds = heapIds.data();
+        targetIds = heapIds.emplace(keptIds, static_cast<size_t>(count)).own.data();
       }
       env->GetLongArrayRegion(ids, 0, count, targetIds);
 
       // Copied: a subscriber may call into Kotlin, which reuses this thread's buffer.
       const uint8_t* source = expo::kolibri::binary::BinaryBuffer::shared().data();
       uint8_t stackPayload[512];
-      thread_local std::vector<uint8_t> heapPayload;
+      thread_local std::vector<uint8_t> keptPayload;
+      std::optional<Scratch<uint8_t>> heapPayload;  // Its own while subscribers run: one may emit again on this thread.
       uint8_t* payloadData = stackPayload;
       const auto payloadLen = static_cast<size_t>(length);
       if (payloadLen > sizeof(stackPayload)) [[unlikely]] {
-        heapPayload.resize(payloadLen);
-        payloadData = heapPayload.data();
+        payloadData = heapPayload.emplace(keptPayload, payloadLen).own.data();
       }
       if (payloadLen > 0) {
         std::memcpy(payloadData, source, payloadLen);

@@ -13,6 +13,12 @@ import {
   git,
   runCodemod,
 } from "@-/dev.improve.rexc.configs.patching.generator";
+import { API_EDITS } from "#api-edits";
+import { BUILD_EDITS } from "#build-edits";
+import { COMPILER_PLUGIN_EDITS } from "#compiler-plugin-edits";
+import { GRADLE_PLUGIN_EDITS } from "#gradle-plugin-edits";
+import { REACT_EDITS } from "#react-edits";
+import patch from "../patch.json";
 
 const PACKAGE = path.join(import.meta.dir, "..");
 const EXPECTED = path.join(import.meta.dir, "expected.patch");
@@ -24,6 +30,12 @@ test("the codemod makes the expected diff to upstream, and a second run changes 
   expect(codemodDiff({ directory: PACKAGE, twice: true })).toBe(diff);
   // The codemod CLI runs once per file: 69 files, three times.
 }, 300_000);
+
+test("patch.json lists every file the codemod edits, or the edit would never run", () => {
+  const edited = [API_EDITS, BUILD_EDITS, COMPILER_PLUGIN_EDITS, GRADLE_PLUGIN_EDITS, REACT_EDITS];
+  const listed = new Set(patch.bundles.map((bundle) => bundle.path));
+  expect(edited.flatMap(Object.keys).filter((file) => !listed.has(file))).toEqual([]);
+});
 
 test("a file whose anchor drifted fails the codemod, naming the file and the text", () => {
   const directory = mkdtempSync(path.join(tmpdir(), "rexc-expo-modules-v2-android-drift-"));

@@ -84,6 +84,7 @@ internal class RexcEvents(private val host: RexcHost) : AsyncContext(InlineSched
       view.buffer.position = 0
       val length = Trampoline.writeResultTo(view.buffer, payload, descriptor)
       if (length < 0) {
+        Trampoline.takeOverflowResult() // Not for Rust: the thread lets go of the value.
         platformLogger.error("emitting '$name' to Rust: the payload does not fit the binary buffer", null)
         return
       }

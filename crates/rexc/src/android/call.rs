@@ -203,7 +203,8 @@ impl<'f> Call<'f> {
         };
         let owns_buffer = self.function.buffer_result && result.is_null == 0;
         let owns_ref = self.function.ref_result && result.is_null == 0;
-        Ok(Outcome { result, generation, api, owns_buffer, owns_ref })
+        let large = self.function.borrows_scratch && result.len > sys::REXC_RESULT_KEPT;
+        Ok(Outcome { result, generation, api, owns_buffer, owns_ref, large })
     }
 
     /// Starts an async (`suspend`) member now. Dropping the returned future cancels the Kotlin coroutine; a call that
@@ -267,12 +268,19 @@ pub struct Outcome {
     /// Whether the result is a platform object's global reference not yet adopted by `shared_ref()`: dropping the
     /// Outcome then deletes it.
     owns_ref: bool,
+    /// Whether the result points into per-thread memory too large for the thread to keep: dropping the Outcome, read
+    /// or not, releases it.
+    large: bool,
 }
 
 impl Drop for Outcome {
     fn drop(&mut self) {
         if self.owns_ref {
             unsafe { (self.api.ref_delete)(self.result.value.l) }
+        }
+        // Unless a later call on this thread took the memory over.
+        if self.large && CALLS.with(|calls| calls.get()) == self.generation {
+            unsafe { (self.api.result_release)() }
         }
         if self.owns_buffer {
             let raw = sys::rexc_buffer_ref {

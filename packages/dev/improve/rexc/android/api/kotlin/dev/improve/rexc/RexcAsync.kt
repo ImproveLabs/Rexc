@@ -89,6 +89,7 @@ object RexcCalls {
         return
       }
       if (length < 0) {
+        Trampoline.takeOverflowResult() // Not for Rust: the thread lets go of the value.
         reject(id, "ERR_REXC_RESULT_TOO_LARGE", "The result does not fit the binary buffer")
         return
       }

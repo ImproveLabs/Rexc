@@ -439,6 +439,19 @@ index 5d59108..6e42f1c 100644
    open fun `views$ExpoModulesV2`(): List<ViewType> = emptyList()
  
    open fun onDestroy() = Unit
+diff --git a/api/src/main/kotlin/io/github/expo/modules/v2/args/Trampoline.kt b/api/src/main/kotlin/io/github/expo/modules/v2/args/Trampoline.kt
+index 3703b23..fbb1181 100644
+--- a/api/src/main/kotlin/io/github/expo/modules/v2/args/Trampoline.kt
++++ b/api/src/main/kotlin/io/github/expo/modules/v2/args/Trampoline.kt
+@@ -119,6 +119,7 @@ object Trampoline {
+   @JvmStatic
+   @CalledFromNative(by = "expo-modules-v2/jni/JTrampoline.h")
+   fun takeOverflowResult(): Any? {
+-    return overflowResult
++    // Rexc: taken, so the thread does not keep a large value until its next one.
++    return overflowResult.also { overflowResult = null }
+   }
+ }
 diff --git a/api/src/main/kotlin/io/github/expo/modules/v2/async/AsyncContext.kt b/api/src/main/kotlin/io/github/expo/modules/v2/async/AsyncContext.kt
 index d5611df..3682f35 100644
 --- a/api/src/main/kotlin/io/github/expo/modules/v2/async/AsyncContext.kt
