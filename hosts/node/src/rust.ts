@@ -181,8 +181,8 @@ function toPath(location: string | URL): string {
 }
 
 /**
- * Open a Rexc link library built for Bun and Node and make its Rust modules callable. Import the generated
- * `<Module>.gen.ts` after this returns: it reads `globalThis.expo.modules` when it is evaluated.
+ * Open a Rexc link library built for Bun and Node and make its Rust modules callable. Call a generated
+ * `<Module>.gen.ts` only after this returns: it looks in `globalThis.expo.modules` at its first use.
  */
 export function loadRexcRustLibrary(library: string | URL, options: LoadRustOptions = {}): RexcRustLibrary {
   let path = toPath(library);

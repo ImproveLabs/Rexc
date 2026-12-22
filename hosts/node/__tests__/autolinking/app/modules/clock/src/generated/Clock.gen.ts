@@ -6,13 +6,22 @@ export type ClockModule = {
   nowMs(): number;
 };
 
-const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown>> } }).expo?.modules?.["Clock"];
-export const Clock = (native?.__rexcFingerprint === "c6b1e2321c64e4a1"
-  ? native
-  : Object.fromEntries(["nowMs"].map((member) => {
+/** The app's functions, looked up at the first use of one. They then replace the getters below. */
+const load = (): ClockModule => {
+  const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown>> } }).expo?.modules?.["Clock"];
+  const current = native?.__rexcFingerprint === "c6b1e2321c64e4a1";
+  return Object.fromEntries(["nowMs"].map((member) => {
     const entry = native && Object.prototype.hasOwnProperty.call(native, member) ? native[member] : undefined;
     const missing = () => {
       throw Object.assign(new Error("Rust module Clock." + member + " is missing from the installed app. Rebuild the app."), { code: "ERR_REXC_DRIFT" });
     };
-    return [member, typeof entry === "function" ? entry.bind(native) : missing];
-  }))) as unknown as ClockModule;
+    const value = typeof entry !== "function" ? missing : current ? entry : entry.bind(native);
+    // Without the module, the next use looks again: the app may not have installed it yet.
+    if (native) Reflect.defineProperty(Clock, member, { value, enumerable: true, writable: true });
+    return [member, value];
+  })) as unknown as ClockModule;
+};
+
+export const Clock: ClockModule = {
+  get nowMs() { return load().nowMs; },
+};

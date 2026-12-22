@@ -6,13 +6,23 @@ export type HostProbeModule = {
   emitSync(value: number, listener: RexcInputs.TickListener): void;
 };
 
-const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown>> } }).expo?.modules?.["HostProbe"];
-export const HostProbe = (native?.__rexcFingerprint === "3a6d5d0c524b1bea"
-  ? native
-  : Object.fromEntries(["delayedDouble", "emitSync"].map((member) => {
+/** The app's functions, looked up at the first use of one. They then replace the getters below. */
+const load = (): HostProbeModule => {
+  const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown>> } }).expo?.modules?.["HostProbe"];
+  const current = native?.__rexcFingerprint === "3a6d5d0c524b1bea";
+  return Object.fromEntries(["delayedDouble", "emitSync"].map((member) => {
     const entry = native && Object.prototype.hasOwnProperty.call(native, member) ? native[member] : undefined;
     const missing = () => {
       throw Object.assign(new Error("Rust module HostProbe." + member + " is missing from the installed app. Rebuild the app."), { code: "ERR_REXC_DRIFT" });
     };
-    return [member, typeof entry === "function" ? entry.bind(native) : missing];
-  }))) as unknown as HostProbeModule;
+    const value = typeof entry !== "function" ? missing : current ? entry : entry.bind(native);
+    // Without the module, the next use looks again: the app may not have installed it yet.
+    if (native) Reflect.defineProperty(HostProbe, member, { value, enumerable: true, writable: true });
+    return [member, value];
+  })) as unknown as HostProbeModule;
+};
+
+export const HostProbe: HostProbeModule = {
+  get delayedDouble() { return load().delayedDouble; },
+  get emitSync() { return load().emitSync; },
+};

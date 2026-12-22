@@ -4,13 +4,22 @@ export type CollidingModule = {
   ping(): number;
 };
 
-const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown>> } }).expo?.modules?.["Colliding"];
-export const Colliding = (native?.__rexcFingerprint === "704e711590f0ca2e"
-  ? native
-  : Object.fromEntries(["ping"].map((member) => {
+/** The app's functions, looked up at the first use of one. They then replace the getters below. */
+const load = (): CollidingModule => {
+  const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown>> } }).expo?.modules?.["Colliding"];
+  const current = native?.__rexcFingerprint === "704e711590f0ca2e";
+  return Object.fromEntries(["ping"].map((member) => {
     const entry = native && Object.prototype.hasOwnProperty.call(native, member) ? native[member] : undefined;
     const missing = () => {
       throw Object.assign(new Error("Rust module Colliding." + member + " is missing from the installed app. Rebuild the app."), { code: "ERR_REXC_DRIFT" });
     };
-    return [member, typeof entry === "function" ? entry.bind(native) : missing];
-  }))) as unknown as CollidingModule;
+    const value = typeof entry !== "function" ? missing : current ? entry : entry.bind(native);
+    // Without the module, the next use looks again: the app may not have installed it yet.
+    if (native) Reflect.defineProperty(Colliding, member, { value, enumerable: true, writable: true });
+    return [member, value];
+  })) as unknown as CollidingModule;
+};
+
+export const Colliding: CollidingModule = {
+  get ping() { return load().ping; },
+};

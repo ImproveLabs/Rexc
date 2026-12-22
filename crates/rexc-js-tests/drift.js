@@ -4,9 +4,9 @@
   installed.__rexcFingerprint = "old";
   const missing = !installed.nextValue;
   const { RustCounter } = require("../rexc-counter/generated/typescript/RustCounter.gen");
-  if (RustCounter === installed) throw Error("drift check was skipped");
   if (!missing) {
     if (RustCounter.nextValue(8) !== 9) throw Error("old function unavailable");
+    if (RustCounter.nextValue === installed.nextValue) throw Error("drift check was skipped");
     delete installed.nextValue;
     return;
   }
@@ -30,7 +30,7 @@
   const prototype = Object.getPrototypeOf(existing);
   if (Object.getOwnPropertyDescriptor(prototype, "cancel").value) delete prototype.cancel;
   const { Downloads } = require("../rexc-codegen/tests/fixtures/crates/rexc-lifetimes-fixture/generated/typescript/Downloads.gen");
-  if (Downloads === native) throw Error("missing object drift check");
+  if (Downloads.start === native.start) throw Error("missing object drift check");
   for (const object of [existing, Downloads.start("test", () => {})]) {
     try {
       object.cancel();

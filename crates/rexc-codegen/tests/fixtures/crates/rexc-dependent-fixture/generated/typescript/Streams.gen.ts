@@ -16,14 +16,28 @@ export type StreamsModule = {
   bundle(label: string, watch: RexcInputs.Watch): Bundle;
 };
 
-const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown> & { __rexcExpect?: (members: Record<string, string[]>) => void }> } }).expo?.modules?.["Streams"];
-if (native?.__rexcFingerprint !== "12a35ea4110f15e0") native?.__rexcExpect?.({"Bundle":["add","first","listen"],"Watch":["count","cancel"]});
-export const Streams = (native?.__rexcFingerprint === "12a35ea4110f15e0"
-  ? native
-  : Object.fromEntries(["watch", "settle", "open", "cancel", "group", "bundle"].map((member) => {
+/** The app's functions, looked up at the first use of one. They then replace the getters below. */
+const load = (): StreamsModule => {
+  const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown> & { __rexcExpect?: (members: Record<string, string[]>) => void }> } }).expo?.modules?.["Streams"];
+  const current = native?.__rexcFingerprint === "12a35ea4110f15e0";
+  if (!current) native?.__rexcExpect?.({"Bundle":["add","first","listen"],"Watch":["count","cancel"]});
+  return Object.fromEntries(["watch", "settle", "open", "cancel", "group", "bundle"].map((member) => {
     const entry = native && Object.prototype.hasOwnProperty.call(native, member) ? native[member] : undefined;
     const missing = () => {
       throw Object.assign(new Error("Rust module Streams." + member + " is missing from the installed app. Rebuild the app."), { code: "ERR_REXC_DRIFT" });
     };
-    return [member, typeof entry === "function" ? entry.bind(native) : missing];
-  }))) as unknown as StreamsModule;
+    const value = typeof entry !== "function" ? missing : current ? entry : entry.bind(native);
+    // Without the module, the next use looks again: the app may not have installed it yet.
+    if (native) Reflect.defineProperty(Streams, member, { value, enumerable: true, writable: true });
+    return [member, value];
+  })) as unknown as StreamsModule;
+};
+
+export const Streams: StreamsModule = {
+  get watch() { return load().watch; },
+  get settle() { return load().settle; },
+  get open() { return load().open; },
+  get cancel() { return load().cancel; },
+  get group() { return load().group; },
+  get bundle() { return load().bundle; },
+};

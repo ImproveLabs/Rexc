@@ -11,7 +11,8 @@ const native = {
 };
 
 globalThis.expo = { modules: { Downloads: native } };
-assert.equal((await import(`${moduleFile.href}?matching`)).Downloads, native);
+const { Downloads: current } = await import(`${moduleFile.href}?matching`);
+assert.equal(current.start, native.start);
 
 let expected;
 globalThis.expo.modules.Downloads = {
@@ -20,5 +21,6 @@ globalThis.expo.modules.Downloads = {
   __rexcExpect(value) { expected = value; },
 };
 const { Downloads } = await import(`${moduleFile.href}?old`);
-assert.deepEqual(expected, { Download: ["received", "cancel", "finished"] });
+assert.equal(expected, undefined, "importing the module looked it up");
 assert.equal(Downloads.start("file", () => {}), download);
+assert.deepEqual(expected, { Download: ["received", "cancel", "finished"] });

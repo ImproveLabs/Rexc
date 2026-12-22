@@ -69,21 +69,18 @@ pub(crate) fn module_file(
     let objects = &exports.lifetimes.dependencies[&*module.name].1;
     let expectation =
         if objects.is_empty() { "" } else { " & { __rexcExpect?: (members: Record<string, string[]>) => void }" };
-    writeln!(body, "const native = (globalThis as {{ expo?: {{ modules?: Record<string, Record<string, unknown>{expectation}> }} }}).expo?.modules?.[{registry}];").unwrap();
+    body.push_str("/** The app's functions, looked up at the first use of one. They then replace the getters below. */\n");
+    writeln!(body, "const load = (): {name}Module => {{").unwrap();
+    writeln!(body, "  const native = (globalThis as {{ expo?: {{ modules?: Record<string, Record<string, unknown>{expectation}> }} }}).expo?.modules?.[{registry}];").unwrap();
+    writeln!(body, "  const current = native?.__rexcFingerprint === \"{fingerprint}\";").unwrap();
     if !objects.is_empty() {
         let members: std::collections::BTreeMap<_, Vec<_>> = objects
             .iter()
             .map(|&name| (name, exports.lifetimes.objects[name].functions.iter().map(|f| &f.js_name).collect()))
             .collect();
-        writeln!(
-            body,
-            "if (native?.__rexcFingerprint !== \"{fingerprint}\") native?.__rexcExpect?.({});",
-            serde_json::to_string(&members).unwrap()
-        )
-        .unwrap();
+        writeln!(body, "  if (!current) native?.__rexcExpect?.({});", serde_json::to_string(&members).unwrap()).unwrap();
     }
-    writeln!(body, "export const {name} = (native?.__rexcFingerprint === \"{fingerprint}\"").unwrap();
-    writeln!(body, "  ? native\n  : Object.fromEntries([{members}].map((member) => {{").unwrap();
+    writeln!(body, "  return Object.fromEntries([{members}].map((member) => {{").unwrap();
     body.push_str("    const entry = native && Object.prototype.hasOwnProperty.call(native, member) ? native[member] : undefined;\n");
     body.push_str("    const missing = () => {\n");
     writeln!(
@@ -93,8 +90,22 @@ pub(crate) fn module_file(
         literal(" is missing from the installed app. Rebuild the app."),
     )
     .unwrap();
-    body.push_str("    };\n    return [member, typeof entry === \"function\" ? entry.bind(native) : missing];\n");
-    writeln!(body, "  }}))) as unknown as {name}Module;").unwrap();
+    body.push_str("    };\n");
+    body.push_str("    const value = typeof entry !== \"function\" ? missing : current ? entry : entry.bind(native);\n");
+    body.push_str("    // Without the module, the next use looks again: the app may not have installed it yet.\n");
+    writeln!(
+        body,
+        "    if (native) Reflect.defineProperty({name}, member, {{ value, enumerable: true, writable: true }});"
+    )
+    .unwrap();
+    writeln!(body, "    return [member, value];\n  }})) as unknown as {name}Module;\n}};\n").unwrap();
+    writeln!(body, "export const {name}: {name}Module = {{").unwrap();
+    for function in &module.functions {
+        let member = property(&function.js_name);
+        let access = if member == function.js_name { format!(".{member}") } else { format!("[{member}]") };
+        writeln!(body, "  get {member}() {{ return load(){access}; }},").unwrap();
+    }
+    body.push_str("};\n");
 
     let mut out = format!("// {}\n", krate.module_header(&module.name));
     if !used.is_empty() {

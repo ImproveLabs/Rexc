@@ -10,14 +10,28 @@ export type DownloadsModule = {
   cancel(item: RexcInputs.Download): void;
 };
 
-const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown> & { __rexcExpect?: (members: Record<string, string[]>) => void }> } }).expo?.modules?.["Downloads"];
-if (native?.__rexcFingerprint !== "df7a9687b3202cb4") native?.__rexcExpect?.({"Download":["received","cancel","finished"]});
-export const Downloads = (native?.__rexcFingerprint === "df7a9687b3202cb4"
-  ? native
-  : Object.fromEntries(["start", "observe", "size", "group", "active", "cancel"].map((member) => {
+/** The app's functions, looked up at the first use of one. They then replace the getters below. */
+const load = (): DownloadsModule => {
+  const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown> & { __rexcExpect?: (members: Record<string, string[]>) => void }> } }).expo?.modules?.["Downloads"];
+  const current = native?.__rexcFingerprint === "df7a9687b3202cb4";
+  if (!current) native?.__rexcExpect?.({"Download":["received","cancel","finished"]});
+  return Object.fromEntries(["start", "observe", "size", "group", "active", "cancel"].map((member) => {
     const entry = native && Object.prototype.hasOwnProperty.call(native, member) ? native[member] : undefined;
     const missing = () => {
       throw Object.assign(new Error("Rust module Downloads." + member + " is missing from the installed app. Rebuild the app."), { code: "ERR_REXC_DRIFT" });
     };
-    return [member, typeof entry === "function" ? entry.bind(native) : missing];
-  }))) as unknown as DownloadsModule;
+    const value = typeof entry !== "function" ? missing : current ? entry : entry.bind(native);
+    // Without the module, the next use looks again: the app may not have installed it yet.
+    if (native) Reflect.defineProperty(Downloads, member, { value, enumerable: true, writable: true });
+    return [member, value];
+  })) as unknown as DownloadsModule;
+};
+
+export const Downloads: DownloadsModule = {
+  get start() { return load().start; },
+  get observe() { return load().observe; },
+  get size() { return load().size; },
+  get group() { return load().group; },
+  get active() { return load().active; },
+  get cancel() { return load().cancel; },
+};

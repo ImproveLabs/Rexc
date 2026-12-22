@@ -8,13 +8,23 @@ export type SceneModule = {
   started(): string[];
 };
 
-const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown>> } }).expo?.modules?.["Scene"];
-export const Scene = (native?.__rexcFingerprint === "040f7c29f4daf521"
-  ? native
-  : Object.fromEntries(["hello", "started"].map((member) => {
+/** The app's functions, looked up at the first use of one. They then replace the getters below. */
+const load = (): SceneModule => {
+  const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown>> } }).expo?.modules?.["Scene"];
+  const current = native?.__rexcFingerprint === "040f7c29f4daf521";
+  return Object.fromEntries(["hello", "started"].map((member) => {
     const entry = native && Object.prototype.hasOwnProperty.call(native, member) ? native[member] : undefined;
     const missing = () => {
       throw Object.assign(new Error("Rust module Scene." + member + " is missing from the installed app. Rebuild the app."), { code: "ERR_REXC_DRIFT" });
     };
-    return [member, typeof entry === "function" ? entry.bind(native) : missing];
-  }))) as unknown as SceneModule;
+    const value = typeof entry !== "function" ? missing : current ? entry : entry.bind(native);
+    // Without the module, the next use looks again: the app may not have installed it yet.
+    if (native) Reflect.defineProperty(Scene, member, { value, enumerable: true, writable: true });
+    return [member, value];
+  })) as unknown as SceneModule;
+};
+
+export const Scene: SceneModule = {
+  get hello() { return load().hello; },
+  get started() { return load().started; },
+};

@@ -29,14 +29,44 @@ export type WebRustModule = {
   passClosureToPlatform(): number;
 };
 
-const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown> & { __rexcExpect?: (members: Record<string, string[]>) => void }> } }).expo?.modules?.["WebRust"];
-if (native?.__rexcFingerprint !== "4809ee586141b57f") native?.__rexcExpect?.({"WebCounter":["value","mount","placement","addLater","bump"]});
-export const WebRust = (native?.__rexcFingerprint === "4809ee586141b57f"
-  ? native
-  : Object.fromEntries(["platformScale", "combine", "echoU8", "echoU16", "echoU32", "echoU64", "echoI16", "echoI64", "echoF32", "echoF64", "echoDate", "echoString", "greet", "translate", "axisName", "applyStep", "makeCounter", "emitFixtureTick", "beginRustTickListen", "drainRustTicks", "endRustTickListen", "passClosureToPlatform"].map((member) => {
+/** The app's functions, looked up at the first use of one. They then replace the getters below. */
+const load = (): WebRustModule => {
+  const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown> & { __rexcExpect?: (members: Record<string, string[]>) => void }> } }).expo?.modules?.["WebRust"];
+  const current = native?.__rexcFingerprint === "4809ee586141b57f";
+  if (!current) native?.__rexcExpect?.({"WebCounter":["value","mount","placement","addLater","bump"]});
+  return Object.fromEntries(["platformScale", "combine", "echoU8", "echoU16", "echoU32", "echoU64", "echoI16", "echoI64", "echoF32", "echoF64", "echoDate", "echoString", "greet", "translate", "axisName", "applyStep", "makeCounter", "emitFixtureTick", "beginRustTickListen", "drainRustTicks", "endRustTickListen", "passClosureToPlatform"].map((member) => {
     const entry = native && Object.prototype.hasOwnProperty.call(native, member) ? native[member] : undefined;
     const missing = () => {
       throw Object.assign(new Error("Rust module WebRust." + member + " is missing from the installed app. Rebuild the app."), { code: "ERR_REXC_DRIFT" });
     };
-    return [member, typeof entry === "function" ? entry.bind(native) : missing];
-  }))) as unknown as WebRustModule;
+    const value = typeof entry !== "function" ? missing : current ? entry : entry.bind(native);
+    // Without the module, the next use looks again: the app may not have installed it yet.
+    if (native) Reflect.defineProperty(WebRust, member, { value, enumerable: true, writable: true });
+    return [member, value];
+  })) as unknown as WebRustModule;
+};
+
+export const WebRust: WebRustModule = {
+  get platformScale() { return load().platformScale; },
+  get combine() { return load().combine; },
+  get echoU8() { return load().echoU8; },
+  get echoU16() { return load().echoU16; },
+  get echoU32() { return load().echoU32; },
+  get echoU64() { return load().echoU64; },
+  get echoI16() { return load().echoI16; },
+  get echoI64() { return load().echoI64; },
+  get echoF32() { return load().echoF32; },
+  get echoF64() { return load().echoF64; },
+  get echoDate() { return load().echoDate; },
+  get echoString() { return load().echoString; },
+  get greet() { return load().greet; },
+  get translate() { return load().translate; },
+  get axisName() { return load().axisName; },
+  get applyStep() { return load().applyStep; },
+  get makeCounter() { return load().makeCounter; },
+  get emitFixtureTick() { return load().emitFixtureTick; },
+  get beginRustTickListen() { return load().beginRustTickListen; },
+  get drainRustTicks() { return load().drainRustTicks; },
+  get endRustTickListen() { return load().endRustTickListen; },
+  get passClosureToPlatform() { return load().passClosureToPlatform; },
+};

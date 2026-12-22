@@ -20,14 +20,35 @@ export type WorkspaceShellModule = {
 
 export type WorkspaceShellValidateOwnerErrorCode = "ERR_INVALID_OWNER";
 
-const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown> & { __rexcExpect?: (members: Record<string, string[]>) => void }> } }).expo?.modules?.["WorkspaceShell"];
-if (native?.__rexcFingerprint !== "0fe6dc6d3670831b") native?.__rexcExpect?.({"WebCounter":["value","mount","placement","addLater","bump"]});
-export const WorkspaceShell = (native?.__rexcFingerprint === "0fe6dc6d3670831b"
-  ? native
-  : Object.fromEntries(["echoCounters", "echoBoxes", "echoIndex", "ownedCounter", "echoBox", "boxedCounter", "echoState", "extensionUsage", "nested", "readCounter", "validateOwner", "applyChange", "delayedOwner"].map((member) => {
+/** The app's functions, looked up at the first use of one. They then replace the getters below. */
+const load = (): WorkspaceShellModule => {
+  const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown> & { __rexcExpect?: (members: Record<string, string[]>) => void }> } }).expo?.modules?.["WorkspaceShell"];
+  const current = native?.__rexcFingerprint === "0fe6dc6d3670831b";
+  if (!current) native?.__rexcExpect?.({"WebCounter":["value","mount","placement","addLater","bump"]});
+  return Object.fromEntries(["echoCounters", "echoBoxes", "echoIndex", "ownedCounter", "echoBox", "boxedCounter", "echoState", "extensionUsage", "nested", "readCounter", "validateOwner", "applyChange", "delayedOwner"].map((member) => {
     const entry = native && Object.prototype.hasOwnProperty.call(native, member) ? native[member] : undefined;
     const missing = () => {
       throw Object.assign(new Error("Rust module WorkspaceShell." + member + " is missing from the installed app. Rebuild the app."), { code: "ERR_REXC_DRIFT" });
     };
-    return [member, typeof entry === "function" ? entry.bind(native) : missing];
-  }))) as unknown as WorkspaceShellModule;
+    const value = typeof entry !== "function" ? missing : current ? entry : entry.bind(native);
+    // Without the module, the next use looks again: the app may not have installed it yet.
+    if (native) Reflect.defineProperty(WorkspaceShell, member, { value, enumerable: true, writable: true });
+    return [member, value];
+  })) as unknown as WorkspaceShellModule;
+};
+
+export const WorkspaceShell: WorkspaceShellModule = {
+  get echoCounters() { return load().echoCounters; },
+  get echoBoxes() { return load().echoBoxes; },
+  get echoIndex() { return load().echoIndex; },
+  get ownedCounter() { return load().ownedCounter; },
+  get echoBox() { return load().echoBox; },
+  get boxedCounter() { return load().boxedCounter; },
+  get echoState() { return load().echoState; },
+  get extensionUsage() { return load().extensionUsage; },
+  get nested() { return load().nested; },
+  get readCounter() { return load().readCounter; },
+  get validateOwner() { return load().validateOwner; },
+  get applyChange() { return load().applyChange; },
+  get delayedOwner() { return load().delayedOwner; },
+};

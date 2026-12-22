@@ -1259,9 +1259,11 @@ a separate dynamic library, and a Rust module cannot share a name with a Swift m
 ### TypeScript
 
 The generator writes `generated/typescript/<Module>.gen.ts` with TSDoc, function signatures, declared error codes
-and one exported constant that looks up the module with its fingerprint. If the installed app has a different
-fingerprint, a missing function throws `ERR_REXC_DRIFT` with its name and a request to rebuild the app.
-Functions the app provides keep working.
+and one exported constant for the module. The constant looks up the module at the first use of one of its functions,
+so importing the file costs no native call, and a module nobody uses is never made. From then on it holds the app's
+functions themselves. If the installed app has a different fingerprint, a missing function throws `ERR_REXC_DRIFT`
+with its name and a request to rebuild the app. Functions the app provides keep working. A use before the app has
+installed the module throws the same error, and the next use looks again.
 
 ### Objects and subscriptions
 
@@ -1358,8 +1360,8 @@ RustCounter.nextValue(4, 3); // 7
 ```
 
 - `loadRexcRustLibrary` opens the add-on with `process.dlopen` and installs its modules in `globalThis.expo.modules`,
-  where every generated `<Module>.gen.ts` looks, so import the bindings after it returns. `requireRexcModule` finds
-  them too.
+  where every generated `<Module>.gen.ts` looks at its first use, so call the bindings only after it returns.
+  `requireRexcModule` finds them too.
 - One scope per Node-API environment (the main thread and each worker), torn down by the environment's cleanup hook:
   it cancels futures, releases objects and drops listeners, as a Hermes reload does.
 - Completions and listener calls reach the JavaScript thread through one thread-safe function per environment, which

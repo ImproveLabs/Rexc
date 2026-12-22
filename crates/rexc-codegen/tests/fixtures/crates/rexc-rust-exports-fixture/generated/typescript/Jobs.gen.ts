@@ -24,13 +24,24 @@ export type JobsStatusError =
   | (Error & { readonly code: "ERR_UNKNOWN_JOB"; jobId: bigint })
   | (Error & { readonly code: "ERR_QUEUE_BUSY"; retryAfterMs: number });
 
-const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown>> } }).expo?.modules?.["JobQueue"];
-export const Jobs = (native?.__rexcFingerprint === "9e67a7717df89927"
-  ? native
-  : Object.fromEntries(["status", "enqueue", "echoStates"].map((member) => {
+/** The app's functions, looked up at the first use of one. They then replace the getters below. */
+const load = (): JobsModule => {
+  const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown>> } }).expo?.modules?.["JobQueue"];
+  const current = native?.__rexcFingerprint === "9e67a7717df89927";
+  return Object.fromEntries(["status", "enqueue", "echoStates"].map((member) => {
     const entry = native && Object.prototype.hasOwnProperty.call(native, member) ? native[member] : undefined;
     const missing = () => {
       throw Object.assign(new Error("Rust module JobQueue." + member + " is missing from the installed app. Rebuild the app."), { code: "ERR_REXC_DRIFT" });
     };
-    return [member, typeof entry === "function" ? entry.bind(native) : missing];
-  }))) as unknown as JobsModule;
+    const value = typeof entry !== "function" ? missing : current ? entry : entry.bind(native);
+    // Without the module, the next use looks again: the app may not have installed it yet.
+    if (native) Reflect.defineProperty(Jobs, member, { value, enumerable: true, writable: true });
+    return [member, value];
+  })) as unknown as JobsModule;
+};
+
+export const Jobs: JobsModule = {
+  get status() { return load().status; },
+  get enqueue() { return load().enqueue; },
+  get echoStates() { return load().echoStates; },
+};

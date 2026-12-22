@@ -24,8 +24,9 @@ export const cases: Record<string, () => Promise<void> | void> = {
   "the generated binding finds the Rust module": async () => {
     const loaded = loadRexcRustLibrary(library());
     const { RustCounter } = (await import("../../../crates/rexc-counter/generated/typescript/RustCounter.gen.ts")) as Any;
-    assert.equal(RustCounter, loaded.module("RustCounter"), "the fingerprint must match the built library");
-    assert.equal(RustCounter, requireRexcModule("RustCounter"));
+    const { nextValue }: Any = loaded.module("RustCounter");
+    assert.equal(RustCounter.nextValue, nextValue, "the fingerprint must match the built library");
+    assert.equal(requireRexcModule<Any>("RustCounter").nextValue, nextValue);
     assert.equal(RustCounter.nextValue(1), 2);
     assert.equal(RustCounter.nextValue(4, 3), 7);
   },

@@ -10,7 +10,7 @@ import { RustCounter } from "../rexc-counter/generated/typescript/RustCounter.ge
     }
     throw Error("missing " + code);
   }
-  assert(RustCounter === expo.modules.RustCounter, "generated fingerprint must match");
+  assert(RustCounter.nextValue === expo.modules.RustCounter.nextValue, "generated fingerprint must match");
   assert(RustCounter.nextValue(1) === 2 && RustCounter.nextValue(4, 3) === 7, "sample");
   throws(() => RustCounter.nextValue(2147483647), "ERR_COUNTER_OVERFLOW", "overflow");
   const m = expo.modules.Check;
@@ -102,7 +102,7 @@ import { RustCounter } from "../rexc-counter/generated/typescript/RustCounter.ge
 // Only an identical transitive fingerprint selects the original module.
 (function () {
   const { Downloads } = require("../rexc-codegen/tests/fixtures/crates/rexc-lifetimes-fixture/generated/typescript/Downloads.gen");
-  if (Downloads !== expo.modules.Downloads) throw Error("object or listener fingerprint drift");
+  if (Downloads.start !== expo.modules.Downloads.start) throw Error("object or listener fingerprint drift");
   const download = Downloads.start("test", () => {});
   if (Downloads.group([download]).items[0] !== download || Downloads.active(download).handle !== download)
     throw Error("object lost identity in a derived type");
