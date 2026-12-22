@@ -213,6 +213,18 @@ newer core. Every entry's index is pinned at compile time on both sides (`static
 build. `JNI_OnLoad` also compares the Kotlin classes' `RexcAbi.VERSION` with the core's and refuses to load on a
 mismatch, since a consumer compiles `librexc-core` from the AAR's C++ sources.
 
+### Android: who ends what crosses
+
+- **A result in the thread's memory.** A String, byte array or encoded result points into memory the thread reuses for
+  its next call. A thread keeps up to 64 KiB of it. A larger result is released when Rust drops what it read it from
+  (`rexc_api.result_release`), so one large result doesn't stay for as long as the thread lives.
+- **An async closure's call is settled once.** The Rust future and a Kotlin cancel race; whichever removes the call from
+  Rust's table of pending calls settles it, and the other does nothing. A cancel that arrives before the call is
+  registered is remembered and ends it as it registers. Settling always reaches Kotlin, also when the result can't be
+  handed over: the call then fails.
+- **A failed call.** When a closure call fails after its arguments were written, the handles they lent are deleted before
+  the exception leaves Kotlin, on every path.
+
 ### Apple: main-actor members
 
 Expo requires a `@MainActor` module function to be async and binds synchronous functions on the JavaScript thread, so
@@ -272,6 +284,14 @@ different layout fails with `ERR_REXC_LAYOUT_DRIFT` naming the field.
 | Rust's reference | a JNI global reference | one count |
 | JavaScript | an opaque Expo shared object | an `ArrayBuffer` over the same memory |
 | Accessor to use | the view up to 15 reads or 47 writes of one record per frame; a snapshot from 16 reads or 48 writes | the view at every size |
+
+**Crossing.** A handle in the binary buffer follows the lent/given rule of "Platform objects" below, on both platforms:
+in arguments and payloads it is lent, and whoever reads it takes a reference of its own; in a result it is given, and
+the reader adopts it. So a buffer or a Rust closure in arguments that are only partly read, or refused, or read by
+several subscribers, is neither leaked nor released twice. The async form of a synchronous `@MainActor` member keeps what
+its arguments lend until the main queue has run it. On Android, Kotlin reads a `RexcBuffer` only from a parameter of its
+own: a member that takes one inside another value doesn't compile, and one a closure returns is refused with
+`ERR_REXC_BUFFER_POSITION`, naming the member.
 
 On Android a generated view's per-field access goes through `ByteBuffer`, which costs more than a bulk copy once a
 frame touches many fields of a record, hence the snapshot mode (`snapshot()`, `load()`, `commit()`), with phase checks
@@ -335,7 +355,8 @@ released `Surface` stays a valid Java object, and `ANativeWindow_fromSurface` on
   for Rust (a closure's argument, an event's payload) is valid until that call or emit returns; Kotlin deletes it
   then. Decoding it takes Rust's own reference, so any number of subscribers, or none, is fine. A handle Rust writes
   as a closure's result is a new reference that Kotlin adopts when it reads the result.
-  A `RexcBuffer` in a closure's arguments, on its own or inside a list, is lent the same way.
+  A `RexcBuffer` in a closure's arguments, on its own or inside a list, is lent the same way, and so is a Rust closure
+  in a member's arguments on Apple.
 - Nowhere else: not inside a record, list, map or union, not as an async member's result, and not in a `suspend` or
   `Promise` lambda. Each of those could leave a written handle unread (a cancelled call, a member that is not callable
   from Rust), which would leak it. The declaration refuses them (`REXC0220`), pointing at the position.
@@ -419,6 +440,5 @@ Rexc makes the two platforms look the same where they are the same, and does not
 - On Android, `legacyAppContext` is React-only for modules on Rexc's context: use `androidContext` and
   `currentActivity`.
 - On Android with minSdk below 29, C++ `thread_local`s go through emulated TLS.
-- A Kotlin cancel that races the start of a Rust async closure can leave the Rust future running, unobserved. A
-  `Promise`-returning Kotlin lambda cannot be cancelled, because Expo's `Promise` has no cancel. On Apple, cancelling
-  the Swift task does not cancel a Rust future it awaits.
+- A `Promise`-returning Kotlin lambda cannot be cancelled, because Expo's `Promise` has no cancel. On Apple, cancelling
+  the Swift task does not cancel a Rust future it awaits, so the call and what it holds stay until that future ends.

@@ -471,7 +471,9 @@ let result = rexc::block_on(callbacks.map_async("hi", &later))?;
 - On Android, `Closure::new` uses the current host (`new_in(&host, …)` takes one explicitly), and `detach()` hands
   ownership to Kotlin: the Rust box is dropped when the collector frees the last lambda. On Apple, and in mocks,
   `detach()` leaves it unrevoked to whoever holds it (Swift, or a mock's `HeldClosure`, section 13), so code
-  that hands a module a closure for good compiles and runs the same on a Mac against its mock.
+  that hands a module a closure for good compiles and runs the same on a Mac against its mock. On web, dropping an
+  `AsyncClosure` releases it like a `Closure`: a call already running still settles its promise, and a later one fails.
+  `detach()` leaves it to JavaScript, which frees it by releasing its id.
 - On Apple, an async closure's future runs on a spawner (`rexc::apple::set_spawner`; the default is a thread per
   call). On Android it is polled once inline and then by whichever thread wakes it.
 - In a Swift Spec a closure parameter is `@escaping @Sendable` and `throws`. Optional closures, closures inside other
@@ -688,7 +690,8 @@ Rules:
   may return one too (`suspend fun frameLater(): RexcBuffer`, `func frameLater() async -> RexcBuffer`), and Rust gets
   it as an `AsyncCall<RexcBuffer>`. Rexc takes Rust's reference as the call completes, so a call that completes and is
   dropped unawaited frees nothing early and leaks nothing. Not inside a record, list or map, a closure or a Kotlin
-  `Promise` result: to hand one over later, use `suspend`.
+  `Promise` result: to hand one over later, use `suspend`. Kotlin refuses one a closure returns with
+  `ERR_REXC_BUFFER_POSITION`, naming the member.
 - **Drift.** The first view records the layout's canonical text in the buffer; a later view with another layout
   fails with `ERR_REXC_LAYOUT_DRIFT`, naming the field.
 - **A view per call is cheap.** Keep a view while you use the buffer when you can, but making one each frame is fine:
