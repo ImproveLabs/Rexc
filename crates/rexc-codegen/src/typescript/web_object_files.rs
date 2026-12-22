@@ -29,7 +29,7 @@ fn object_file(krate: &Crate<'_>, header: &str, object: &RustModuleDecl, inputs:
 
     let has_async = object.functions.iter().any(|f| f.is_async);
     let async_import = if has_async { ", rexcWebInvokeAsync" } else { "" };
-    writeln!(body, r#"import {{ rexcWebInvoke{async_import}, rexcWebDisposeObject }} from "@improvelabs/rexc/web";"#)
+    writeln!(body, r#"import {{ rexcWebInvoke{async_import}, rexcWebObjectHandle, rexcWebOwnObject, rexcWebReleaseObject, type RexcWebHandle }} from "@improvelabs/rexc/web";"#)
         .unwrap();
     for dep in super::web_handles::objects(krate, object) {
         if dep != *name {
@@ -42,27 +42,28 @@ fn object_file(krate: &Crate<'_>, header: &str, object: &RustModuleDecl, inputs:
     writeln!(body, "const REXC_HANDLE = Symbol(\"rexcHandle\");\nconst REXC_REGISTRY = {registry};\n").unwrap();
 
     writeln!(body, "export function encode{name}(value: {name}): number {{").unwrap();
-    writeln!(body, "  const handle = (value as {name} & {{ [REXC_HANDLE]?: number }})?.[REXC_HANDLE];").unwrap();
     writeln!(
         body,
-        "  if (handle === undefined) throw Object.assign(new Error(\"not a Rexc {name} handle\"), {{ code: \"ERR_REXC_ARGUMENT\" }});"
+        "  return rexcWebObjectHandle({}, (value as {name} & {{ [REXC_HANDLE]?: RexcWebHandle }})?.[REXC_HANDLE]);\n}}\n",
+        encode_string(name)
     )
     .unwrap();
-    writeln!(body, "  return handle;\n}}\n").unwrap();
 
     writeln!(body, "export function decode{name}(value: unknown): {name} {{").unwrap();
     writeln!(body, "  return bind{name}(value as number);\n}}\n").unwrap();
 
-    writeln!(body, "export function bind{name}(handle: number): {name} {{").unwrap();
-    writeln!(body, "  const dispose = () => rexcWebDisposeObject(REXC_REGISTRY, handle);").unwrap();
+    writeln!(body, "export function bind{name}(value: number): {name} {{").unwrap();
+    writeln!(body, "  const handle = rexcWebOwnObject(REXC_REGISTRY, value);").unwrap();
+    writeln!(body, "  const dispose = () => rexcWebReleaseObject(REXC_REGISTRY, handle);").unwrap();
     writeln!(
         body,
-        "  const call = (member: string, ...args: unknown[]) => rexcWebInvoke(REXC_REGISTRY, member, handle, ...args);"
+        "  const call = (member: string, ...args: unknown[]) => rexcWebInvoke(REXC_REGISTRY, member, rexcWebObjectHandle({0}, handle), ...args);",
+        encode_string(name)
     )
     .unwrap();
 
     if has_async {
-        writeln!(body, "  const callAsync = (member: string, ...args: unknown[]) => rexcWebInvokeAsync(REXC_REGISTRY, member, handle, ...args);").unwrap();
+        writeln!(body, "  const callAsync = (member: string, ...args: unknown[]) => rexcWebInvokeAsync(REXC_REGISTRY, member, rexcWebObjectHandle({}, handle), ...args);", encode_string(name)).unwrap();
     }
 
     writeln!(body, "  return {{").unwrap();
@@ -72,7 +73,7 @@ fn object_file(krate: &Crate<'_>, header: &str, object: &RustModuleDecl, inputs:
     writeln!(body, "    dispose,").unwrap();
     writeln!(body, "    [Symbol.dispose]: dispose,").unwrap();
     writeln!(body, "    [REXC_HANDLE]: handle,").unwrap();
-    writeln!(body, "  }} as {name} & {{ [REXC_HANDLE]: number }};\n}}").unwrap();
+    writeln!(body, "  }} as {name} & {{ [REXC_HANDLE]: RexcWebHandle }};\n}}").unwrap();
 
     let mut out = format!("// {header}\n");
     used.remove(name);

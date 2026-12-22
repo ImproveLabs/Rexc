@@ -15,6 +15,8 @@ function argument<T>(expected: string, convert: () => T): T {
   } catch (cause) {
     // Property access and enumeration can also throw on getters and proxies.
     if (cause instanceof ArgumentError) throw cause;
+    // A disposed object inside the value is reported as one passed by itself.
+    if ((cause as { code?: unknown } | null)?.code === "ERR_REXC_DISPOSED") throw cause;
     throw new ArgumentError(`Expected ${expected}`, { cause });
   }
 }

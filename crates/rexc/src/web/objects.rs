@@ -91,9 +91,19 @@ pub fn dispose(type_name: &str, handle: u32) -> Result<()> {
             format!("no {type_name} handle {handle}"),
         ));
     }
-    *slot = None;
+    let removed = slot.take();
     slab.free.push(index as u32);
+    // The object's Drop may dispose or return another one.
+    drop(slab);
+    drop(removed);
     Ok(())
+}
+
+/// Test hook: the objects JavaScript wrappers hold.
+#[cfg(all(feature = "js", target_arch = "wasm32"))]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn rexc_web_object_count() -> usize {
+    store().lock().expect("object store").slots.iter().flatten().count()
 }
 
 #[cfg(all(feature = "js", target_arch = "wasm32"))]
