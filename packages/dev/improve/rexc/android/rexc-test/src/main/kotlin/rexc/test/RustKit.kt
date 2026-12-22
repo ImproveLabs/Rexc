@@ -65,6 +65,14 @@ object RustKit {
   fun installReentrant(host: RexcHost) = installReentrant(RexcHost.apiPointer, host.nativePointer)
   @JvmStatic external fun serviceProcess(api: Long, host: Long): String
   fun serviceProcess(host: RexcHost) = serviceProcess(RexcHost.apiPointer, host.nativePointer)
+  @JvmStatic external fun liveAllocations(): Long
+  @JvmStatic external fun leakScenario(api: Long, host: Long, scenario: String, times: Int): String
+  fun leakScenario(host: RexcHost, scenario: String, times: Int) = leakScenario(RexcHost.apiPointer, host.nativePointer, scenario, times)
+  @JvmStatic external fun installNeverHandler(api: Long, host: Long): Long
+  fun installNeverHandler(host: RexcHost) = installNeverHandler(RexcHost.apiPointer, host.nativePointer)
+  @JvmStatic external fun dropNeverHandler(handle: Long)
+  @JvmStatic external fun wakeNever()
+  @JvmStatic external fun neverReport(): String
   fun watchActivities(host: RexcHost) = watchActivities(RexcHost.apiPointer, host.nativePointer)
 
   fun sync(host: RexcHost) = sync(RexcHost.apiPointer, host.nativePointer)

@@ -17,6 +17,11 @@ fun interface RexcCallback_Unit_To_Boolean_42fe5526356638d7 {
 }
 
 /** A closure Rust passes. Rexc calls it on the thread that invokes it. */
+fun interface RexcCallback_Unit_To_RexcBuffer_a9eb8720e49375ef {
+  operator fun invoke(): RexcBuffer
+}
+
+/** A closure Rust passes. Rexc calls it on the thread that invokes it. */
 fun interface RexcCallback_Unit_To_SharedRefAny_b5f5436c70994dcc {
   operator fun invoke(): SharedRef<Any>?
 }

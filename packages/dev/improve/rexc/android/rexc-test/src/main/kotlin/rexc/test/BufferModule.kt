@@ -141,11 +141,22 @@ class BufferModule : RexcBuffersSpec() {
   override fun withFrame(through: RexcCallback_RexcBuffer_Int_To_Int_bb55cd7d0e30b1d8, tick: Int): Int =
     through(freshFrame(), tick)
 
+  /** Whether [withFrames] hands over a list that fails after its first element: a test's. */
+  @Volatile var brokenFrames = false
+
   override fun withFrames(through: RexcCallback_ListRexcBuffer_To_Int_255db29ac9ceebbc): Int =
-    through(listOf(freshFrame(), RexcBuffer.allocate(FrameView.BYTES)))
+    through(if (brokenFrames) BrokenFrames(freshFrame()) else listOf(freshFrame(), RexcBuffer.allocate(FrameView.BYTES)))
+
+  /** Two buffers, of which only [first] can be read. */
+  private class BrokenFrames(private val first: RexcBuffer) : AbstractList<RexcBuffer>() {
+    override val size: Int get() = 2
+    override fun get(index: Int): RexcBuffer = if (index == 0) first else throw RexcTestError("E_BROKEN", "no second frame")
+  }
 
   override suspend fun withFrameLater(through: RexcAsyncCallback_RexcBuffer_To_Int_469ca1f0aacd1d92): Int =
     through(freshFrame())
+
+  override fun withMadeFrame(make: RexcCallback_Unit_To_RexcBuffer_a9eb8720e49375ef): Int = make().size
 
   override fun viewStatus(buffer: RexcBuffer): String {
     buffer.close()

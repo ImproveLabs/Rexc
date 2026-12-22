@@ -42,6 +42,13 @@ export const RexcBuffers: RexcBuffersModule & { name: string } = {
     } finally {
       rexcWebReleaseClosure(__rexc_c0);
     } },
+  /** Kotlin can't take a RexcBuffer from a closure, so the call fails. */
+  withMadeFrame(make: () => object) { const __rexc_c0 = rexcWebRetainClosure(() => make());
+    try {
+      const __out = rexcWebInvoke("RexcBuffers", "withMadeFrame", __rexc_c0); return (__out as number);
+    } finally {
+      rexcWebReleaseClosure(__rexc_c0);
+    } },
   async sumLater(buffer: object) { const __out = await rexcWebInvokeAsync("RexcBuffers", "sumLater", buffer); return (__out as number); },
   async frameLater() { const __out = await rexcWebInvokeAsync("RexcBuffers", "frameLater"); return (__out as Uint8Array); },
   async frameNow() { const __out = await rexcWebInvokeAsync("RexcBuffers", "frameNow"); return (__out as Uint8Array); },

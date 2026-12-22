@@ -36,6 +36,8 @@ export type RexcBuffersModule = {
   withFrame(through: (arg0: object, arg1: number) => number, tick: number): number;
   withFrames(through: (arg0: object[]) => number): number;
   withFrameLater(through: (arg0: object) => Promise<number>): Promise<number>;
+  /** Kotlin can't take a RexcBuffer from a closure, so the call fails. */
+  withMadeFrame(make: () => object): number;
 };
 
 /** JavaScript's name for `RexcBuffers`: `requireNativeModule<RexcBuffersModule>(RexcBuffers.name)`. */

@@ -59,6 +59,9 @@ tasks.named<Test>("test") {
   systemProperty("rexc.root", layout.settingsDirectory.asFile.path)
   // One JVM per test class: what a process loads (JSI or not) is part of what is tested.
   forkEvery = 1
+  // LeakTest counts JNI global references. HotSpot's compiler makes some of its own, at any moment: one to a
+  // preallocated instance of each common exception whose throw it optimizes. Without that optimization it makes none.
+  jvmArgs("-XX:-OmitStackTraceInFastThrow")
   maxHeapSize = "512m"
   testLogging { events("passed", "failed"); showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
   inputs.files(nativeLibsDirs).withPropertyName("nativeLibs").withPathSensitivity(PathSensitivity.RELATIVE)

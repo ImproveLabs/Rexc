@@ -10,12 +10,12 @@ use std::sync::Arc;
 // --- Async closures and Promise results ------------------------------------------------------------
 
 /// A future that is ready `ms` after its first poll, woken from a thread of its own (not a JVM thread).
-struct Delay {
+pub(crate) struct Delay {
     ms: u64,
     started: Option<Arc<AtomicBool>>,
 }
 
-fn delay(ms: u64) -> Delay {
+pub(crate) fn delay(ms: u64) -> Delay {
     Delay { ms, started: None }
 }
 

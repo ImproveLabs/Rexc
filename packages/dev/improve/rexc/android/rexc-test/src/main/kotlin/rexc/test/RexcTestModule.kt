@@ -37,12 +37,24 @@ class RexcTestModule : RexcTestSpec() {
   @Volatile
   var hangCancelled = CountDownLatch(1)
 
+  /** Run by the tick event's hooks and by [blockFor]: what a test does there, such as throw. */
+  @Volatile
+  var whenObserved: (() -> Unit)? = null
+
+  @Volatile
+  var whenUnobserved: (() -> Unit)? = null
+
+  @Volatile
+  var whenBlocked: (() -> Unit)? = null
+
   override fun onTickObserved() {
     starts.incrementAndGet()
+    whenObserved?.invoke()
   }
 
   override fun onTickUnobserved() {
     stops.incrementAndGet()
+    whenUnobserved?.invoke()
   }
 
   // --- Synchronous: primitives in JNI slots ---------------------------------------------------
@@ -329,6 +341,7 @@ class RexcTestModule : RexcTestSpec() {
   override fun blockFor(ms: Int): Int {
     peak.accumulateAndGet(inside.incrementAndGet(), ::maxOf)
     try {
+      whenBlocked?.invoke()
       Thread.sleep(ms.toLong())
     } finally {
       inside.decrementAndGet()

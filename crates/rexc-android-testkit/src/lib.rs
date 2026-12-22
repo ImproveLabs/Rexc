@@ -16,6 +16,7 @@ mod events;
 mod floor;
 mod installed;
 mod jni;
+mod leaks;
 mod loaded;
 mod reentrancy;
 mod sync_calls;
@@ -71,6 +72,11 @@ pub use events::{
 pub use floor::{Java_rexc_test_RustKit_rawBufferFloor, Java_rexc_test_RustKit_rawEcho, Java_rexc_test_RustKit_rawFloor};
 pub use installed::{Java_rexc_test_RustKit_installed, Java_rexc_test_RustKit_installedReplacedDropped};
 pub use jni::{Java_rexc_test_RustKit_changes, Java_rexc_test_RustKit_coexistence};
+pub use leaks::{
+    Java_rexc_test_RustKit_dropNeverHandler, Java_rexc_test_RustKit_installNeverHandler,
+    Java_rexc_test_RustKit_leakScenario, Java_rexc_test_RustKit_liveAllocations, Java_rexc_test_RustKit_neverReport,
+    Java_rexc_test_RustKit_wakeNever,
+};
 pub use loaded::Java_rexc_test_RustKit_loaded;
 pub use reentrancy::{
     Java_rexc_test_RustKit_dropReentrant, Java_rexc_test_RustKit_installReentrant, Java_rexc_test_RustKit_reentrant,

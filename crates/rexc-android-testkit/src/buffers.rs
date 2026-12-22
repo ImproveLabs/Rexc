@@ -8,7 +8,7 @@
 use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
 use std::ffi::c_void;
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -27,15 +27,24 @@ pub struct Counting;
 
 static COUNTING: AtomicBool = AtomicBool::new(false);
 static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+/// Allocations less deallocations since [`live_allocations`] was first asked, which sets [`TRACKING`] for good.
+static TRACKING: AtomicBool = AtomicBool::new(false);
+static LIVE: AtomicI64 = AtomicI64::new(0);
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: AllocLayout) -> *mut u8 {
         if COUNTING.load(Ordering::Relaxed) {
             ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
         }
+        if TRACKING.load(Ordering::Relaxed) {
+            LIVE.fetch_add(1, Ordering::Relaxed);
+        }
         System.alloc(layout)
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: AllocLayout) {
+        if TRACKING.load(Ordering::Relaxed) {
+            LIVE.fetch_sub(1, Ordering::Relaxed);
+        }
         System.dealloc(ptr, layout)
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: AllocLayout, size: usize) -> *mut u8 {
@@ -48,6 +57,13 @@ unsafe impl GlobalAlloc for Counting {
 
 #[global_allocator]
 static GLOBAL: Counting = Counting;
+
+/// This library's allocations still alive among those made since the first call: compared with itself, whether something
+/// piles up.
+pub fn live_allocations() -> i64 {
+    TRACKING.store(true, Ordering::SeqCst);
+    LIVE.load(Ordering::SeqCst)
+}
 
 /// Runs `block` and returns its result with the Rust heap allocations it made (on any thread).
 pub fn count_allocations<T>(block: impl FnOnce() -> T) -> (T, u64) {
