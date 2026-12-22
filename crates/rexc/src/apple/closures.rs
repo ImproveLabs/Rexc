@@ -14,7 +14,7 @@ use std::future::Future;
 use std::marker::PhantomData;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{fence, AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll, Wake, Waker};
 
@@ -485,6 +485,9 @@ impl<A: Args, R: Encode + Send + 'static> Encode for AsyncClosure<A, R> {
     }
 }
 
+/// Swift's side of one call, which waits until it is finished: once, and always. Dropped unfinished (a spawner that
+/// drops its tasks, a future that nothing will wake again), it finishes the call as cancelled, which also releases what
+/// Swift holds for it.
 struct Completion {
     context: usize,
     complete: CompleteFn,
@@ -493,7 +496,20 @@ struct Completion {
 impl Completion {
     #[inline]
     fn finish(self, status: i32, bytes: &[u8]) {
-        (self.complete)(self.context as *mut c_void, status, bytes.as_ptr(), bytes.len());
+        let this = std::mem::ManuallyDrop::new(self);
+        (this.complete)(this.context as *mut c_void, status, bytes.as_ptr(), bytes.len());
+    }
+}
+
+impl Drop for Completion {
+    #[cold]
+    fn drop(&mut self) {
+        let unfinished = Completion { context: self.context, complete: self.complete };
+        let error = Error::cancelled("the async closure's future was dropped before it finished");
+        // Not to unwind out of a drop.
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            finish_error(unfinished, REXC_ERROR, &error.code, &error.message);
+        }));
     }
 }
 
@@ -506,6 +522,9 @@ struct AsyncTask<R> {
 impl<R: Encode + Send + 'static> AsyncTask<R> {
     fn run(self: &Arc<Self>) {
         self.notified.store(true, Ordering::Release);
+        // Either the `try_lock` below sees the future free, or the thread polling it sees this notice after it lets go:
+        // the two fences order each side's write before its read of the other's.
+        fence(Ordering::SeqCst);
         loop {
             let Ok(mut slot) = self.future.try_lock() else { return };
             if !self.notified.swap(false, Ordering::AcqRel) {
@@ -517,6 +536,7 @@ impl<R: Encode + Send + 'static> AsyncTask<R> {
             let output = match polled {
                 Ok(Poll::Pending) => {
                     drop(slot);
+                    fence(Ordering::SeqCst);
                     if self.notified.load(Ordering::Acquire) {
                         continue;
                     }
@@ -619,6 +639,31 @@ pub fn set_spawner(spawner: fn(Task)) -> std::result::Result<(), fn(Task)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_whose_future_nothing_can_finish_is_answered_once() {
+        use std::sync::atomic::AtomicI32;
+        extern "C" fn complete(context: *mut c_void, status: i32, _: *const u8, _: usize) {
+            let answers = unsafe { &*(context as *const (AtomicUsize, AtomicI32)) };
+            answers.0.fetch_add(1, Ordering::SeqCst);
+            answers.1.store(status, Ordering::SeqCst);
+        }
+        type Pending = std::future::Pending<Result<i32>>;
+        fn call<F: AsyncCallable<(i32,), i32>>(slot: &ClosureSlot<F>, answers: &(AtomicUsize, AtomicI32)) {
+            let context = answers as *const _ as *mut c_void;
+            let arguments = 1i32.to_le_bytes();
+            let slot = slot as *const _ as *mut c_void;
+            call_async::<(i32,), i32, F>(slot, arguments.as_ptr(), arguments.len(), context, complete);
+        }
+        let answers = (AtomicUsize::new(0), AtomicI32::new(0));
+        call(&ClosureSlot::new(|_: i32| -> Pending { std::future::pending() }), &answers);
+        assert_eq!((answers.0.load(Ordering::SeqCst), answers.1.load(Ordering::SeqCst)), (1, REXC_ERROR));
+
+        // A finished call is not answered again as its task goes.
+        let answers = (AtomicUsize::new(0), AtomicI32::new(REXC_ERROR));
+        call(&ClosureSlot::new(|x: i32| std::future::ready(Ok(x))), &answers);
+        assert_eq!((answers.0.load(Ordering::SeqCst), answers.1.load(Ordering::SeqCst)), (1, REXC_OK));
+    }
 
     #[test]
     fn a_detached_closure_stays_callable_for_its_holder_and_a_dropped_one_does_not() {
