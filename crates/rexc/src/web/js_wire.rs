@@ -236,12 +236,23 @@ pub fn write_list<T>(values: &[T], write: impl Fn(&T) -> JsValue) -> JsValue {
 }
 
 #[cfg(target_arch = "wasm32")]
+thread_local! {
+    static FIELD_NAMES: std::cell::RefCell<std::collections::HashMap<String, JsValue>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Test hook: the names [`object_get`] keeps.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn rexc_web_field_name_count() -> usize {
+    FIELD_NAMES.with(|names| names.borrow().len())
+}
+
+/// Reads a declared field. The names are kept for the life of the page, so this is only for names the code declares: a
+/// key of a dictionary or of JSON is read with [`item_get`].
+#[cfg(target_arch = "wasm32")]
 pub fn object_get(obj: &Object, key: &str) -> Result<JsValue> {
-    thread_local! {
-        static KEYS: std::cell::RefCell<std::collections::HashMap<String, JsValue>> =
-            std::cell::RefCell::new(std::collections::HashMap::new());
-    }
-    KEYS.with(|cache| {
+    FIELD_NAMES.with(|cache| {
         let mut map = cache.borrow_mut();
         let js_key = if let Some(existing) = map.get(key) {
             existing
@@ -250,6 +261,12 @@ pub fn object_get(obj: &Object, key: &str) -> Result<JsValue> {
         };
         js_sys::Reflect::get(obj, js_key).map_err(|error| bad_arg(format!("property {key}: {error:?}")))
     })
+}
+
+/// Reads an entry by the key `Object.keys` returned.
+#[cfg(target_arch = "wasm32")]
+fn item_get(obj: &Object, key: &JsValue) -> Result<JsValue> {
+    js_sys::Reflect::get(obj, key).map_err(|error| bad_arg(format!("property {key:?}: {error:?}")))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -534,7 +551,11 @@ pub fn export_field<T: JsArg>(object: &Object, name: &str) -> Result<T> {
 }
 
 fn read_field<T>(object: &Object, name: &str, read: impl FnOnce(&JsValue) -> Result<T>) -> Result<T> {
-    read(&object_get(object, name)?).map_err(|mut error| {
+    in_field(name, read(&object_get(object, name)?))
+}
+
+fn in_field<T>(name: &str, read: Result<T>) -> Result<T> {
+    read.map_err(|mut error| {
         error.message = format!("{name}: {}", error.message);
         error
     })
@@ -550,8 +571,9 @@ fn read_map<T>(value: &JsValue, read: fn(&JsValue) -> Result<T>) -> Result<HashM
     let object = as_object(value)?;
     let mut out = HashMap::new();
     for key in Object::keys(&object).iter() {
+        let value = item_get(&object, &key)?;
         let key = read_string(&key)?;
-        let item = read_field(&object, &key, read)?;
+        let item = in_field(&key, read(&value))?;
         out.insert(key, item);
     }
     Ok(out)
@@ -620,8 +642,9 @@ fn read_ordered_map<T>(value: &JsValue, read: fn(&JsValue) -> Result<T>) -> Resu
     let object = as_object(value)?;
     let mut entries = Vec::new();
     for key in Object::keys(&object).iter() {
+        let value = item_get(&object, &key)?;
         let key = read_string(&key)?;
-        let item = read_field(&object, &key, read)?;
+        let item = in_field(&key, read(&value))?;
         entries.push((key, item));
     }
     Ok(crate::OrderedMap::from_vec(entries))
@@ -676,9 +699,8 @@ fn read_json_value(value: &JsValue, depth: usize) -> Result<crate::JsonValue> {
         let object = Object::from(value.clone());
         let mut entries = Vec::new();
         for key in Object::keys(&object).iter() {
-            let key = read_string(&key)?;
-            let item = read_json_value(&object_get(&object, &key)?, depth + 1)?;
-            entries.push((key, item));
+            let item = read_json_value(&item_get(&object, &key)?, depth + 1)?;
+            entries.push((read_string(&key)?, item));
         }
         Ok(crate::JsonValue::Object(crate::OrderedMap::from_vec(entries)))
     } else {
