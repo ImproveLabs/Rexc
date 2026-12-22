@@ -234,6 +234,7 @@ class RustFunction @CalledFromNative(by = "rexc/RexcCore.cpp") private construct
       val id = RexcClosureCalls.register(this, continuation, null)
       continuation.invokeOnCancellation { RexcClosureCalls.cancel(id) }
       if (!continuation.isActive) {
+        RexcClosureCalls.forget(id)
         return@suspendCancellableCoroutine
       }
       val written = try {
@@ -244,6 +245,9 @@ class RustFunction @CalledFromNative(by = "rexc/RexcCore.cpp") private construct
       }
       if (written != PENDING) {
         RexcClosureCalls.ready(id, written)
+      } else if (!continuation.isActive) {
+        // Cancelled before Rust had the call: that cancel found nothing to end, and no other comes.
+        RexcClosureCalls.cancel(id)
       }
     }
 
@@ -517,8 +521,9 @@ class RustFunction @CalledFromNative(by = "rexc/RexcCore.cpp") private construct
 /**
  * Calls of async Rust closures (`suspend (A) -> R`, `(A) -> Promise<R>`) still waiting for their
  * future. Exactly one of these ends a call: [ready] (the future was ready at its first poll),
- * [settle] (Rust settled it later), [fail] (starting it threw) or [cancel] (the coroutine was
- * cancelled: Rust drops the future and nothing settles).
+ * [settle] (Rust settled it later, or ended it for [cancel]), [fail] (starting it threw) or [forget]
+ * (it was cancelled before it started). A cancelled call stays here until Rust has settled it: a
+ * result already on its way then still finds its converter, which takes over what the result gives.
  */
 @CalledFromNative(by = "rexc/RexcCore.cpp")
 object RexcClosureCalls {
@@ -565,8 +570,14 @@ object RexcClosureCalls {
     waiting.remove(id)?.fail(throwable)
   }
 
+  /** The coroutine was cancelled before its call started. */
+  internal fun forget(id: Long) {
+    waiting.remove(id)
+  }
+
+  /** The coroutine was cancelled: Rust drops the future and settles the call, unless it is doing so already. */
   internal fun cancel(id: Long) {
-    val waiter = waiting.remove(id) ?: return
+    val waiter = waiting[id] ?: return
     val function = waiter.caller.function
     RexcNatives.nativeCancelClosureFast(function, function.ptr, id)
   }

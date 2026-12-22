@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::ffi::{c_void, CString};
 use std::marker::PhantomData;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{fence, AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context as TaskContext, Poll, Wake, Waker};
 
@@ -376,16 +376,25 @@ struct Task<R> {
     api: &'static rexc_api,
     call: i64,
     future: Mutex<Option<BoxFuture<R>>>,
-    /// A wake arrived that no poll has seen yet.
+    /// A wake or a cancel arrived that no holder of `future` has seen yet.
     notified: AtomicBool,
     cancelled: AtomicBool,
+}
+
+/// What one look at a [`Task`]'s future came to. A future that is done comes out of the task here, and is dropped
+/// after the lock is released: until then it holds its waker, which holds the task.
+enum Step<R> {
+    Pending,
+    Cancelled(#[allow(dead_code)] Option<BoxFuture<R>>),
+    Ready(Option<BoxFuture<R>>, Result<R>),
 }
 
 trait Cancel: Send + Sync {
     fn cancel(&self);
 }
 
-/// Pending async closure calls by the core's call id, for cancellation from Kotlin.
+/// Pending async closure calls by the core's call id, for cancellation from Kotlin. Whoever takes a call out of here
+/// settles it, so it is settled exactly once, whichever of its last poll and a cancel comes first.
 fn pending() -> &'static Mutex<HashMap<i64, Arc<dyn Cancel>>> {
     static PENDING: OnceLock<Mutex<HashMap<i64, Arc<dyn Cancel>>>> = OnceLock::new();
     PENDING.get_or_init(|| Mutex::new(HashMap::new()))
@@ -397,49 +406,50 @@ pub fn pending_async_calls() -> usize {
 }
 
 impl<R: Encode + Send + 'static> Task<R> {
-    /// Polls until the future is pending with no wake left unseen, or ready. Only one thread polls at
-    /// a time: a wake that finds the future being polled leaves a note, and the poller polls again.
-    /// With `inline`, a ready outcome is returned instead of settled through `closure_settle`.
+    /// Polls until the future is pending with no wake left unseen, ready or cancelled. Only one thread holds the
+    /// future at a time: a wake or a cancel that finds it held leaves a note, and the holder looks again once it let
+    /// go. With `inline`, a ready outcome is returned instead of settled through `closure_settle`.
     fn run(self: &Arc<Self>, inline: bool) -> Option<Result<R>> {
         self.notified.store(true, Ordering::Release);
         loop {
+            // Pairs with the fence below: either the holder sees the note, or this sees the lock free.
+            fence(Ordering::SeqCst);
             let Ok(mut slot) = self.future.try_lock() else { return None };
-            if !self.notified.swap(false, Ordering::AcqRel) {
-                return None;
-            }
-            if self.cancelled.load(Ordering::Acquire) {
-                *slot = None;
-                return None;
-            }
-            let Some(future) = slot.as_mut() else { return None };
-            let waker = Waker::from(self.clone());
-            let polled = catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(&mut TaskContext::from_waker(&waker))));
-            let output = match polled {
-                Ok(Poll::Pending) => {
-                    if self.cancelled.load(Ordering::Acquire) {
-                        *slot = None;
-                        return None;
-                    }
-                    drop(slot);
-                    if self.notified.load(Ordering::Acquire) {
-                        continue;
-                    }
-                    return None;
-                }
-                Ok(Poll::Ready(output)) => output,
-                Err(panic) => Err(panic_error(panic)),
-            };
-            *slot = None;
+            let step = self.step(&mut slot);
             drop(slot);
-            if self.cancelled.load(Ordering::Acquire) {
+            if let Step::Ready(future, output) = step {
+                drop(future);
+                if pending().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.call).is_none() {
+                    return None; // Cancelled, which settled it.
+                }
+                if inline {
+                    return Some(output);
+                }
+                settle(self.api, self.call, output);
                 return None;
             }
-            pending().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.call);
-            if inline {
-                return Some(output);
+            drop(step);
+            fence(Ordering::SeqCst);
+            if !self.notified.load(Ordering::Acquire) {
+                return None;
             }
-            settle(self.api, self.call, output);
-            return None;
+        }
+    }
+
+    /// Handles the note left for the holder of `slot`: drops the future if the call was cancelled, else polls it.
+    fn step(self: &Arc<Self>, slot: &mut Option<BoxFuture<R>>) -> Step<R> {
+        if !self.notified.swap(false, Ordering::AcqRel) {
+            return Step::Pending;
+        }
+        if self.cancelled.load(Ordering::Acquire) {
+            return Step::Cancelled(slot.take());
+        }
+        let Some(future) = slot.as_mut() else { return Step::Pending };
+        let waker = Waker::from(self.clone());
+        match catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(&mut TaskContext::from_waker(&waker)))) {
+            Ok(Poll::Pending) => Step::Pending,
+            Ok(Poll::Ready(output)) => Step::Ready(slot.take(), output),
+            Err(panic) => Step::Ready(slot.take(), Err(panic_error(panic))),
         }
     }
 }
@@ -454,13 +464,16 @@ impl<R: Encode + Send + 'static> Wake for Task<R> {
     }
 }
 
-impl<R: Send + 'static> Cancel for Task<R> {
+impl<R: Encode + Send + 'static> Cancel for Task<R> {
+    /// Called once, by whoever took the call out of [`pending`]: drops the future, or leaves that to the thread
+    /// polling it right now, and settles the call, which lets Kotlin forget it.
     fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
-        // Being polled right now: the poller drops it when the poll returns.
-        if let Ok(mut slot) = self.future.try_lock() {
-            *slot = None;
-        }
+        self.notified.store(true, Ordering::Release);
+        fence(Ordering::SeqCst);
+        let future = self.future.try_lock().ok().and_then(|mut slot| slot.take());
+        settle::<R>(self.api, self.call, Err(Error::cancelled("the Kotlin coroutine waiting for it was cancelled")));
+        drop(future);
     }
 }
 
@@ -630,6 +643,134 @@ impl<A, R> Drop for AsyncClosure<A, R> {
         self.revoke();
         if let Some(native) = self.native {
             unsafe { (native.api.closure_release)(native.raw, 1) };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::future::Future;
+    use std::mem::MaybeUninit;
+    use std::pin::Pin;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Barrier;
+
+    static SETTLED: AtomicUsize = AtomicUsize::new(0);
+    static LIVE: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn count_settled(
+        _: i64,
+        _: i32,
+        _: *const u8,
+        _: usize,
+        _: *const std::ffi::c_char,
+        _: *const std::ffi::c_char,
+    ) {
+        SETTLED.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The core's table with `closure_settle` counted; the test calls nothing else of it.
+    fn api() -> &'static rexc_api {
+        extern "C" fn unexpected() {
+            std::process::abort()
+        }
+        let api = Box::leak(Box::new(MaybeUninit::<rexc_api>::uninit()));
+        let words = api.as_mut_ptr().cast::<usize>();
+        for word in 0..std::mem::size_of::<rexc_api>() / std::mem::size_of::<usize>() {
+            unsafe { words.add(word).write(unexpected as *const () as usize) };
+        }
+        unsafe {
+            (&raw mut (*api.as_mut_ptr()).closure_settle).write(count_settled);
+            api.assume_init_ref()
+        }
+    }
+
+    /// Ready once told so; counted while it lives.
+    struct Gate(Arc<(AtomicBool, Mutex<Option<Waker>>)>);
+
+    impl Future for Gate {
+        type Output = Result<i32>;
+        fn poll(self: Pin<&mut Self>, context: &mut TaskContext<'_>) -> Poll<Self::Output> {
+            *self.0 .1.lock().unwrap() = Some(context.waker().clone());
+            if self.0 .0.load(Ordering::SeqCst) {
+                return Poll::Ready(Ok(1));
+            }
+            Poll::Pending
+        }
+    }
+
+    impl Drop for Gate {
+        fn drop(&mut self) {
+            LIVE.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    /// The first poll, the wake that makes the future ready and Kotlin's cancel, each on its own thread at once.
+    /// Whatever their order, the call is settled once and its future is gone. It guards the fences in `run` and `cancel`:
+    /// without them a wake or a cancel that finds the future being polled could be lost, though too rarely to see here.
+    #[test]
+    fn a_call_polled_woken_and_cancelled_at_once_settles_once_and_leaves_nothing() {
+        const ROUNDS: usize = 20_000;
+        let api = api();
+        for cancels in [false, true] {
+            let turn = Barrier::new(3);
+            let shared: Mutex<Option<(Arc<Task<i32>>, Arc<(AtomicBool, Mutex<Option<Waker>>)>)>> = Mutex::new(None);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    for _ in 0..ROUNDS {
+                        turn.wait();
+                        let gate = shared.lock().unwrap().as_ref().unwrap().1.clone();
+                        gate.0.store(true, Ordering::SeqCst);
+                        let waker = gate.1.lock().unwrap().take();
+                        if let Some(waker) = waker {
+                            waker.wake();
+                        }
+                        turn.wait();
+                    }
+                });
+                scope.spawn(|| {
+                    for _ in 0..ROUNDS {
+                        turn.wait();
+                        if cancels {
+                            let call = shared.lock().unwrap().as_ref().unwrap().0.call;
+                            let task = pending().lock().unwrap().remove(&call);
+                            if let Some(task) = task {
+                                task.cancel();
+                            }
+                        }
+                        turn.wait();
+                    }
+                });
+                for round in 0..ROUNDS {
+                    let call = -1 - round as i64;
+                    let gate = Arc::new((AtomicBool::new(false), Mutex::new(None)));
+                    LIVE.fetch_add(1, Ordering::SeqCst);
+                    let task = Arc::new(Task {
+                        api,
+                        call,
+                        future: Mutex::new(Some(Box::pin(Gate(gate.clone())) as BoxFuture<i32>)),
+                        notified: AtomicBool::new(false),
+                        cancelled: AtomicBool::new(false),
+                    });
+                    pending().lock().unwrap().insert(call, task.clone());
+                    SETTLED.store(0, Ordering::SeqCst);
+                    *shared.lock().unwrap() = Some((task.clone(), gate));
+                    turn.wait();
+                    task.run(false);
+                    turn.wait();
+                    let left = (
+                        SETTLED.load(Ordering::SeqCst),
+                        LIVE.load(Ordering::SeqCst),
+                        pending().lock().unwrap().contains_key(&call),
+                    );
+                    if left != (1, 0, false) {
+                        // The other threads wait at the barrier for good if this one unwinds.
+                        eprintln!("round {round}, cancels {cancels}: (settled, live, pending) = {left:?}");
+                        std::process::exit(1);
+                    }
+                }
+            });
         }
     }
 }

@@ -1323,49 +1323,52 @@ namespace rexc::android {
     }
 
     /**
+     * Ends the call [call] in Kotlin with the result in [buffer], or with an error. Every settle gets here, whatever
+     * failed on the way: a call that is never settled keeps its coroutine, and all it holds, forever.
+     */
+    void settleClosureCall(JNIEnv* env, int64_t call, jobject buffer, const char* code, const char* message) {
+      jstring jcode = nullptr;
+      jstring jmessage = nullptr;
+      if (buffer == nullptr) {
+        // A string that can't be made (no memory) is null: Kotlin has a code and a message for that.
+        jcode = newJStringFromCStr(env, code != nullptr ? code : "ERR_REXC_CLOSURE");
+        env->ExceptionClear();
+        jmessage = newJStringFromCStr(env, message != nullptr ? message : "");
+        env->ExceptionClear();
+      }
+      env->CallStaticVoidMethod(gClasses.closureCalls, gClasses.closureCallsSettle, static_cast<jlong>(call), buffer, jcode, jmessage);
+      env->ExceptionClear();  // A resumed coroutine threw: Kotlin's problem, not the settling thread's.
+      if (jcode != nullptr) env->DeleteLocalRef(jcode);
+      if (jmessage != nullptr) env->DeleteLocalRef(jmessage);
+    }
+
+    /**
      * Rust settled a pending async closure call, on whichever thread woke its future (attached if it
      * is not a JVM thread). The result is copied into a buffer Kotlin decodes before this returns.
      */
     void closureSettle(int64_t call, int32_t ok, const uint8_t* data, size_t len, const char* code, const char* message) {
       JNIEnv* env = expo::kolibri::getEnv();
-      LocalFrame frame(env);
-      if (!frame.pushed) {
-        env->ExceptionClear();
+      if (ok == 0) {
+        settleClosureCall(env, call, nullptr, code, message);
         return;
       }
+      jobject buffer = env->CallStaticObjectMethod(gClasses.closureCalls, gClasses.closureCallsBuffer, static_cast<jint>(len));
       rexc_error* error = nullptr;
-      if (ok != 0) {
-        jobject buffer = env->CallStaticObjectMethod(gClasses.closureCalls, gClasses.closureCallsBuffer, static_cast<jint>(len));
-        if (takeException(env, &error)) {
-          errorFree(error);
-          return;
-        }
-        if (buffer == nullptr) {
-          return;
-        }
+      if (takeException(env, &error)) {
+        settleClosureCall(env, call, nullptr, error->code, error->message);
+        errorFree(error);
+        return;
+      }
+      void* dst = buffer != nullptr ? env->GetDirectBufferAddress(buffer) : nullptr;
+      if (dst == nullptr) {
+        settleClosureCall(env, call, nullptr, "ERR_REXC_OVERFLOW", "Kotlin gave no direct buffer for the closure's result");
+      } else {
         if (len > 0) {
-          void* dst = env->GetDirectBufferAddress(buffer);
-          if (dst == nullptr) {
-            return;
-          }
           std::memcpy(dst, data, len);
         }
-        env->CallStaticVoidMethod(gClasses.closureCalls, gClasses.closureCallsSettle, static_cast<jlong>(call), buffer, nullptr, nullptr);
-      } else {
-        jstring jcode = newJStringFromCStr(env, code != nullptr ? code : "ERR_REXC_CLOSURE");
-        jstring jmessage = env->ExceptionCheck() ? nullptr : newJStringFromCStr(env, message != nullptr ? message : "");
-        if (env->ExceptionCheck()) {
-          env->ExceptionClear();
-          return;
-        }
-        env->CallStaticVoidMethod(
-          gClasses.closureCalls, gClasses.closureCallsSettle, static_cast<jlong>(call), nullptr,
-          jcode, jmessage
-        );
+        settleClosureCall(env, call, buffer, nullptr, nullptr);
       }
-      if (takeException(env, &error)) {
-        errorFree(error);  // A resumed coroutine threw: Kotlin's problem, not the settling thread's.
-      }
+      if (buffer != nullptr) env->DeleteLocalRef(buffer);
     }
 
     void closureRelease(rexc_closure* closure, int32_t revoke) {

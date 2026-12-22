@@ -101,10 +101,14 @@ typedef int32_t (*rexc_closure_slots_fn)(void* ctx, const int64_t* slots, int64_
  * Starts an async Rust closure, for a `suspend (A) -> R` or `(A) -> Promise<R>` parameter. Arguments as for
  * rexc_closure_fn; `call` names this call. Returns the result's length on this thread's buffer when the future
  * was ready at its first poll, -1 with *error set, or REXC_PENDING: then the closure settles `call` exactly
- * once later with closure_settle, from any thread, unless cancel(ctx, call) came first.
+ * once later with closure_settle, from any thread, also when cancel(ctx, call) ended it.
  */
 typedef int64_t (*rexc_async_closure_fn)(void* ctx, const uint8_t* args, size_t len, int64_t call, rexc_error** error);
-/** The Kotlin coroutine waiting on `call` was cancelled: drop its future and do not settle it. */
+/**
+ * The Kotlin coroutine waiting on `call` was cancelled: drop its future and settle `call` with ERR_REXC_CANCELLED,
+ * unless it is settled or being settled already, or not started. Kotlin keeps the call until that settle, so a result
+ * already on its way is still taken over (a SharedRef's handle in it is given, and Kotlin deletes it).
+ */
 typedef void (*rexc_cancel_fn)(void* ctx, int64_t call);
 #define REXC_PENDING (-2)
 /** The length in bytes over which a result's memory is released (rexc_api.result_release). */
