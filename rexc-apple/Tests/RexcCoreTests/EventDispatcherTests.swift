@@ -1,6 +1,6 @@
 import Dispatch
 import Foundation
-import RexcCore
+@testable import RexcCore
 import Synchronization
 import Testing
 
@@ -64,6 +64,46 @@ struct EventDispatcherTests {
     // No delivery starts after unsubscribe returned.
     dispatcher._emitToRust("tick")
     #expect(probe.deliveries.load(ordering: .sequentiallyConsistent) == 1)
+  }
+
+  /// Each change of the listeners publishes a new list of them for emits to read. Before the fix, every list replaced
+  /// was kept until the module went, which is never.
+  @Test func `changing the listeners frees the lists it replaces`() {
+    final class Weak { weak var object: AnyObject?; init(_ object: AnyObject) { self.object = object } }
+    let dispatcher = RexcEventDispatcher(module: "Probe")
+    var lists: [Weak] = []
+    func note() {
+      guard let pointer = dispatcher.snapshotPtr.load(ordering: .acquiring) else { return }
+      lists.append(Weak(Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue()))
+    }
+    for _ in 0..<1000 {
+      let token = dispatcher.subscribe(event: "tick", context: nil, callback: { _, _, _ in }, drop: nil)
+      note()
+      dispatcher.unsubscribe(token: token)
+      note()
+    }
+    #expect(lists.count == 2000)
+    #expect(lists.filter { $0.object != nil }.count == 1)
+  }
+
+  /// Emits on other threads read a list while it is replaced and freed.
+  @Test func `listeners change while other threads emit`() {
+    let dispatcher = RexcEventDispatcher(module: "Probe")
+    let emits = DispatchGroup()
+    for _ in 0..<3 {
+      emits.enter()
+      Thread.detachNewThread {
+        while dispatcher.listenerCounts(event: "stop").rust == 0 { dispatcher._emitToRust("tick") }
+        emits.leave()
+      }
+    }
+    for _ in 0..<5000 {
+      let token = dispatcher.subscribe(event: "tick", context: nil, callback: { _, _, _ in }, drop: nil)
+      dispatcher.unsubscribe(token: token)
+    }
+    _ = dispatcher.subscribe(event: "stop", context: nil, callback: { _, _, _ in }, drop: nil)
+    emits.wait()
+    #expect(dispatcher.listenerCounts(event: "tick").rust == 0)
   }
 
   @Test func `unsubscribe with no delivery running drops the listener at once`() {

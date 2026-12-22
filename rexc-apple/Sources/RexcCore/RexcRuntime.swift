@@ -804,7 +804,8 @@ public final class RexcEventDispatcher: @unchecked Sendable {
   private weak var owner: (any RexcModule)?
   @usableFromInline let hasRustSubscribers = Synchronization.Atomic<Int>(0)
   @usableFromInline let snapshotPtr = Synchronization.Atomic<UnsafeMutableRawPointer?>(nil)
-  private var retiredSnapshots: [_Snapshot] = []
+  /// The emits reading `snapshotPtr` now, each only until it has copied the listeners out (`publishSnapshot`).
+  @usableFromInline let snapshotReaders = Synchronization.Atomic<Int>(0)
   private var eventSlots: [String: Int] = [:]
   private var slotNames: [String] = []
 
@@ -840,12 +841,15 @@ public final class RexcEventDispatcher: @unchecked Sendable {
     }
   }
 
+  /// Replaces the listeners that emits see and frees the previous ones, once no emit is reading them. Waiting is safe
+  /// under the lock, even when a listener or a hook subscribes: a reader runs no other code while it is counted.
   private func publishSnapshot() {
     let bySlot = slotNames.map { subscribers[$0] ?? [] }
     let snapshot = _Snapshot(byName: subscribers, bySlot: bySlot)
     let raw = Unmanaged.passRetained(snapshot).toOpaque()
-    if let oldPtr = snapshotPtr.exchange(raw, ordering: .releasing) {
-      retiredSnapshots.append(Unmanaged<_Snapshot>.fromOpaque(oldPtr).takeRetainedValue())
+    if let oldPtr = snapshotPtr.exchange(raw, ordering: .sequentiallyConsistent) {
+      while snapshotReaders.load(ordering: .sequentiallyConsistent) > 0 { sched_yield() }
+      Unmanaged<_Snapshot>.fromOpaque(oldPtr).release()
     }
   }
 
@@ -917,19 +921,27 @@ public final class RexcEventDispatcher: @unchecked Sendable {
     return true
   }
 
-  /// Sends an encoded event to the Rust listeners, on the calling thread.
+  /// The Rust listeners of an event now.
   @inlinable
-  func deliverToRust(_ event: String, slot: Int = -1, encode: (inout RexcWriter) -> Void) {
-    guard hasRustSubscribers.load(ordering: .acquiring) > 0,
-          let snapRaw = snapshotPtr.load(ordering: .acquiring) else { return }
-    let targets = Unmanaged<_Snapshot>.fromOpaque(snapRaw)._withUnsafeGuaranteedRef { snap -> [Subscriber] in
+  func targets(_ event: String, slot: Int) -> [Subscriber] {
+    snapshotReaders.wrappingAdd(1, ordering: .sequentiallyConsistent)
+    defer { snapshotReaders.wrappingSubtract(1, ordering: .releasing) }
+    guard let snapRaw = snapshotPtr.load(ordering: .sequentiallyConsistent) else { return [] }
+    return Unmanaged<_Snapshot>.fromOpaque(snapRaw)._withUnsafeGuaranteedRef { snap in
       if slot >= 0, slot < snap.bySlot.count {
         return snap.bySlot[slot]
       }
       return snap.byName[event] ?? []
     }
+  }
+
+  /// Sends an encoded event to the Rust listeners, on the calling thread.
+  @inlinable
+  func deliverToRust(_ event: String, slot: Int = -1, encode: (inout RexcWriter) -> Void) {
+    guard hasRustSubscribers.load(ordering: .acquiring) > 0 else { return }
+    let targets = targets(event, slot: slot)
     guard !targets.isEmpty else { return }
-    // A platform object in the payload is lent: the caller holds it until every listener has run.
+    // A platform object or a buffer in the payload is lent: the caller holds it until every listener has run.
     withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { scratch in
       var writer = RexcWriter(stackScratch: scratch, handles: .lent)
       encode(&writer)
