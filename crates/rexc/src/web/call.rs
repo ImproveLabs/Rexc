@@ -235,7 +235,7 @@ impl<T: 'static> Future for AsyncCall<T> {
 }
 
 #[cold]
-fn closure_dropped() -> Error {
+pub(crate) fn closure_dropped() -> Error {
     Error::with_kind(
         ErrorKind::ClosureDropped,
         "ERR_REXC_CLOSURE_DROPPED",
@@ -243,44 +243,66 @@ fn closure_dropped() -> Error {
     )
 }
 
-struct ClosureState<A, R> {
-    id: u64,
-    #[cfg(target_arch = "wasm32")]
-    rust_sync_id: AtomicU64,
+/// What a closure holds in the two tables: its JavaScript function's reference in the host's, and its Rust handler in
+/// wasm's. Dropping it releases both, unless the closure was detached: the host's reference then owns the handler, and
+/// letting go of it (`rexcWebReleaseClosure`) frees both.
+struct Registration {
+    js_id: u64,
+    rust_id: AtomicU64,
     revoked: AtomicBool,
-    body: Option<Arc<dyn Fn(A) -> Result<R> + Send + Sync>>,
+    detached: AtomicBool,
 }
 
-impl<A, R> ClosureState<A, R> {
+impl Registration {
+    fn new(js_id: u64, rust_id: u64) -> Self {
+        Registration {
+            js_id,
+            rust_id: AtomicU64::new(rust_id),
+            revoked: AtomicBool::new(false),
+            detached: AtomicBool::new(false),
+        }
+    }
+
     fn revoke(&self) {
         self.revoked.store(true, Ordering::Release);
-        #[cfg(target_arch = "wasm32")]
-        {
-            let rust_id = self.rust_sync_id.swap(0, Ordering::AcqRel);
-            if rust_id != 0 {
-                super::closures::unregister_rust_sync(rust_id);
-            }
-        }
+        self.unregister();
     }
 
     fn is_revoked(&self) -> bool {
         self.revoked.load(Ordering::Acquire)
     }
+
+    fn detach(&self) {
+        self.detached.store(true, Ordering::Release);
+    }
+
+    fn unregister(&self) {
+        let rust_id = self.rust_id.swap(0, Ordering::AcqRel);
+        #[cfg(target_arch = "wasm32")]
+        if rust_id != 0 {
+            super::closures::unregister_rust_sync(rust_id);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = rust_id;
+    }
 }
 
-impl<A, R> Drop for ClosureState<A, R> {
+impl Drop for Registration {
     fn drop(&mut self) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            if self.id != 0 && self.id <= u32::MAX as u64 {
-                super::interop::release_js_closure(self.id as u32);
-            }
-            let rust_id = self.rust_sync_id.swap(0, Ordering::AcqRel);
-            if rust_id != 0 {
-                super::closures::unregister_rust_sync(rust_id);
-            }
+        if self.detached.load(Ordering::Acquire) {
+            return;
         }
+        #[cfg(target_arch = "wasm32")]
+        if self.js_id != 0 && self.js_id <= u32::MAX as u64 {
+            super::interop::release_js_closure(self.js_id as u32);
+        }
+        self.unregister();
     }
+}
+
+struct ClosureState<A, R> {
+    registration: Registration,
+    body: Option<Arc<dyn Fn(A) -> Result<R> + Send + Sync>>,
 }
 
 /// JavaScript ↔ Rust closure handle.
@@ -292,13 +314,7 @@ pub struct Closure<A, R> {
 impl<A, R> Closure<A, R> {
     pub fn from_id(id: u64) -> Self {
         Closure {
-            state: Arc::new(ClosureState {
-                id,
-                #[cfg(target_arch = "wasm32")]
-                rust_sync_id: AtomicU64::new(0),
-                revoked: AtomicBool::new(false),
-                body: None,
-            }),
+            state: Arc::new(ClosureState { registration: Registration::new(id, 0), body: None }),
             _types: PhantomData,
         }
     }
@@ -311,26 +327,31 @@ impl<A, R> Closure<A, R> {
     ) -> Self {
         Closure {
             state: Arc::new(ClosureState {
-                id: js_id,
-                rust_sync_id: AtomicU64::new(rust_sync_id),
-                revoked: AtomicBool::new(false),
+                registration: Registration::new(js_id, rust_sync_id),
                 body: Some(body),
             }),
             _types: PhantomData,
         }
     }
 
+    /// The id that JavaScript knows the closure by.
+    #[doc(hidden)]
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn js_id(&self) -> i32 {
-        i32::try_from(self.state.id).unwrap_or(i32::MAX)
+    pub fn js_id(&self) -> i32 {
+        i32::try_from(self.state.registration.js_id).unwrap_or(i32::MAX)
     }
 
+    /// Hands the closure to JavaScript for good: it stays callable until the page half that keeps its id calls
+    /// `rexcWebReleaseClosure`, which drops the Rust function. A [`HeldClosure`] keeps its own hold on it.
     pub fn detach(self) {
-        std::mem::forget(self);
+        self.state.registration.detach();
+        // Not revoked, as dropping `self` would.
+        let this = std::mem::ManuallyDrop::new(self);
+        drop(unsafe { std::ptr::read(&this.state) });
     }
 
     pub fn revoke(&self) {
-        self.state.revoke();
+        self.state.registration.revoke();
     }
 
     pub fn hold(&self) -> HeldClosure<A, R> {
@@ -340,7 +361,7 @@ impl<A, R> Closure<A, R> {
 
 impl<A, R> Drop for Closure<A, R> {
     fn drop(&mut self) {
-        self.state.revoke();
+        self.revoke();
     }
 }
 
@@ -348,7 +369,7 @@ fn call_sync_state<A: crate::closure::EncodeArgsJs, R: super::JsArg + 'static>(
     state: &ClosureState<A, R>,
     arguments: A,
 ) -> Result<R> {
-    if state.is_revoked() {
+    if state.registration.is_revoked() {
         return Err(closure_dropped());
     }
     if let Some(body) = &state.body {
@@ -359,7 +380,7 @@ fn call_sync_state<A: crate::closure::EncodeArgsJs, R: super::JsArg + 'static>(
         let arr = js_sys::Array::new();
         arguments.push_js(&arr)?;
         let packed = if arr.length() == 1 { arr.get(0) } else { arr.into() };
-        let value = super::interop::call_js_closure_sync(state.id, packed)?;
+        let value = super::interop::call_js_closure_sync(state.registration.js_id, packed)?;
         return <R as super::JsArg>::from_js(&value);
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -395,7 +416,7 @@ impl<A: crate::closure::EncodeArgsJs + crate::closure::DecodeArgsJs + 'static, R
 
 impl<A, R> Encode for Closure<A, R> {
     fn encode(&self, writer: &mut Writer) {
-        let id = i32::try_from(self.state.id).unwrap_or(i32::MAX);
+        let id = i32::try_from(self.state.registration.js_id).unwrap_or(i32::MAX);
         id.encode(writer);
     }
 }
@@ -413,7 +434,7 @@ pub struct HeldClosure<A, R> {
 
 impl<A, R> HeldClosure<A, R> {
     pub fn is_revoked(&self) -> bool {
-        self.state.is_revoked()
+        self.state.registration.is_revoked()
     }
 }
 
@@ -430,23 +451,47 @@ impl<A, R> Clone for HeldClosure<A, R> {
 }
 
 struct AsyncClosureState<A, R> {
-    id: u64,
-    revoked: Arc<AtomicBool>,
-    body: Option<Arc<dyn Fn(A) -> BoxFuture<R> + Send + Sync>>,
+    registration: Registration,
+    body: Arc<dyn Fn(A) -> BoxFuture<R> + Send + Sync>,
 }
 
+/// An async closure from a Rust async function of the closure's arguments: a JavaScript function that returns a Promise
+/// settling with the future's result or error. Lifetime as for [`Closure`]: dropping it revokes the function for new
+/// calls, while calls already pending run to the end and settle.
 pub struct AsyncClosure<A, R> {
     state: Arc<AsyncClosureState<A, R>>,
     _types: PhantomData<fn(A) -> R>,
 }
 
 impl<A, R> AsyncClosure<A, R> {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn from_js_and_rust(
+        js_id: u64,
+        rust_id: u64,
+        body: Arc<dyn Fn(A) -> BoxFuture<R> + Send + Sync>,
+    ) -> Self {
+        AsyncClosure {
+            state: Arc::new(AsyncClosureState { registration: Registration::new(js_id, rust_id), body }),
+            _types: PhantomData,
+        }
+    }
+
+    /// The id that JavaScript knows the closure by.
+    #[doc(hidden)]
+    #[cfg(target_arch = "wasm32")]
+    pub fn js_id(&self) -> i32 {
+        i32::try_from(self.state.registration.js_id).unwrap_or(i32::MAX)
+    }
+
+    /// As [`Closure::detach`].
     pub fn detach(self) {
-        std::mem::forget(self);
+        self.state.registration.detach();
+        let this = std::mem::ManuallyDrop::new(self);
+        drop(unsafe { std::ptr::read(&this.state) });
     }
 
     pub fn revoke(&self) {
-        self.state.revoked.store(true, Ordering::Release);
+        self.state.registration.revoke();
     }
 
     pub fn hold(&self) -> HeldAsyncClosure<A, R> {
@@ -455,48 +500,9 @@ impl<A, R> AsyncClosure<A, R> {
 }
 
 impl<A: crate::closure::EncodeArgsJs + crate::closure::DecodeArgsJs + 'static, R: super::JsArg + Send + 'static> AsyncClosure<A, R> {
-    /// An async closure from a Rust async function of the closure's arguments: a JavaScript function that returns a
-    /// Promise settling with the future's result or error. It lives as long as the page, as a detached closure does.
     #[cfg(target_arch = "wasm32")]
     pub fn new<F: crate::closure::AsyncCallable<A, R>>(function: F) -> Self {
-        use wasm_bindgen::JsCast;
-        let body: Arc<dyn Fn(A) -> BoxFuture<R> + Send + Sync> =
-            Arc::new(move |arguments| function.start_with(arguments));
-        let revoked = Arc::new(AtomicBool::new(false));
-        let callback_revoked = revoked.clone();
-        let callback_body = body.clone();
-        let callback = wasm_bindgen::closure::Closure::<dyn Fn(wasm_bindgen::JsValue) -> js_sys::Promise>::new(
-            move |packed: wasm_bindgen::JsValue| {
-                if callback_revoked.load(Ordering::Acquire) {
-                    return js_sys::Promise::reject(&super::js_error::error_to_js(closure_dropped()));
-                }
-                let array = if packed.is_instance_of::<js_sys::Array>() {
-                    js_sys::Array::from(&packed)
-                } else {
-                    let array = js_sys::Array::new();
-                    array.push(&packed);
-                    array
-                };
-                let callback_body = callback_body.clone();
-                wasm_bindgen_futures::future_to_promise(async move {
-                    let arguments = A::pull_js(&array).map_err(super::js_error::error_to_js)?;
-                    callback_body(arguments)
-                        .await
-                        .map(R::into_js)
-                        .map_err(super::js_error::error_to_js)
-                })
-            },
-        );
-        let id = super::interop::retain_js_closure(callback.as_ref().unchecked_ref()) as u64;
-        callback.forget();
-        AsyncClosure {
-            state: Arc::new(AsyncClosureState {
-                id,
-                revoked,
-                body: Some(body),
-            }),
-            _types: PhantomData,
-        }
+        super::closures::rust_async_closure_new(move |arguments| function.start_with(arguments))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -509,25 +515,10 @@ fn call_async_state<A: crate::closure::EncodeArgsJs + 'static, R: super::JsArg +
     state: &Arc<AsyncClosureState<A, R>>,
     arguments: A,
 ) -> BoxFuture<R> {
-    if state.revoked.load(Ordering::Acquire) {
+    if state.registration.is_revoked() {
         return Box::pin(std::future::ready(Err(closure_dropped())));
     }
-    if let Some(body) = &state.body {
-        return body(arguments);
-    }
-    let id = state.id;
-    Box::pin(async move {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let arr = js_sys::Array::new();
-            arguments.push_js(&arr)?;
-            let packed = if arr.length() == 1 { arr.get(0) } else { arr.into() };
-            let value = super::interop::call_js_closure_async(id, packed).await?;
-            return <R as super::JsArg>::from_js(&value);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        Err(Error::new("ERR_REXC_UNSUPPORTED_PLATFORM", "web closures need wasm32"))
-    })
+    (state.body)(arguments)
 }
 
 impl<A: crate::closure::EncodeArgsJs + 'static, R: super::JsArg + Send + 'static> AsyncClosure<A, R> {
@@ -543,13 +534,19 @@ pub struct HeldAsyncClosure<A, R> {
 
 impl<A, R> HeldAsyncClosure<A, R> {
     pub fn is_revoked(&self) -> bool {
-        self.state.revoked.load(Ordering::Acquire)
+        self.state.registration.is_revoked()
     }
 }
 
 impl<A: crate::closure::EncodeArgsJs + 'static, R: super::JsArg + Send + 'static> HeldAsyncClosure<A, R> {
     pub fn call(&self, arguments: A) -> BoxFuture<R> {
         call_async_state(&self.state, arguments)
+    }
+}
+
+impl<A, R> Drop for AsyncClosure<A, R> {
+    fn drop(&mut self) {
+        self.revoke();
     }
 }
 

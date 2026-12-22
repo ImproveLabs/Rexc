@@ -188,8 +188,15 @@ pub(crate) fn web_invoke_async_inner(module: &str, member: &str, args: JsValue) 
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
-pub fn rexc_web_call_rust_sync_closure(id: u32, args: JsValue) -> JsValue {
+pub fn rexc_web_call_rust_sync_closure(id: u32, args: JsValue) -> std::result::Result<JsValue, JsValue> {
     super::closures::call_rust_sync(id, args)
+}
+
+/// The host let go of a Rust closure's JavaScript function: nothing calls the closure again.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn rexc_web_release_rust_sync_closure(id: u32) {
+    super::closures::unregister_rust_sync(id as u64);
 }
 
 #[cfg(target_arch = "wasm32")]

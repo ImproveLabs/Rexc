@@ -37,6 +37,7 @@ type WasmGlue = {
   rexc_web_invoke_id3?: (id: number, a0: unknown, a1: unknown, a2: unknown) => unknown;
   rexc_web_invoke_id4?: (id: number, a0: unknown, a1: unknown, a2: unknown, a3: unknown) => unknown;
   rexc_web_call_rust_sync_closure?: (id: number, args: unknown) => unknown;
+  rexc_web_release_rust_sync_closure?: (id: number) => void;
   rexc_web_retain_closure?: (callback: (...args: unknown[]) => unknown) => number;
   rexc_web_deliver_rust_event?: (module: string, event: string, payload: unknown) => void;
   rexc_web_dispose_object?: (typeName: string, handle: number) => void;
@@ -48,7 +49,7 @@ type WasmGlue = {
 let readyPromise: Promise<void> | null = null;
 let wasmRustSyncClosureCount: (() => number) | null = null;
 
-/** Test hook: Rust-side sync closure handlers registered in wasm. */
+/** Test hook: Rust-side closure handlers registered in wasm. */
 export function rexcWebRustSyncClosureTableSize() {
   return wasmRustSyncClosureCount?.() ?? 0;
 }
@@ -120,6 +121,9 @@ async function load(options: RexcWebReadyOptions) {
       : undefined,
     callRustSyncClosure: glue.rexc_web_call_rust_sync_closure
       ? (id, args) => glue.rexc_web_call_rust_sync_closure!(id, args)
+      : undefined,
+    releaseRustSyncClosure: glue.rexc_web_release_rust_sync_closure
+      ? (id) => glue.rexc_web_release_rust_sync_closure!(id)
       : undefined,
     platform: options.platform,
   });

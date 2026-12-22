@@ -1,9 +1,12 @@
-const closures = new Map<number, { fn: (args: unknown) => unknown; refs: number }>();
+type Entry = { fn: (args: unknown) => unknown; refs: number; release: (() => void) | undefined };
+
+const closures = new Map<number, Entry>();
 let nextClosureId = 1;
 
-export function rexcWebRetainClosure(fn: (args: unknown) => unknown): number {
+/** `release` runs when the last reference goes: a Rust closure's drops its Rust function. */
+export function rexcWebRetainClosure(fn: (args: unknown) => unknown, release?: () => void): number {
   const id = nextClosureId++;
-  closures.set(id, { fn, refs: 1 });
+  closures.set(id, { fn, refs: 1, release });
   return id;
 }
 
@@ -19,7 +22,9 @@ export function rexcWebReleaseClosure(id: number) {
   const entry = closures.get(id);
   if (!entry) return;
   entry.refs -= 1;
-  if (entry.refs <= 0) closures.delete(id);
+  if (entry.refs > 0) return;
+  closures.delete(id);
+  entry.release?.();
 }
 
 export function rexcWebCallClosure(id: number, args: unknown): unknown {

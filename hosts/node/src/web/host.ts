@@ -61,6 +61,7 @@ export function configureWebHost(options: {
   deliverRustEvent?: (module: string, event: string, payload: unknown) => void;
   disposeObject?: (typeName: string, handle: number) => void;
   callRustSyncClosure?: (id: number, args: unknown) => unknown;
+  releaseRustSyncClosure?: (id: number) => void;
   platform?: PlatformHalf;
   onObserved?: ObservedHook;
 }) {
@@ -79,6 +80,7 @@ export function configureWebHost(options: {
   wasmDeliverRustEvent = options.deliverRustEvent ?? null;
   wasmDisposeObject = options.disposeObject ?? null;
   wasmRustSyncClosure = options.callRustSyncClosure ?? null;
+  wasmReleaseRustSyncClosure = options.releaseRustSyncClosure ?? null;
   platform = options.platform ?? {};
   observedHook = options.onObserved ?? null;
   configureWebEvents(
@@ -156,11 +158,13 @@ export const RexcWebHost = {
   rexc_web_rust_observer(module: string, event: string, delta: number) {
     rexcWebRustObserver(module, event, delta);
   },
-  rexc_web_host_retain_closure(callback: (...args: unknown[]) => unknown) {
+  rexc_web_host_retain_closure(
+    callback: ((...args: unknown[]) => unknown) & { rexcRelease?: () => void },
+  ) {
     return rexcWebRetainClosure((packed: unknown) => {
       const args = Array.isArray(packed) ? packed : [packed];
       return callback(...args);
-    });
+    }, callback.rexcRelease);
   },
   rexc_web_host_release_closure(id: number) {
     rexcWebReleaseClosure(id);
@@ -189,9 +193,13 @@ export const RexcWebHost = {
     }
     return call(id, args);
   },
+  rexc_web_release_rust_sync_closure(id: number) {
+    wasmReleaseRustSyncClosure?.(id);
+  },
 };
 
 let wasmRustSyncClosure: ((id: number, args: unknown) => unknown) | null = null;
+let wasmReleaseRustSyncClosure: ((id: number) => void) | null = null;
 
 function resolveId(module: string, member: string): number {
   const key = `${module}\0${member}`;
