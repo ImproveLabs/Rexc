@@ -1,6 +1,7 @@
 import { rexcWebCallClosure } from "../../src/web/index.ts";
 
 let caption = "";
+let attachment: unknown = null;
 
 export const WebFixturePlatform: Record<
   string,
@@ -22,6 +23,9 @@ export const WebFixturePlatform: Record<
     reversed(data: unknown) {
       const bytes = data as Uint8Array;
       return bytes.slice().reverse();
+    },
+    maybeReversed(data: unknown) {
+      return data === null ? null : (data as Uint8Array).slice().reverse();
     },
     maybe(value: unknown) {
       return value ?? null;
@@ -46,6 +50,11 @@ export const WebFixturePlatform: Record<
     caption(value?: unknown) {
       if (value === undefined) return caption;
       caption = value as string;
+      return undefined;
+    },
+    attachment(value?: unknown) {
+      if (value === undefined) return attachment;
+      attachment = value;
       return undefined;
     },
     async echoOwner(owner: unknown) {

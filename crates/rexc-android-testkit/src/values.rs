@@ -27,6 +27,26 @@ pub fn values_report(host: &Host) -> String {
     let reversed = rexc.reversed_bytes(&ramp).expect("reversed 1 MB");
     ramp.reverse();
     let _ = writeln!(out, "reversed 1 MB: {}", reversed == ramp);
+    // ByteArray? in the same slot, null for None: arguments, results (also from a suspend function) and a property.
+    let _ = writeln!(out, "maybeReversed: {}", show(rexc.maybe_reversed(Some(&[1, 2, 3]))));
+    let _ = writeln!(out, "maybeReversed empty: {}", show(rexc.maybe_reversed(Some(&[]))));
+    let _ = writeln!(out, "maybeReversed none: {}", show(rexc.maybe_reversed(None)));
+    let again = rexc.maybe_reversed(Some(&ramp)).expect("maybe reversed 1 MB").expect("some");
+    let _ = writeln!(out, "maybeReversed 1 MB: {}", again.iter().rev().eq(ramp.iter()));
+    let _ = writeln!(out, "maybeReversedLater: {}", show(rexc::block_on(rexc.maybe_reversed_later(Some(&[1, 2])))));
+    let _ = writeln!(out, "maybeReversedLater none: {}", show(rexc::block_on(rexc.maybe_reversed_later(None))));
+    let mut attachments = vec![show(rexc.attachment())];
+    rexc.set_attachment(Some(&[7])).expect("set attachment");
+    attachments.push(show(rexc.attachment()));
+    rexc.set_attachment(None).expect("clear attachment");
+    attachments.push(show(rexc.attachment()));
+    let _ = writeln!(out, "attachment: {}", attachments.join(", "));
+    // The other optional lists cross on the buffer.
+    let lists = rexc.maybe_lists(Some(&[1, 2]), Some(&[3]), Some(&[0.5]), Some(&[1.5]), Some(&[true, false]));
+    let _ = writeln!(out, "maybeLists: {}", show(lists));
+    let _ = writeln!(out, "maybeLists none: {}", show(rexc.maybe_lists(None, None, None, None, None)));
+    let _ = writeln!(out, "maybeInts: {}", show(rexc.maybe_ints(3)));
+    let _ = writeln!(out, "maybeInts none: {}", show(rexc.maybe_ints(-1)));
     // ByteArray inside a buffered record.
     let blob = Blob { name: "b".into(), data: vec![9; 1000] };
     let _ = writeln!(out, "blobSize: {}", show(rexc.blob_size(&blob)));

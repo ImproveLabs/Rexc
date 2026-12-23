@@ -11,11 +11,13 @@ export type WebFixtureModule = {
   add(a: number, b: number): number;
   echo(text: string): string;
   reversed(data: Uint8Array): Uint8Array;
+  maybeReversed(data: Uint8Array | null): Uint8Array | null;
   maybe(value: number | null): number | null;
   sorted(values: number[]): number[];
   flip(value: boolean): boolean;
   readonly label: string;
   caption: string;
+  attachment: Uint8Array | null;
   delayed(ms: number): Promise<number>;
   echoOwner(owner: OwnerUsageRow): Promise<OwnerUsageRow>;
   echoDelayed(text: string): Promise<string>;

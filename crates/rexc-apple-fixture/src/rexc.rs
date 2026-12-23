@@ -109,6 +109,10 @@ pub trait RexcBuffers {
     fn last_address(&self) -> i64;
     fn echo(&self, buffer: &rexc::RexcBuffer) -> rexc::RexcBuffer;
     fn echo_bytes(&self, data: &[u8]) -> Vec<u8>;
+    fn maybe_bytes(&self, data: Option<&[u8]>) -> Option<Vec<u8>>;
+    async fn maybe_bytes_later(&self, data: Option<&[u8]>) -> Option<Vec<u8>>;
+    #[rexc(get, set)]
+    fn attachment(&self) -> Option<Vec<u8>>;
     fn take(&self, buffer: &rexc::RexcBuffer);
     fn nop(&self, value: i32);
     async fn sum_later(&self, buffer: &rexc::RexcBuffer) -> i64;

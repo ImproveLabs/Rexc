@@ -37,6 +37,10 @@ export const RexcTest: RexcTestModule & { name: string } = {
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
   checksum(bytes: Uint8Array) { const __out = rexcWebInvoke("RexcTest", "checksum", bytes); return (__out as number); },
   reversedBytes(bytes: Uint8Array) { const __out = rexcWebInvoke("RexcTest", "reversedBytes", bytes); return (__out as Uint8Array); },
+  maybeReversed(bytes: Uint8Array | null) { const __out = rexcWebInvoke("RexcTest", "maybeReversed", bytes); return (__out as Uint8Array | null); },
+  /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
+  maybeLists(ints: number[] | null, longs: number[] | null, floats: number[] | null, doubles: number[] | null, flags: boolean[] | null) { const __out = rexcWebInvoke("RexcTest", "maybeLists", ints, longs, floats, doubles, flags); return (__out as string); },
+  maybeInts(count: number) { const __out = rexcWebInvoke("RexcTest", "maybeInts", count); return (__out as number[] | null); },
   blobSize(blob: Blob) { const __out = rexcWebInvoke("RexcTest", "blobSize", blob); return (__out as number); },
   makeBlob(name: string, size: number) { const __out = rexcWebInvoke("RexcTest", "makeBlob", name, size); return (__out as Blob); },
   totals(scores: Record<string, number[]>) { const __out = rexcWebInvoke("RexcTest", "totals", scores); return (__out as Record<string, number>); },
@@ -149,6 +153,10 @@ export const RexcTest: RexcTestModule & { name: string } = {
   },
   get currentToken(): object | null { throw Object.assign(new Error("value is not supported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); },
   set currentToken(value: object | null) { throw Object.assign(new Error("value is not supported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); },
+  get attachment() {
+    const __out = rexcWebInvoke("RexcTest", "attachment", undefined); return (__out as Uint8Array | null);
+  },
+  set attachment(value) { rexcWebInvoke("RexcTest", "attachment", value); },
   hasProfiles() { const __out = rexcWebInvoke("RexcTest", "hasProfiles"); return (__out as boolean); },
   createProfile(code: number, name: string) { const __out = rexcWebInvoke("RexcTest", "createProfile", code, name); return (__out as boolean); },
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
@@ -175,5 +183,6 @@ export const RexcTest: RexcTestModule & { name: string } = {
   async relay(f: (arg0: number) => Promise<number>, x: number) { throw Object.assign(new Error("f is not supported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); },
   async callAsyncHandler(x: number) { const __out = await rexcWebInvokeAsync("RexcTest", "callAsyncHandler", x); return (__out as string); },
   async awaitText(f: (arg0: string) => Promise<string>, text: string) { throw Object.assign(new Error("f is not supported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); },
+  async maybeReversedLater(bytes: Uint8Array | null) { const __out = await rexcWebInvokeAsync("RexcTest", "maybeReversedLater", bytes); return (__out as Uint8Array | null); },
   async tokenLater(name: string) { const __out = await rexcWebInvokeAsync("RexcTest", "tokenLater", name); return (() => { throw Object.assign(new Error("unsupported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); })(); },
 };

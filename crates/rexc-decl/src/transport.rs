@@ -22,6 +22,16 @@ fn shared_ref(ty: &TypeRef) -> bool {
     }
 }
 
+/// `Vec<u8>`/`&[u8]` or an optional one: a `ByteArray` (or null) in its own JNI slot. The other optional lists are Kotlin
+/// `List<T>?`s, which cross on the buffer.
+fn bytes(ty: &TypeRef) -> bool {
+    match ty {
+        TypeRef::Bytes => true,
+        TypeRef::Optional(inner) => **inner == TypeRef::Bytes,
+        _ => false,
+    }
+}
+
 /// An argument's code.
 pub fn argument(ty: &TypeRef) -> char {
     if let Some(code) = scalar(ty) {
@@ -30,7 +40,7 @@ pub fn argument(ty: &TypeRef) -> char {
     match ty {
         TypeRef::String => 'S',
         TypeRef::Optional(inner) if **inner == TypeRef::String => 'S',
-        TypeRef::Bytes => 'B',
+        t if bytes(t) => 'B',
         TypeRef::List(inner) => match **inner {
             TypeRef::Scalar("i32") => 'N',
             TypeRef::Scalar("i64") => 'G',
@@ -55,7 +65,7 @@ pub fn result(ty: &TypeRef) -> char {
         TypeRef::Unit => 'V',
         TypeRef::String => 'S',
         TypeRef::Optional(inner) if **inner == TypeRef::String => 'S',
-        TypeRef::Bytes => 'B',
+        t if bytes(t) => 'B',
         TypeRef::Buffer => 'X',
         t if shared_ref(t) => 'P',
         _ => 'b',

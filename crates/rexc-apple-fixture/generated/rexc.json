@@ -274,6 +274,65 @@
         },
         {
           "async": false,
+          "fingerprint": "7b540e36e5db7ea5",
+          "javascriptName": "maybeBytes",
+          "js": false,
+          "kind": "function",
+          "name": "maybe_bytes",
+          "parameters": [
+            {
+              "name": "data",
+              "swiftType": "Data?"
+            }
+          ],
+          "platforms": [
+            "apple"
+          ],
+          "rs": false,
+          "swiftReturnType": "Data?",
+          "text": "(bytes?)->bytes?"
+        },
+        {
+          "async": true,
+          "fingerprint": "6c4e3215a1e666dd",
+          "javascriptName": "maybeBytesLater",
+          "js": false,
+          "kind": "function",
+          "name": "maybe_bytes_later",
+          "parameters": [
+            {
+              "name": "data",
+              "swiftType": "Data?"
+            }
+          ],
+          "platforms": [
+            "apple"
+          ],
+          "rs": false,
+          "swiftReturnType": "Data?",
+          "text": "async (bytes?)->bytes?"
+        },
+        {
+          "async": false,
+          "fingerprint": "9651a77c08c030d5",
+          "javascriptName": "attachment",
+          "js": false,
+          "kind": "property",
+          "name": "attachment",
+          "parameters": [],
+          "platforms": [
+            "apple"
+          ],
+          "rs": false,
+          "setter": {
+            "fingerprint": "a202fcad71f2de66",
+            "text": "(bytes?)->()"
+          },
+          "swiftReturnType": "Data?",
+          "text": "()->bytes?"
+        },
+        {
+          "async": false,
           "fingerprint": "e8c0ff3cb399d5cc",
           "javascriptName": "take",
           "js": false,

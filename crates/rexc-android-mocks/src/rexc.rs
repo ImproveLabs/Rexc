@@ -238,6 +238,17 @@ pub trait RexcTest {
     fn clipboard_text(&self) -> Option<String>;
     fn checksum(&self, bytes: &[u8]) -> i64;
     fn reversed_bytes(&self, bytes: &[u8]) -> Vec<u8>;
+    fn maybe_reversed(&self, bytes: Option<&[u8]>) -> Option<Vec<u8>>;
+    async fn maybe_reversed_later(&self, bytes: Option<&[u8]>) -> Option<Vec<u8>>;
+    fn maybe_lists(
+        &self,
+        ints: Option<&[i32]>,
+        longs: Option<&[i64]>,
+        floats: Option<&[f32]>,
+        doubles: Option<&[f64]>,
+        flags: Option<&[bool]>,
+    ) -> String;
+    fn maybe_ints(&self, count: i32) -> Option<Vec<i32>>;
     fn blob_size(&self, blob: &Blob) -> i32;
     fn make_blob(&self, name: &str, size: i32) -> Blob;
     fn totals(&self, scores: &std::collections::HashMap<String, Vec<i32>>) -> std::collections::HashMap<String, i32>;
@@ -293,6 +304,8 @@ pub trait RexcTest {
     fn title(&self) -> String;
     #[rexc(get, set, kotlin = "rexc.test.Token")]
     fn current_token(&self) -> Option<rexc::SharedRef>;
+    #[rexc(get, set)]
+    fn attachment(&self) -> Option<Vec<u8>>;
     #[rexc(event, observed)]
     fn tick(payload: Tick);
     #[rexc(event)]

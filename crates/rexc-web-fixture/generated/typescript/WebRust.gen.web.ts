@@ -8,6 +8,8 @@ import { encodeWebCounter, decodeWebCounter } from "./WebCounter.gen.web.ts";
 /** Web runtime for Rust module `WebRust` (wasm). */
 export const WebRust: WebRustModule = {
   platformScale(n: number) { const __out = rexcWebInvoke("WebRust", "platformScale", n); return (__out as string); },
+  /** Optional bytes through the platform half and back, the property included, called from Rust. */
+  platformBytes(data?: Uint8Array | null) { const __out = rexcWebInvoke("WebRust", "platformBytes", data); return (__out as Uint8Array | null); },
   combine(a: number, b: number) { const __out = rexcWebInvoke("WebRust", "combine", a, b); return (__out as number); },
   echoU8(value: number) { const __out = rexcWebInvoke("WebRust", "echoU8", value); return (__out as number); },
   echoU16(value: number) { const __out = rexcWebInvoke("WebRust", "echoU16", value); return (__out as number); },

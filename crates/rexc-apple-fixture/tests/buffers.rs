@@ -71,6 +71,15 @@ fn buffers() {
     let (_, seen) = allocations(0, || module.echo_bytes(&vec![1; 100]));
     assert!(seen >= 2, "malloc_logger saw {seen} allocations for a Data round trip");
 
+    // Optional Data, nil for None: arguments, results (also async) and a property.
+    for data in [None, Some(&[][..]), Some(&[1, 2, 255][..])] {
+        let expected = data.map(<[u8]>::to_vec);
+        assert_eq!(module.maybe_bytes(data).unwrap(), expected);
+        assert_eq!(rexc::block_on(module.maybe_bytes_later(data)).unwrap(), expected);
+        module.set_attachment(data).unwrap();
+        assert_eq!(module.attachment().unwrap(), expected);
+    }
+
     rust_driven(&module);
     swift_driven(&module, false);
     swift_driven(&module, true);

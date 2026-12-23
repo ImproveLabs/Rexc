@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 #[derive(Default)]
 struct FakeRexcTest {
     counter: AtomicI32,
+    attachment: Mutex<Option<Vec<u8>>>,
     calls: Arc<Mutex<Vec<String>>>,
 }
 
@@ -34,6 +35,19 @@ impl RexcTestMock for FakeRexcTest {
 
     fn set_counter(&self, value: i32) -> rexc::Result<()> {
         self.counter.store(value, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn maybe_reversed(&self, bytes: Option<&[u8]>) -> rexc::Result<Option<Vec<u8>>> {
+        Ok(bytes.map(|bytes| bytes.iter().rev().copied().collect()))
+    }
+
+    fn attachment(&self) -> rexc::Result<Option<Vec<u8>>> {
+        Ok(self.attachment.lock().unwrap().clone())
+    }
+
+    fn set_attachment(&self, value: Option<&[u8]>) -> rexc::Result<()> {
+        *self.attachment.lock().unwrap() = value.map(<[u8]>::to_vec);
         Ok(())
     }
 
@@ -104,6 +118,14 @@ fn the_crate_runs_against_mocks_of_its_kotlin_modules() {
     assert_eq!(bump().unwrap(), 1);
     assert_eq!(bump().unwrap(), 2);
     assert_eq!(RexcTest::get().title().unwrap_err().code, "ERR_REXC_NOT_MOCKED");
+
+    // Optional bytes: an argument, a result and a property, with and without a value.
+    assert_eq!(RexcTest::get().maybe_reversed(Some(&[1, 2])).unwrap(), Some(vec![2, 1]));
+    assert_eq!(RexcTest::get().maybe_reversed(None).unwrap(), None);
+    RexcTest::get().set_attachment(Some(&[3])).unwrap();
+    assert_eq!(RexcTest::get().attachment().unwrap(), Some(vec![3]));
+    RexcTest::get().set_attachment(None).unwrap();
+    assert_eq!(RexcTest::get().attachment().unwrap(), None);
 
     // A closure the mock calls back, and one revoked by its owner.
     assert_eq!(twice_doubled(3).unwrap(), 12);

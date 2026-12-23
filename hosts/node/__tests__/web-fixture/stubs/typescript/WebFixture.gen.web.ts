@@ -10,6 +10,7 @@ export const WebFixture: WebFixtureModule & { name: string } = {
   add(a: number, b: number) { const __out = rexcWebInvoke("WebFixture", "add", a, b); return (__out as number); },
   echo(text: string) { const __out = rexcWebInvoke("WebFixture", "echo", text); return (__out as string); },
   reversed(data: Uint8Array) { const __out = rexcWebInvoke("WebFixture", "reversed", data); return (__out as Uint8Array); },
+  maybeReversed(data: Uint8Array | null) { const __out = rexcWebInvoke("WebFixture", "maybeReversed", data); return (__out as Uint8Array | null); },
   maybe(value: number | null) { const __out = rexcWebInvoke("WebFixture", "maybe", value); return (__out as number | null); },
   sorted(values: number[]) { const __out = rexcWebInvoke("WebFixture", "sorted", values); return (__out as number[]); },
   flip(value: boolean) { const __out = rexcWebInvoke("WebFixture", "flip", value); return (__out as boolean); },
@@ -20,6 +21,10 @@ export const WebFixture: WebFixtureModule & { name: string } = {
     const __out = rexcWebInvoke("WebFixture", "caption", undefined); return (__out as string);
   },
   set caption(value) { rexcWebInvoke("WebFixture", "caption", value); },
+  get attachment() {
+    const __out = rexcWebInvoke("WebFixture", "attachment", undefined); return (__out as Uint8Array | null);
+  },
+  set attachment(value) { rexcWebInvoke("WebFixture", "attachment", value); },
   runCallback(f: (arg0: number) => number) { const __rexc_c0 = rexcWebRetainClosure((__arg) => f(__arg as Parameters<typeof f>[0]));
     try {
       const __out = rexcWebInvoke("WebFixture", "runCallback", __rexc_c0); return (__out as number);

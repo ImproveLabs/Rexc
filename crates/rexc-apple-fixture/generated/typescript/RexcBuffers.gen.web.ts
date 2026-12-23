@@ -25,6 +25,11 @@ export const RexcBuffers: RexcBuffersModule & { name: string } = {
   lastAddress() { const __out = rexcWebInvoke("RexcBuffers", "lastAddress"); return (__out as number); },
   echo(buffer: Uint8Array) { const __raw = rexcWebInvoke("RexcBuffers", "echo", buffer) as [unknown, ...Uint8Array[]]; const __out = __raw[0]; buffer.set(__raw[1]!.subarray(0, buffer.length)); return (__out as Uint8Array); },
   echoBytes(data: Uint8Array) { const __out = rexcWebInvoke("RexcBuffers", "echoBytes", data); return (__out as Uint8Array); },
+  maybeBytes(data: Uint8Array | null) { const __out = rexcWebInvoke("RexcBuffers", "maybeBytes", data); return (__out as Uint8Array | null); },
+  get attachment() {
+    const __out = rexcWebInvoke("RexcBuffers", "attachment", undefined); return (__out as Uint8Array | null);
+  },
+  set attachment(value) { rexcWebInvoke("RexcBuffers", "attachment", value); },
   take(buffer: Uint8Array) { rexcWebInvoke("RexcBuffers", "take", buffer); },
   nop(value: number) { rexcWebInvoke("RexcBuffers", "nop", value); },
   exchangeBytes(commands: Uint8Array, tick: number) { const __out = rexcWebInvoke("RexcBuffers", "exchangeBytes", commands, tick); return (__out as Uint8Array); },
@@ -40,6 +45,7 @@ export const RexcBuffers: RexcBuffersModule & { name: string } = {
   phaseChecks(step: bigint, context: bigint) { const __out = rexcWebInvoke("RexcBuffers", "phaseChecks", step, context); return (__out as string); },
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
   benchSwift(n: number) { const __out = rexcWebInvoke("RexcBuffers", "benchSwift", n); return (__out as string); },
+  async maybeBytesLater(data: Uint8Array | null) { const __out = await rexcWebInvokeAsync("RexcBuffers", "maybeBytesLater", data); return (__out as Uint8Array | null); },
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
   async sumLater(buffer: object) { const __out = await rexcWebInvokeAsync("RexcBuffers", "sumLater", buffer); return (__out as number); },
   async frameLater() { const __out = await rexcWebInvokeAsync("RexcBuffers", "frameLater"); return (__out as Uint8Array); },

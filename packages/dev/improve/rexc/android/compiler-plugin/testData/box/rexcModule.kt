@@ -41,6 +41,21 @@ abstract class RexcedSpec : Module() {
     @Rexc @RexcPin(fingerprint = "0000000000000005", shape = "a(I)b")
     abstract suspend fun later(x: Int): Int
 
+    @Rexc @RexcPin(fingerprint = "0000000000000008", shape = "(B)B")
+    abstract fun reversed(bytes: ByteArray): ByteArray
+
+    @Rexc @RexcPin(fingerprint = "0000000000000009", shape = "(B)B")
+    abstract fun maybeReversed(bytes: ByteArray?): ByteArray?
+
+    @Rexc @RexcPin(fingerprint = "000000000000000a", shape = "a(B)b")
+    abstract suspend fun maybeReversedLater(bytes: ByteArray?): ByteArray?
+
+    @Rexc @RexcPin(fingerprint = "000000000000000b", shape = "(bbbbb)b")
+    abstract fun maybeLists(ints: List<Int>?, longs: List<Long>?, floats: List<Float>?, doubles: List<Double>?, flags: List<Boolean>?): List<Int>?
+
+    @Rexc @get:RexcPin(fingerprint = "000000000000000c", shape = "()B") @set:RexcPin(fingerprint = "000000000000000d", shape = "(B)V")
+    abstract var attachment: ByteArray?
+
     @Rexc @get:RexcPin(fingerprint = "0000000000000006", shape = "()I") @set:RexcPin(fingerprint = "0000000000000007", shape = "(I)V")
     abstract var counter: Int
 }
@@ -54,6 +69,16 @@ class RexcedModule : RexcedSpec() {
     override fun middle(points: List<RexcPoint>): RexcPoint = points.first()
 
     override suspend fun later(x: Int): Int = x
+
+    override fun reversed(bytes: ByteArray): ByteArray = bytes.reversedArray()
+
+    override fun maybeReversed(bytes: ByteArray?): ByteArray? = bytes?.reversedArray()
+
+    override suspend fun maybeReversedLater(bytes: ByteArray?): ByteArray? = bytes
+
+    override fun maybeLists(ints: List<Int>?, longs: List<Long>?, floats: List<Float>?, doubles: List<Double>?, flags: List<Boolean>?): List<Int>? = ints
+
+    override var attachment: ByteArray? = null
 
     override var counter: Int = 0
 
@@ -85,10 +110,30 @@ fun box(): String {
             trampoline()
             async()
         }
+        function("reversed") {
+            args(slot<ByteArray>())
+            returns(slot<ByteArray>())
+        }
+        function("maybeReversed") {
+            args(slot<ByteArray?>())
+            returns(slot<ByteArray?>())
+        }
+        function("maybeReversedLater") {
+            args(slot<ByteArray?>())
+            returns(slot<ByteArray?>())
+            trampoline()
+            async()
+        }
+        function("maybeLists") {
+            args(buffered<List<Int>?>(), buffered<List<Long>?>(), buffered<List<Float>?>(), buffered<List<Double>?>(), buffered<List<Boolean>?>())
+            returns(buffered<List<Int>?>())
+            trampoline()
+        }
         function("kindOf") {
             args(slot<JavaScriptValue>())
             returns(slot<String>())
         }
+        property("attachment", slot<ByteArray?>()) { mutable() }
         property("counter", slot<Int>()) { mutable() }
         event("moved", buffered<RexcPoint>())
     }

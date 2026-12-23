@@ -27,6 +27,10 @@ impl ShapesMock for FakeShapes {
         change.call((shape.clone(),))
     }
 
+    fn packed(&self, bytes: Option<&[u8]>) -> rexc::Result<Option<Vec<u8>>> {
+        Ok(bytes.map(<[u8]>::to_vec))
+    }
+
     fn later(&self, shape: &Shape) -> rexc::AsyncCall<Shape> {
         let shape = shape.clone();
         rexc::AsyncCall::from_future(async move { Ok(shape) })
@@ -74,6 +78,10 @@ fn the_crate_runs_against_mocks_of_its_swift_modules() {
         (error.code.as_str(), error.message.as_str()),
         ("ERR_REXC_NOT_MOCKED", "Rexc module 'Shapes': 'all' is not mocked")
     );
+
+    // Optional bytes.
+    assert_eq!(Shapes::get().packed(Some(&[1, 2])).unwrap(), Some(vec![1, 2]));
+    assert_eq!(Shapes::get().packed(None).unwrap(), None);
 
     // A closure the mock calls back.
     assert_eq!(grow(&Shape::Circle(1.5)).unwrap(), Shape::Circle(3.0));

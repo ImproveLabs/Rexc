@@ -45,6 +45,11 @@ export type RexcTestModule = {
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
   checksum(bytes: Uint8Array): number;
   reversedBytes(bytes: Uint8Array): Uint8Array;
+  maybeReversed(bytes: Uint8Array | null): Uint8Array | null;
+  maybeReversedLater(bytes: Uint8Array | null): Promise<Uint8Array | null>;
+  /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
+  maybeLists(ints: number[] | null, longs: number[] | null, floats: number[] | null, doubles: number[] | null, flags: boolean[] | null): string;
+  maybeInts(count: number): number[] | null;
   blobSize(blob: Blob): number;
   makeBlob(name: string, size: number): Blob;
   totals(scores: Record<string, number[]>): Record<string, number>;
@@ -84,6 +89,7 @@ export type RexcTestModule = {
   counter: number;
   readonly title: string;
   currentToken: object | null;
+  attachment: Uint8Array | null;
   hasProfiles(): boolean;
   createProfile(code: number, name: string): boolean;
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */

@@ -92,6 +92,8 @@ class RexcTestModule : RexcTestSpec() {
 
   override var counter: Int = 0
 
+  override var attachment: ByteArray? = null
+
   override val title: String
     get() = "Rexc"
 
@@ -187,6 +189,18 @@ class RexcTestModule : RexcTestSpec() {
   override fun checksum(bytes: ByteArray): Long = bytes.fold(0L) { sum, byte -> sum + (byte.toInt() and 0xff) }
 
   override fun reversedBytes(bytes: ByteArray): ByteArray = bytes.reversedArray()
+
+  override fun maybeReversed(bytes: ByteArray?): ByteArray? = bytes?.reversedArray()
+
+  override suspend fun maybeReversedLater(bytes: ByteArray?): ByteArray? {
+    delay(1)
+    return bytes?.reversedArray()
+  }
+
+  override fun maybeLists(ints: List<Int>?, longs: List<Long>?, floats: List<Float>?, doubles: List<Double>?, flags: List<Boolean>?): String =
+    "$ints $longs $floats $doubles $flags"
+
+  override fun maybeInts(count: Int): List<Int>? = if (count < 0) null else List(count) { it }
 
   override fun blobSize(blob: Blob): Int = blob.data.size
 

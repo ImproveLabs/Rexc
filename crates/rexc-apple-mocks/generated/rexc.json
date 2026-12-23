@@ -602,6 +602,26 @@
         },
         {
           "async": false,
+          "fingerprint": "7b540e36e5db7ea5",
+          "javascriptName": "packed",
+          "js": false,
+          "kind": "function",
+          "name": "packed",
+          "parameters": [
+            {
+              "name": "bytes",
+              "swiftType": "Data?"
+            }
+          ],
+          "platforms": [
+            "apple"
+          ],
+          "rs": true,
+          "swiftReturnType": "Data?",
+          "text": "(bytes?)->bytes?"
+        },
+        {
+          "async": false,
           "fingerprint": "a913d9383301e1db",
           "javascriptName": "transform",
           "js": false,

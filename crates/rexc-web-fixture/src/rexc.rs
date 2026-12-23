@@ -87,6 +87,13 @@ impl WebRust {
         }
     }
 
+    /// Optional bytes through the platform half and back, the property included, called from Rust.
+    pub fn platform_bytes(data: Option<Vec<u8>>) -> Option<Vec<u8>> {
+        let web = WebFixture::get();
+        web.set_attachment(web.maybe_reversed(data.as_deref()).expect("maybe_reversed").as_deref()).expect("set");
+        web.attachment().expect("get")
+    }
+
     pub fn combine(a: i32, b: i32) -> i32 {
         a.saturating_add(b)
     }
@@ -249,6 +256,7 @@ pub trait WebFixture {
     fn add(&self, a: i32, b: i32) -> i32;
     fn echo(&self, text: &str) -> String;
     fn reversed(&self, data: &[u8]) -> Vec<u8>;
+    fn maybe_reversed(&self, data: Option<&[u8]>) -> Option<Vec<u8>>;
     fn maybe(&self, value: Option<i32>) -> Option<i32>;
     fn sorted(&self, values: &[i32]) -> Vec<i32>;
     fn flip(&self, value: bool) -> bool;
@@ -256,6 +264,8 @@ pub trait WebFixture {
     fn label(&self) -> String;
     #[rexc(get, set)]
     fn caption(&self) -> String;
+    #[rexc(get, set)]
+    fn attachment(&self) -> Option<Vec<u8>>;
     async fn delayed(&self, ms: i32) -> i32;
     async fn echo_owner(&self, owner: &OwnerUsageRow) -> OwnerUsageRow;
     async fn echo_delayed(&self, text: &str) -> String;

@@ -21,6 +21,14 @@ describe("rexc web wasm", () => {
     expect(WebFixture.add(2, 3)).toBe(5);
     expect(WebFixture.echo("hi")).toBe("hi");
     expect([...WebFixture.reversed(new Uint8Array([1, 2, 3]))]).toEqual([3, 2, 1]);
+    expect(WebFixture.maybeReversed(new Uint8Array([1, 2, 3]))).toEqual(new Uint8Array([3, 2, 1]));
+    expect(WebFixture.maybeReversed(null)).toBeNull();
+    expect(WebRust.platformBytes(new Uint8Array([1, 2]))).toEqual(new Uint8Array([2, 1]));
+    expect(WebFixture.attachment).toEqual(new Uint8Array([2, 1]));
+    expect(WebRust.platformBytes(new Uint8Array())).toEqual(new Uint8Array());
+    expect(WebRust.platformBytes(null)).toBeNull();
+    WebFixture.attachment = new Uint8Array([5]);
+    expect(WebFixture.attachment).toEqual(new Uint8Array([5]));
     expect(WebFixture.maybe(null)).toBeNull();
     expect(WebFixture.maybe(7)).toBe(7);
     expect(WebFixture.sorted([3, 1, 2])).toEqual([1, 2, 3]);

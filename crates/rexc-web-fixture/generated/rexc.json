@@ -92,6 +92,19 @@
         },
         {
           "async": false,
+          "fingerprint": "7b540e36e5db7ea5",
+          "javascriptName": "maybeReversed",
+          "js": false,
+          "kind": "function",
+          "name": "maybe_reversed",
+          "platforms": [
+            "web"
+          ],
+          "rs": false,
+          "text": "(bytes?)->bytes?"
+        },
+        {
+          "async": false,
           "fingerprint": "ddf46be3cf26401b",
           "javascriptName": "maybe",
           "js": false,
@@ -158,6 +171,23 @@
             "text": "(string)->()"
           },
           "text": "()->string"
+        },
+        {
+          "async": false,
+          "fingerprint": "9651a77c08c030d5",
+          "javascriptName": "attachment",
+          "js": false,
+          "kind": "property",
+          "name": "attachment",
+          "platforms": [
+            "web"
+          ],
+          "rs": false,
+          "setter": {
+            "fingerprint": "a202fcad71f2de66",
+            "text": "(bytes?)->()"
+          },
+          "text": "()->bytes?"
         },
         {
           "async": true,
@@ -248,7 +278,7 @@
       "web": "WebFixturePlatform"
     },
     {
-      "fingerprint": "dd0a6be8b31b5b49",
+      "fingerprint": "396dd8a310ad27b0",
       "implementation": "rust",
       "javascriptName": "WebRust",
       "js": false,
@@ -277,6 +307,30 @@
           "rs": false,
           "text": "platformScale(n:i32)->string",
           "typescriptReturnType": "string"
+        },
+        {
+          "arity": 1,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "b13b887f8c8ce331",
+          "javascriptName": "platformBytes",
+          "js": false,
+          "kind": "function",
+          "minArity": 0,
+          "name": "platform_bytes",
+          "parameters": [
+            {
+              "name": "data",
+              "typescriptType": "Uint8Array | null"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "platformBytes(data:bytes?)->bytes?",
+          "typescriptReturnType": "Uint8Array | null"
         },
         {
           "arity": 2,
