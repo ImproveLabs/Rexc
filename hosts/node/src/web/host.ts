@@ -39,7 +39,11 @@ let wasmInvokeId4:
   | ((id: number, a0: unknown, a1: unknown, a2: unknown, a3: unknown) => unknown)
   | null = null;
 let wasmGlueExports: Record<string, unknown> | null = null;
+/** `rexc_web_resolve`'s answer for a member it has no number for. */
+const UNRESOLVED = 0xffffffff;
 const resolvedIds = new Map<string, number>();
+/** How many times `configureWebHost` ran: a number resolved for an earlier wasm module is not this one's. */
+let configuration = 0;
 let wasmDeliverRustEvent:
   | ((module: string, event: string, payload: unknown) => void)
   | null = null;
@@ -77,6 +81,7 @@ export function configureWebHost(options: {
   wasmInvokeId4 = options.invokeId4 ?? null;
   wasmGlueExports = options.glueExports ?? null;
   resolvedIds.clear();
+  configuration += 1;
   wasmDeliverRustEvent = options.deliverRustEvent ?? null;
   wasmDisposeObject = options.disposeObject ?? null;
   wasmRustSyncClosure = options.callRustSyncClosure ?? null;
@@ -206,43 +211,67 @@ function resolveId(module: string, member: string): number {
   const key = `${module}\0${member}`;
   const cached = resolvedIds.get(key);
   if (cached !== undefined) return cached;
-  if (!wasmResolve) return 0xffffffff;
+  if (!wasmResolve) return UNRESOLVED;
   const id = wasmResolve(module, member) >>> 0;
   resolvedIds.set(key, id);
   return id;
 }
 
-export function rexcWebInvoke(module: string, member: string, ...args: unknown[]) {
-  assertReady();
-  if (wasmResolve && wasmInvokeId) {
-    const id = resolveId(module, member);
-    if (id !== 0xffffffff) {
-      if (args.length === 0 && wasmInvokeId0) return wasmInvokeId0(id);
-      if (args.length === 1 && wasmInvokeId1) return wasmInvokeId1(id, args[0]);
-      if (args.length === 2 && wasmInvokeId2) return wasmInvokeId2(id, args[0], args[1]);
-      if (args.length === 3 && wasmInvokeId3) return wasmInvokeId3(id, args[0], args[1], args[2]);
-      if (args.length === 4 && wasmInvokeId4) return wasmInvokeId4(id, args[0], args[1], args[2], args[3]);
-      return wasmInvokeId(id, packInvokeArgs(args));
-    }
-  }
-  return wasmInvoke!(module, member, packInvokeArgs(args));
+function invokeResolved(id: number, module: string, member: string, args: unknown[]): unknown {
+  if (id === UNRESOLVED || !wasmInvokeId) return wasmInvoke!(module, member, packInvokeArgs(args));
+  if (args.length === 0 && wasmInvokeId0) return wasmInvokeId0(id);
+  if (args.length === 1 && wasmInvokeId1) return wasmInvokeId1(id, args[0]);
+  if (args.length === 2 && wasmInvokeId2) return wasmInvokeId2(id, args[0], args[1]);
+  if (args.length === 3 && wasmInvokeId3) return wasmInvokeId3(id, args[0], args[1], args[2]);
+  if (args.length === 4 && wasmInvokeId4) return wasmInvokeId4(id, args[0], args[1], args[2], args[3]);
+  return wasmInvokeId(id, packInvokeArgs(args));
 }
 
-export function rexcWebBind(module: string, member: string): (...args: unknown[]) => unknown {
-  let id: number | null = null;
-  return (...args: unknown[]) => {
+function invokeResolvedAsync(id: number, module: string, member: string, args: unknown[]): Promise<unknown> {
+  if (id !== UNRESOLVED && wasmInvokeAsyncId) return wasmInvokeAsyncId(id, packInvokeArgs(args));
+  if (wasmInvokeAsync) return wasmInvokeAsync(module, member, packInvokeArgs(args));
+  throw Object.assign(new Error("rexcWebReady did not configure async wasm invoke"), {
+    code: "ERR_REXC_WEB_ASYNC",
+  });
+}
+
+export function rexcWebInvoke(module: string, member: string, ...args: unknown[]) {
+  assertReady();
+  return invokeResolved(resolveId(module, member), module, member, args);
+}
+
+export async function rexcWebInvokeAsync(module: string, member: string, ...args: unknown[]) {
+  assertReady();
+  return invokeResolvedAsync(resolveId(module, member), module, member, args);
+}
+
+/** A member's number, looked up by its first call and again when another wasm module is configured. */
+function boundId(module: string, member: string): () => number {
+  let id = UNRESOLVED;
+  let resolvedFor = 0;
+  return () => {
     assertReady();
-    if (id === null) id = resolveId(module, member);
-    if (id !== 0xffffffff && wasmInvokeId) {
-      if (args.length === 0 && wasmInvokeId0) return wasmInvokeId0(id);
-      if (args.length === 1 && wasmInvokeId1) return wasmInvokeId1(id, args[0]);
-      if (args.length === 2 && wasmInvokeId2) return wasmInvokeId2(id, args[0], args[1]);
-      if (args.length === 3 && wasmInvokeId3) return wasmInvokeId3(id, args[0], args[1], args[2]);
-      if (args.length === 4 && wasmInvokeId4) return wasmInvokeId4(id, args[0], args[1], args[2], args[3]);
-      return wasmInvokeId(id, packInvokeArgs(args));
+    if (resolvedFor !== configuration) {
+      id = resolveId(module, member);
+      resolvedFor = configuration;
     }
-    return wasmInvoke!(module, member, packInvokeArgs(args));
+    return id;
   };
+}
+
+/**
+ * `rexcWebInvoke` for one member, which looks the member up once instead of in every call. The generated modules bind
+ * theirs as they load, before `rexcWebReady`.
+ */
+export function rexcWebBind(module: string, member: string): (...args: unknown[]) => unknown {
+  const id = boundId(module, member);
+  return (...args) => invokeResolved(id(), module, member, args);
+}
+
+/** As `rexcWebBind`, for an async member. */
+export function rexcWebBindAsync(module: string, member: string): (...args: unknown[]) => Promise<unknown> {
+  const id = boundId(module, member);
+  return async (...args) => invokeResolvedAsync(id(), module, member, args);
 }
 
 export function rexcWebDirect(exportName: string, ...args: unknown[]) {
@@ -254,20 +283,6 @@ export function rexcWebDirect(exportName: string, ...args: unknown[]) {
     });
   }
   return (fn as (...a: unknown[]) => unknown)(...args);
-}
-
-export async function rexcWebInvokeAsync(module: string, member: string, ...args: unknown[]) {
-  assertReady();
-  if (wasmResolve && wasmInvokeAsyncId) {
-    const id = resolveId(module, member);
-    if (id !== 0xffffffff) {
-      return wasmInvokeAsyncId(id, packInvokeArgs(args));
-    }
-  }
-  if (wasmInvokeAsync) return wasmInvokeAsync(module, member, packInvokeArgs(args));
-  throw Object.assign(new Error("rexcWebReady did not configure async wasm invoke"), {
-    code: "ERR_REXC_WEB_ASYNC",
-  });
 }
 
 export function rexcWebDisposeObject(typeName: string, handle: number) {

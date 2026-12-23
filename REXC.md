@@ -760,7 +760,7 @@ Everything Rexc writes for other languages lives in one folder per crate, commit
   async parameters.
 
 **Web runtime.** `<Module>.gen.web.ts` implements the same `<Module>Module` type for wasm. Generated
-methods call the linked module through `rexcWebInvoke` or `rexcWebInvokeAsync`.
+methods call the linked module through `rexcWebBind` or `rexcWebBindAsync`, which look a member up once.
 The `@improvelabs/rexc/web` entry supplies `rexcWebReady`, the generated codec, and `rexcWebInvoke`. Build with
 `rexc rust build --platform web` (wasm-bindgen 0.2.130, one link crate per app). Await `rexcWebReady` once at
 startup. Calls before initialization finishes throw `ERR_REXC_WEB_NOT_READY`.
@@ -792,7 +792,7 @@ Members with Kotlin or Swift halves but no `web=` throw `ERR_REXC_UNSUPPORTED_PL
 those modules. Wasm is single-threaded. Blocking platform calls and modules that assume native threads are unsupported on web.
 
 For pure-Rust modules (`#[rexc::module] impl`), generated TypeScript passes JavaScript values to
-`rexcWebInvoke` or `rexcWebInvokeAsync`. Wasm dispatches through each module’s `REXC_WEB` table.
+`rexcWebBind` or `rexcWebBindAsync`. Wasm dispatches through each module’s `REXC_WEB` table.
 The link crate registers these tables with `rexc::web::register_buffer` beside `rexc::js::register`.
 
 **What web supports today.** Scalars, strings, bytes, dates, optionals, lists, string maps, records, `rexc::Enum`

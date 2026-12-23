@@ -1,5 +1,6 @@
 //! `<Object>.gen.web.ts`: wasm handles and `Symbol.dispose` for `#[rexc::object]` types.
 
+use super::web_calls::WebCalls;
 use super::web_rust_module_files::web_function;
 use crate::project::RustExports;
 use crate::spec::Crate;
@@ -27,16 +28,14 @@ fn object_file(krate: &Crate<'_>, header: &str, object: &RustModuleDecl, inputs:
     let mut used = BTreeSet::new();
     let mut body = String::new();
 
-    let has_async = object.functions.iter().any(|f| f.is_async);
-    let async_import = if has_async { ", rexcWebInvokeAsync" } else { "" };
-    writeln!(body, r#"import {{ rexcWebInvoke{async_import}, rexcWebObjectHandle, rexcWebOwnObject, rexcWebReleaseObject, type RexcWebHandle }} from "@improvelabs/rexc/web";"#)
-        .unwrap();
+    let mut calls = WebCalls::new(&object.js_name);
+    let mut imports = String::new();
     for dep in super::web_handles::objects(krate, object) {
         if dep != *name {
-            writeln!(body, r#"import {{ encode{dep}, decode{dep} }} from "{}";"#, krate.web_wrapper(&dep)).unwrap();
+            writeln!(imports, r#"import {{ encode{dep}, decode{dep} }} from "{}";"#, krate.web_wrapper(&dep)).unwrap();
         }
     }
-    writeln!(body, "import type {{ {name} }} from {:?};\n", krate.ts_import("types")).unwrap();
+    writeln!(imports, "import type {{ {name} }} from {:?};\n", krate.ts_import("types")).unwrap();
 
     super::web_handles::helpers(krate, object, inputs, &mut used, &mut body)?;
     writeln!(body, "const REXC_HANDLE = Symbol(\"rexcHandle\");\nconst REXC_REGISTRY = {registry};\n").unwrap();
@@ -55,20 +54,10 @@ fn object_file(krate: &Crate<'_>, header: &str, object: &RustModuleDecl, inputs:
     writeln!(body, "export function bind{name}(value: number): {name} {{").unwrap();
     writeln!(body, "  const handle = rexcWebOwnObject(REXC_REGISTRY, value);").unwrap();
     writeln!(body, "  const dispose = () => rexcWebReleaseObject(REXC_REGISTRY, handle);").unwrap();
-    writeln!(
-        body,
-        "  const call = (member: string, ...args: unknown[]) => rexcWebInvoke(REXC_REGISTRY, member, rexcWebObjectHandle({0}, handle), ...args);",
-        encode_string(name)
-    )
-    .unwrap();
-
-    if has_async {
-        writeln!(body, "  const callAsync = (member: string, ...args: unknown[]) => rexcWebInvokeAsync(REXC_REGISTRY, member, rexcWebObjectHandle({}, handle), ...args);", encode_string(name)).unwrap();
-    }
-
+    writeln!(body, "  const __self = () => rexcWebObjectHandle({}, handle);", encode_string(name)).unwrap();
     writeln!(body, "  return {{").unwrap();
     for function in &object.functions {
-        body.push_str(&web_function(krate, function, None, &mut used, inputs)?);
+        body.push_str(&web_function(krate, function, &mut calls, Some("__self()"), &mut used, inputs)?);
     }
     writeln!(body, "    dispose,").unwrap();
     writeln!(body, "    [Symbol.dispose]: dispose,").unwrap();
@@ -82,6 +71,11 @@ fn object_file(krate: &Crate<'_>, header: &str, object: &RustModuleDecl, inputs:
             .unwrap();
         out.push('\n');
     }
+    let mut runtime = calls.imports();
+    runtime.extend(["rexcWebObjectHandle", "rexcWebOwnObject", "rexcWebReleaseObject", "type RexcWebHandle"]);
+    writeln!(out, "import {{ {} }} from \"@improvelabs/rexc/web\";", runtime.join(", ")).unwrap();
+    out.push_str(&imports);
+    out.push_str(&calls.declarations());
     out.push_str(&body);
     Ok(out)
 }
