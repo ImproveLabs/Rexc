@@ -1,5 +1,7 @@
 [package]
 name = "rexc-macros"
+# Next is 0.18.0, not 0.17.1: the code written for a listener uses `rexc::web::WebListener`, which rexc 0.17.0 lacks
+# (docs/RELEASING.md). Delete this comment with that bump.
 version = "0.17.0"
 description = "Rexc's attribute macros: a module declared as a Rust trait"
 edition = "2021"
