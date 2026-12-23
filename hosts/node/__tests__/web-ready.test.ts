@@ -1,13 +1,26 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { configureWebHost, rexcWebBind, rexcWebBindAsync, rexcWebInvoke } from "../src/web/host.ts";
-import { rexcWebReady } from "../src/web/ready.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "rexc-web-ready-"));
+// The runtime starts once and keeps its host in module state, which other test files in this process use with a real
+// wasm. So these tests have a copy of it to themselves.
+cpSync(join(import.meta.dir, "../src/web"), join(dir, "web"), { recursive: true });
+const { configureWebHost, rexcWebBind, rexcWebBindAsync, rexcWebInvoke }: typeof import("../src/web/host.ts") = await import(
+  join(dir, "web/host.ts")
+);
+const { rexcWebReady }: typeof import("../src/web/ready.ts") = await import(join(dir, "web/ready.ts"));
+
+const globals = globalThis as { RexcWebHost?: unknown };
+const realHost = globals.RexcWebHost;
 const realFetch = globalThis.fetch;
+afterAll(() => {
+  if (realHost === undefined) delete globals.RexcWebHost;
+  else globals.RexcWebHost = realHost;
+  rmSync(dir, { recursive: true });
+});
 afterEach(() => {
   globalThis.fetch = realFetch;
 });
@@ -51,7 +64,6 @@ test("the wasm download starts before the glue has loaded", async () => {
   const source = "await globalThis.wasmAskedFor; export default async () => {}; export const rexc_web_invoke = () => 'called';";
   await rexcWebReady({ glueUrl: glue("waits.js", source) });
   expect(rexcWebInvoke("Any", "member")).toBe("called");
-  rmSync(dir, { recursive: true });
 });
 
 test("a bound member is looked up once for each wasm module", async () => {
