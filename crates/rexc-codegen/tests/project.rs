@@ -1458,6 +1458,42 @@ fn every_type_kotlin_and_swift_can_represent_is_written_whatever_uses_it() {
 }
 
 #[test]
+fn a_union_case_named_as_a_kotlin_type_does_not_hide_it() {
+    let dir = scratch("hidden-kotlin-names");
+    write(
+        &dir.join("Cargo.toml"),
+        "[package]\nname = \"screens\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [package.metadata.rexc]\nkotlin-package = \"a\"\n\n[workspace]\n",
+    );
+    write(
+        &dir.join("src/lib.rs"),
+        "#[derive(rexc::Union)]\npub enum Change {\n    List { names: Vec<String> },\n    String(String),\n    \
+         Record { x: i32, y: i32 },\n    Tag,\n}\n\n\
+         #[derive(rexc::Union)]\npub enum Plain {\n    Names { names: Vec<String> },\n    Off,\n}\n\n\
+         #[derive(rexc::Record)]\npub struct Loose {\n    pub option: rexc::JsOption<i32>,\n    \
+         pub order: rexc::OrderedMap<String>,\n    pub value: rexc::JsonValue,\n}\n",
+    );
+    let files = project::files(&project::read(&dir.join("Cargo.toml")).unwrap()).unwrap();
+    let kotlin = &files["kotlin/a/Types.kt"];
+    // Inside the sealed interface the bare name is the case, so only the names a case hides are written in full.
+    for line in [
+        "value class List(val names: kotlin.collections.List<kotlin.String>) : Change",
+        "value class String(val value: kotlin.String) : Change",
+        "@io.github.expo.modules.v2.Record\n  data class Record(\n    val x: Int,",
+        "@io.github.expo.modules.v2.Tag(\"tag\")\n  data object Tag : Change",
+        "@JvmInline\n  value class Names(val names: List<String>) : Plain",
+        "@Tag(\"off\")\n  data object Off : Plain",
+    ] {
+        assert!(kotlin.contains(line), "{line}\n{kotlin}");
+    }
+    for name in ["JsOption", "JsonValue", "OrderedMap"] {
+        assert!(kotlin.contains(&format!("import dev.improve.rexc.{name}\n")), "{kotlin}");
+    }
+    assert!(!kotlin.contains("import dev.improve.rexc.ActivityId"), "{kotlin}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_record_that_holds_a_dependency_s_type_no_one_writes_is_not_written() {
     let dir = scratch("unwritten-dependency-type");
     write(

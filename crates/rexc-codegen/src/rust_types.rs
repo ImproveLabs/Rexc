@@ -10,6 +10,7 @@
 //! `Option<T>`, `HashMap<String, T>`, `rexc::Url`, `rexc::Date` and the other declared types. Anything else is an
 //! error naming the type and the field.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -26,6 +27,33 @@ pub struct RustTypes {
     /// The Kotlin package of each type this crate writes, when they go to several ([`RustTypes::place`]); a type
     /// not here goes to the package [`RustTypes::kotlin`] is asked for.
     placed: BTreeMap<String, String>,
+}
+
+/// The types of a record's fields, or of the values a union's cases carry.
+fn shapes(ty: &RustType) -> Vec<&Shape> {
+    match ty {
+        RustType::Record { fields, .. } => fields.iter().map(|(_, shape)| shape).collect(),
+        RustType::Union { cases, .. } => cases.iter().flat_map(|case| &case.values).map(|(_, shape)| shape).collect(),
+        RustType::Enum { .. } => Vec::new(),
+    }
+}
+
+/// A name that a type's Kotlin mentions.
+#[derive(Clone, Copy)]
+enum KotlinName<'a> {
+    /// A type a Rexc crate declares, by its name.
+    Declared(&'a str),
+    /// A type or annotation of Kotlin's or Rexc's library, by its full name.
+    Library(&'a str),
+}
+
+impl<'a> KotlinName<'a> {
+    fn short(self) -> &'a str {
+        match self {
+            KotlinName::Declared(name) => name,
+            KotlinName::Library(path) => path.rsplit('.').next().unwrap(),
+        }
+    }
 }
 
 impl RustTypes {
@@ -245,7 +273,7 @@ impl RustTypes {
                     }
                     record = true;
                     let fields = self
-                        .kotlin_fields(fields, name, &|name| Ok(name.to_string()))
+                        .kotlin_fields(fields, name, &|name| Ok(name.short().to_string()))
                         .map_err(|e| format!("{name}.{e}"))?;
                     body.push_str(&kdoc(self.doc(name), ""));
                     writeln!(body, "@Record\ndata class {name}(\n{fields})").unwrap();
@@ -272,6 +300,10 @@ impl RustTypes {
                     body.push_str(if ambiguity.is_some() { "@RexcUnion\n" } else { "@Union\n" });
                     writeln!(body, "sealed interface {name} {{").unwrap();
                     let qualified = self.qualifier(cases, package, default);
+                    let annotation = |name| qualified(KotlinName::Library(name));
+                    let tag_annotation = annotation("io.github.expo.modules.v2.Tag")?;
+                    let record_annotation = annotation("io.github.expo.modules.v2.Record")?;
+                    let inline_annotation = annotation("kotlin.jvm.JvmInline")?;
                     for case in cases {
                         let variant = &case.name;
                         let case_doc = self.doc(&format!("{name}::{variant}"));
@@ -281,7 +313,7 @@ impl RustTypes {
                                 body.push_str(&kdoc(case_doc, "  "));
                                 writeln!(
                                     body,
-                                    "  @Tag({:?})\n  data object {variant} : {name}\n",
+                                    "  @{tag_annotation}({:?})\n  data object {variant} : {name}\n",
                                     lower_camel_ident(variant)
                                 )
                                 .unwrap();
@@ -302,7 +334,7 @@ impl RustTypes {
                                 body.push_str(&kdoc(doc.as_deref(), "  "));
                                 writeln!(
                                     body,
-                                    "  @JvmInline\n  value class {variant}(val {}: {ty}) : {name}\n",
+                                    "  @{inline_annotation}\n  value class {variant}(val {}: {ty}) : {name}\n",
                                     kotlin_identifier(&value)
                                 )
                                 .unwrap();
@@ -316,7 +348,11 @@ impl RustTypes {
                                     .map(|line| format!("  {line}\n"))
                                     .collect::<String>();
                                 body.push_str(&kdoc(case_doc, "  "));
-                                writeln!(body, "  @Record\n  data class {variant}(\n{fields}  ) : {name}\n").unwrap();
+                                writeln!(
+                                    body,
+                                    "  @{record_annotation}\n  data class {variant}(\n{fields}  ) : {name}\n"
+                                )
+                                .unwrap();
                             }
                         }
                     }
@@ -337,20 +373,26 @@ impl RustTypes {
         if rexc_union {
             writeln!(out, "import dev.improve.rexc.RexcUnion").unwrap();
         }
-        if body.contains("ActivityId") {
-            writeln!(out, "import dev.improve.rexc.ActivityId").unwrap();
+        // Rexc's own types that these use, such as `ActivityId` and `JsOption`.
+        let library = RefCell::new(BTreeSet::new());
+        for shape in types().flat_map(shapes) {
+            self.kotlin_type_with(shape, &|name| {
+                if let KotlinName::Library(path) = name {
+                    if path.starts_with("dev.improve.rexc.") {
+                        library.borrow_mut().insert(path.to_string());
+                    }
+                }
+                Ok(String::new())
+            })?;
+        }
+        for path in library.into_inner() {
+            writeln!(out, "import {path}").unwrap();
         }
         // The types another crate owns that these use, from the package it writes them in.
         let mut used = BTreeSet::new();
         for ty in types() {
             let mut named = Vec::new();
-            match ty {
-                RustType::Record { fields, .. } => fields.iter().for_each(|(_, s)| s.names(&mut named)),
-                RustType::Union { cases, .. } => {
-                    cases.iter().flat_map(|c| &c.values).for_each(|(_, s)| s.names(&mut named))
-                }
-                RustType::Enum { .. } => {}
-            }
+            shapes(ty).into_iter().for_each(|shape| shape.names(&mut named));
             for name in named {
                 let index = self.types.iter().position(|t| t.name() == name).expect("checked when parsed");
                 let owner = self.elsewhere[index]
@@ -373,7 +415,7 @@ impl RustTypes {
         &self,
         fields: &[(String, Shape)],
         owner: &str,
-        named: &dyn Fn(&str) -> Result<String, String>,
+        named: &dyn Fn(KotlinName) -> Result<String, String>,
     ) -> Result<String, String> {
         let mut out = String::new();
         for (field, shape) in fields {
@@ -391,21 +433,25 @@ impl RustTypes {
     }
 
     pub(crate) fn kotlin_type(&self, shape: &Shape) -> Result<String, String> {
-        self.kotlin_type_with(shape, &|name| Ok(name.to_string()))
+        self.kotlin_type_with(shape, &|name| Ok(name.short().to_string()))
     }
 
-    /// The Kotlin name of a case's field type in a union that has a case of the same name: inside the sealed
-    /// type the bare name is the case, so the type is written with its package.
+    /// The Kotlin name of a type or annotation in a union that has a case of the same name, such as `List`: inside the
+    /// sealed type the bare name is the case, so it is written with its package.
     fn qualifier<'a>(
         &'a self,
         cases: &'a [UnionCase],
         package: &'a str,
         default: &'a str,
-    ) -> impl Fn(&str) -> Result<String, String> + 'a {
+    ) -> impl Fn(KotlinName) -> Result<String, String> + 'a {
         move |name| {
-            if !cases.iter().any(|case| case.name == name) {
-                return Ok(name.to_string());
+            if !cases.iter().any(|case| case.name == name.short()) {
+                return Ok(name.short().to_string());
             }
+            let name = match name {
+                KotlinName::Library(path) => return Ok(path.to_string()),
+                KotlinName::Declared(name) => name,
+            };
             let index = self.types.iter().position(|t| t.name() == name).expect("checked when parsed");
             let owner = self.elsewhere[index]
                 .as_deref()
@@ -424,32 +470,32 @@ impl RustTypes {
     fn kotlin_type_with(
         &self,
         shape: &Shape,
-        named: &dyn Fn(&str) -> Result<String, String>,
+        named: &dyn Fn(KotlinName) -> Result<String, String>,
     ) -> Result<String, String> {
+        let library = |path| named(KotlinName::Library(path));
         Ok(match shape {
-            Shape::Scalar(rust) => match *rust {
-                "bool" => "Boolean",
-                "i8" => "Byte",
-                "i16" => "Short",
-                "i32" => "Int",
-                "i64" => "Long",
-                "f32" => "Float",
-                "f64" => "Double",
+            Shape::Scalar(rust) => library(match *rust {
+                "bool" => "kotlin.Boolean",
+                "i8" => "kotlin.Byte",
+                "i16" => "kotlin.Short",
+                "i32" => "kotlin.Int",
+                "i64" => "kotlin.Long",
+                "f32" => "kotlin.Float",
+                "f64" => "kotlin.Double",
                 // Kotlin's unsigned integers don't cross: the signed type that holds every value does, and Rust's
                 // codec refuses a value outside the range (`ERR_REXC_DECODE`).
-                "u8" | "u16" => "Int",
-                "u32" => "Long",
+                "u8" | "u16" => "kotlin.Int",
+                "u32" => "kotlin.Long",
                 unsigned => {
                     return Err(format!(
                         "`{unsigned}` has no Kotlin form: Kotlin's widest integer that crosses is Long (i64). Use i64, \
                          or a String for values past i64::MAX"
                     ))
                 }
-            }
-            .into(),
-            Shape::String => "String".into(),
-            Shape::Data => "ByteArray".into(),
-            Shape::Activity => "ActivityId".into(),
+            })?,
+            Shape::String => library("kotlin.String")?,
+            Shape::Data => library("kotlin.ByteArray")?,
+            Shape::Activity => library("dev.improve.rexc.ActivityId")?,
             Shape::Url | Shape::Date => {
                 return Err("rexc::Url and rexc::Date have no Kotlin form: use a String or an i64".into())
             }
@@ -457,12 +503,23 @@ impl RustTypes {
                 return Err("an optional of an optional has no Kotlin form".into())
             }
             Shape::Optional(inner) => format!("{}?", self.kotlin_type_with(inner, named)?),
-            Shape::Array(inner) => format!("List<{}>", self.kotlin_type_with(inner, named)?),
-            Shape::Dictionary(inner) => format!("Map<String, {}>", self.kotlin_type_with(inner, named)?),
-            Shape::JsOption(inner) => format!("JsOption<{}>", self.kotlin_type_with(inner, named)?),
-            Shape::OrderedMap(inner) => format!("OrderedMap<{}>", self.kotlin_type_with(inner, named)?),
-            Shape::JsonValue => "JsonValue".into(),
-            Shape::Named(name) => named(name)?,
+            Shape::Array(inner) => {
+                format!("{}<{}>", library("kotlin.collections.List")?, self.kotlin_type_with(inner, named)?)
+            }
+            Shape::Dictionary(inner) => format!(
+                "{}<{}, {}>",
+                library("kotlin.collections.Map")?,
+                library("kotlin.String")?,
+                self.kotlin_type_with(inner, named)?
+            ),
+            Shape::JsOption(inner) => {
+                format!("{}<{}>", library("dev.improve.rexc.JsOption")?, self.kotlin_type_with(inner, named)?)
+            }
+            Shape::OrderedMap(inner) => {
+                format!("{}<{}>", library("dev.improve.rexc.OrderedMap")?, self.kotlin_type_with(inner, named)?)
+            }
+            Shape::JsonValue => library("dev.improve.rexc.JsonValue")?,
+            Shape::Named(name) => named(KotlinName::Declared(name))?,
         })
     }
 
