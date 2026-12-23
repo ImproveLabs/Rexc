@@ -168,21 +168,31 @@ fn invalid_tags_cases_and_error_types_have_actionable_diagnostics() {
 }
 
 #[test]
-fn rs_crates_write_no_native_facades() {
+fn rs_crates_write_no_native_facades_and_their_types_only_to_a_kotlin_package_they_name() {
     let dir = scratch("no-native");
     let manifest = project_file(
         &dir,
         r#"
         #[derive(rexc::Record)] pub struct State { value: u32 }
-        #[rexc::module] impl Local { pub fn state() -> State { todo!() } }
+        #[derive(rexc::Record)] pub struct Huge { count: u64 }
+        #[derive(rexc::Record)] pub struct Holder { huge: Huge }
+        #[rexc::module] impl Local { pub fn state(holder: Holder) -> State { todo!() } }
     "#,
     );
+    let files = project::files(&project::read(&manifest).unwrap()).unwrap();
+    assert!(files.keys().all(|path| !path.starts_with("swift/") && !path.starts_with("kotlin/")));
     let mut package = std::fs::read_to_string(&manifest).unwrap();
     package.push_str("\n[package.metadata.rexc]\nswift-dir = \"swift\"\nkotlin-package = \"sample\"\n");
     write(&manifest, &package);
     let files = project::files(&project::read(&manifest).unwrap()).unwrap();
     assert!(files.contains_key("typescript/Local.gen.ts"));
-    assert!(files.keys().all(|path| !path.starts_with("swift/") && !path.starts_with("kotlin/")));
+    let native: Vec<&String> =
+        files.keys().filter(|path| path.starts_with("swift/") || path.starts_with("kotlin/")).collect();
+    assert_eq!(native, ["kotlin/sample/Types.kt"]);
+    let kotlin = &files["kotlin/sample/Types.kt"];
+    assert!(kotlin.contains("class State("), "{kotlin}");
+    // Kotlin has no unsigned 64-bit integer, so neither the record with one nor what holds it is written.
+    assert!(!kotlin.contains("Huge") && !kotlin.contains("Holder"), "{kotlin}");
     let _ = std::fs::remove_dir_all(dir);
 }
 

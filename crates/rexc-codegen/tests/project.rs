@@ -1394,6 +1394,109 @@ fn a_crate_with_a_swift_only_module_writes_its_types_for_kotlin_when_it_names_a_
 }
 
 #[test]
+fn a_type_only_rust_modules_reach_is_written_for_the_crates_that_use_it_in_kotlin() {
+    let dir = scratch("rust-module-kotlin-types");
+    write(
+        &dir.join("hands/Cargo.toml"),
+        "[package]\nname = \"hands\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [package.metadata.rexc]\nkotlin-package = \"a\"\n\n[dependencies]\nrexc = \"*\"\n\n[workspace]\n",
+    );
+    write(
+        &dir.join("hands/src/lib.rs"),
+        "#[derive(rexc::Enum)]\npub enum Palm {\n    Left,\n    Right,\n}\n\n\
+         pub struct Hands;\n\n#[rexc::module]\nimpl Hands {\n    pub fn set_up(palm: Palm) {}\n}\n",
+    );
+    write(
+        &dir.join("door/Cargo.toml"),
+        "[package]\nname = \"door\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [dependencies]\nhands = { path = \"../hands\" }\n\n[workspace]\n",
+    );
+    write(
+        &dir.join("door/src/lib.rs"),
+        "use hands::Palm;\n\n#[rexc::module(kotlin = \"b.DoorModule\")]\npub trait Door {\n    \
+         fn push(&self, palm: Palm);\n}\n",
+    );
+    let generate =
+        |name: &str| project::files(&project::read(&dir.join(format!("{name}/Cargo.toml"))).unwrap()).unwrap();
+    let hands = generate("hands");
+    assert!(hands["kotlin/a/Types.kt"].contains("enum class Palm"), "{:?}", hands.keys().collect::<Vec<_>>());
+    let door = generate("door");
+    assert!(door["kotlin/b/DoorSpec.kt"].contains("import a.Palm"), "{}", door["kotlin/b/DoorSpec.kt"]);
+    assert!(!door.values().any(|text| text.contains("enum class Palm")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn every_type_kotlin_and_swift_can_represent_is_written_whatever_uses_it() {
+    let dir = scratch("every-type");
+    write(
+        &dir.join("Cargo.toml"),
+        "[package]\nname = \"hands\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [package.metadata.rexc]\nkotlin-package = \"a\"\n\n[workspace]\n",
+    );
+    write(
+        &dir.join("src/lib.rs"),
+        "pub struct Watch;\n\n#[rexc::object]\nimpl Watch {}\n\n\
+         #[derive(rexc::Record)]\npub struct Held {\n    pub watch: std::sync::Arc<Watch>,\n}\n\n\
+         #[derive(rexc::Record)]\npub struct Outer {\n    pub held: Held,\n}\n\n\
+         #[derive(rexc::Enum)]\npub enum Palm {\n    Left,\n}\n\n\
+         #[derive(rexc::Enum)]\npub enum Quiet {\n    On,\n}\n\n\
+         pub struct Hands;\n\n#[rexc::module]\nimpl Hands {\n    \
+         pub fn hold(palm: Palm) -> Outer {\n        todo!()\n    }\n}\n\n\
+         #[rexc::module(kotlin = \"a.DoorModule\", swift = \"Door\")]\npub trait Door {\n    \
+         #[rexc(rs)]\n    fn push(&self);\n    #[rexc(apple)]\n    fn hush(&self, quiet: Quiet);\n}\n",
+    );
+    let files = project::files(&project::read(&dir.join("Cargo.toml")).unwrap()).unwrap();
+    let kotlin = &files["kotlin/a/Types.kt"];
+    let swift = files.iter().find(|(path, _)| path.ends_with("Types.swift")).unwrap().1;
+    for text in [kotlin, swift] {
+        assert!(text.contains("Palm") && text.contains("Quiet"), "{text}");
+        // Neither language has a class for a Rust object, nor for a record that holds one, at any depth.
+        assert!(!text.contains("Held") && !text.contains("Outer"), "{text}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_record_that_holds_a_dependency_s_type_no_one_writes_is_not_written() {
+    let dir = scratch("unwritten-dependency-type");
+    write(
+        &dir.join("base/Cargo.toml"),
+        "[package]\nname = \"base\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [package.metadata.rexc]\nkotlin-package = \"base\"\n\n[dependencies]\nrexc = \"*\"\n\n[workspace]\n",
+    );
+    write(
+        &dir.join("base/src/lib.rs"),
+        "/// Kotlin has no unsigned 64-bit integer, and Swift does.\n\
+         #[derive(rexc::Record)]\npub struct Huge {\n    pub count: u64,\n}\n\n\
+         #[derive(rexc::Record)]\npub struct Small {\n    pub count: i32,\n}\n\n\
+         #[rexc::module(kotlin = \"base.BaseModule\", swift = \"Base\")]\npub trait Base {\n    \
+         fn ready(&self) -> bool;\n}\n",
+    );
+    write(
+        &dir.join("top/Cargo.toml"),
+        "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [package.metadata.rexc]\nkotlin-package = \"top\"\n\n\
+         [dependencies]\nbase = { path = \"../base\" }\nrexc = \"*\"\n\n[workspace]\n",
+    );
+    write(
+        &dir.join("top/src/lib.rs"),
+        "use base::{Huge, Small};\n\n\
+         #[derive(rexc::Record)]\npub struct HoldsHuge {\n    pub huge: Huge,\n}\n\n\
+         #[derive(rexc::Record)]\npub struct HoldsSmall {\n    pub small: Small,\n}\n\n\
+         #[rexc::module(kotlin = \"top.TopModule\", swift = \"Top\")]\npub trait Top {\n    \
+         fn ready(&self) -> bool;\n}\n",
+    );
+    let files = project::files(&project::read(&dir.join("top/Cargo.toml")).unwrap()).unwrap();
+    let kotlin = &files["kotlin/top/Types.kt"];
+    assert!(kotlin.contains("import base.Small") && kotlin.contains("class HoldsSmall("), "{kotlin}");
+    assert!(!kotlin.contains("Huge"), "{kotlin}");
+    let swift = files.iter().find(|(path, _)| path.ends_with("Types.swift")).unwrap().1;
+    assert!(swift.contains("struct HoldsHuge") && swift.contains("struct HoldsSmall"), "{swift}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn custom_lib_path_at_crate_root_walks_modules_and_uses_root_headers() {
     let dir = scratch("custom-lib-root");
     write(

@@ -900,8 +900,8 @@ cargo run -p rexc-codegen --bin rexc-codegen -- explain <code>                  
 - A type behind `#[cfg(...)]` is ignored until a module member or event reaches it, directly or through
   another type. If it does, make the type unconditional (`REXC0105`).
 - **Types.** Records, enums and unions declared in Rust (`#[derive(rexc::Record)]`, `rexc::Enum`, `rexc::Union`) are the
-  source for every language. Kotlin and Swift emit the types their members or events reach, including through
-  nested types and closures. A types-only crate exports all its types for Kotlin by naming a `kotlin-package`; Swift gets the types something reaches. Field types are those of section 4, and anything else (`usize`, a generic, a type from
+  source for every language. A crate with a Kotlin or Swift module writes all of them for that language, used or
+  not, except what the language can't represent. A crate with neither module writes them for Kotlin when it names a `kotlin-package`. Field types are those of section 4, and anything else (`usize`, a generic, a type from
   a crate that is not a Rexc crate) is an error naming the field. A field `weight_kg` is `weightKg` in Kotlin and Swift;
   an enum crosses by its camel-cased case name (Kotlin `OPEN_CONNECTION("openConnection")`). A union variant with
   two or more fields carries them as a record named after the variant, so no other type may have that name.
