@@ -152,15 +152,22 @@ the link crate reads them for every crate it reaches: the modules, `link.crates`
 closure (normal dependencies; an optional one only when a default feature enables it; one in a
 `[target.'cfg(…)'.dependencies]` table under that cfg, and only on the platforms it can hold on). Its `start()` installs one
 provider per service, then registers the modules, then runs the start hooks, each crate's after those of the crates
-it depends on:
+it depends on. `install_services()` is the first step alone, for a program or a test without JavaScript or hooks:
 
 ```rust
-fn run() -> bool {
+pub fn install_services() -> bool { /* install(), once */ }
+
+fn install() -> bool {
     let mut ok = true;
     // scene::Greeting <- frame::FrameGreeting
     ok &= ::rexc::services::install::<dyn scene::Greeting>(::std::boxed::Box::leak(
         ::std::boxed::Box::<frame::FrameGreeting>::default(),
     ));
+    ok
+}
+
+fn run() -> bool {
+    let mut ok = install_services();
     // ... rexc::js::register(...) as before
     let host = ::rexc::has_host();
     scene::start();

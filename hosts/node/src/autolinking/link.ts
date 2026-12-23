@@ -211,7 +211,22 @@ function libRs(
     }
 `
     : "";
-  const register = `${installs}${registerJs}${registerWeb}`;
+  const register = `${registerJs}${registerWeb}`;
+  // Always there, so a program that calls it compiles whether or not a linked crate provides a service.
+  const installServices = installs
+    ? `pub fn install_services() -> bool {
+    static RESULT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *RESULT.get_or_init(install)
+}
+
+fn install() -> bool {
+    #[allow(unused_mut)]
+    let mut ok = true;
+${installs}    ok
+}`
+    : `pub fn install_services() -> bool {
+    true // No linked crate provides a service.
+}`;
   const webReexport = web
     ? "\n#[cfg(target_arch = \"wasm32\")]\npub use ::rexc::web::{rexc_web_invoke, rexc_web_invoke_async, rexc_web_retain_closure, rexc_web_dispose_object};\n"
     : "";
@@ -270,9 +285,13 @@ pub extern "system" fn Java_dev_improve_rexc_link_RexcLink_nativeStart(
 
 ${uses}
 ${webReexport}
+/// Installs the provider of every service, once, and nothing else: no JavaScript module is registered and no start hook
+/// runs. For a program or a test that wants the services alone; \`start\` calls it first.
+${installServices}
+
 fn run() -> bool {
     #[allow(unused_mut)]
-    let mut ok = true;
+    let mut ok = install_services();
 ${register}${hooks}    ok
 }
 

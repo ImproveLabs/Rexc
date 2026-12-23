@@ -488,9 +488,14 @@ describe("services", () => {
         ::std::boxed::Box::<frame::FrameScene>::default(),
     ));`);
     // Installs, then the hooks, the hooks of a crate after those of the crates it depends on.
-    const order = ["::rexc::services::install", "scene::boot();", "frame::boot();"].map((text) => libRs.indexOf(text));
+    const order = ["::rexc::services::install", "let mut ok = install_services();", "scene::boot();", "frame::boot();"].map((text) => libRs.indexOf(text));
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(order[0]).toBeGreaterThan(-1);
+    // install_services() is the services alone, once, whether start() or the program calls it first.
+    const alone = libRs.slice(libRs.indexOf("pub fn install_services() -> bool"), libRs.indexOf("fn run() -> bool"));
+    expect(alone).toContain("*RESULT.get_or_init(install)");
+    expect(alone).toContain("::rexc::services::install::<dyn scene::Scene>");
+    expect(alone).not.toContain("boot();");
     const manifest = parseToml(link.files["Cargo.toml"]!) as Record<string, any>;
     expect(manifest.dependencies.rexc).toEqual({ package: "rexc", version: "*" });
     expect(Object.keys(manifest.patch["crates-io"])).toContain("rexc");
@@ -628,7 +633,7 @@ describe("services", () => {
     expect(thrown(() => linkCrate(resolveModules(app), { web: true })).message).toContain("has no provider on web");
   });
 
-  test("an app with no service, provider or start hook gets the link crate it got before", () => {
+  test("an app with no service, provider or start hook has nothing to install, and no dependency on rexc", () => {
     const app = makeTemp();
     writeJson(join(app, "package.json"), { name: "app" });
     writeModuleConfig(join(app, "modules/door"), { crate: "crate" });
@@ -636,9 +641,13 @@ describe("services", () => {
     const link = linkCrate(resolveModules(app));
     const manifest = parseToml(link.files["Cargo.toml"]!) as Record<string, any>;
     expect(manifest.dependencies).toEqual({ door: { path: "../../modules/door/crate" } });
-    expect(link.files["src/lib.rs"]).toContain(`fn run() -> bool {
+    expect(link.files["src/lib.rs"]).toContain(`pub fn install_services() -> bool {
+    true // No linked crate provides a service.
+}
+
+fn run() -> bool {
     #[allow(unused_mut)]
-    let mut ok = true;
+    let mut ok = install_services();
     ok
 }`);
   });

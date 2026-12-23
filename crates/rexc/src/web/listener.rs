@@ -59,14 +59,7 @@ unsafe impl Sync for WebListener {}
 
 #[cfg(target_arch = "wasm32")]
 fn report(method: &str, error: &crate::Error) {
-    web_console_error(&format!("listener {method} failed: {error}"));
-}
-
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen::prelude::wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace = console, js_name = error)]
-    fn web_console_error(message: &str);
+    crate::report::report(&format!("listener {method} failed: {error}"));
 }
 
 /// A listener method's argument as the value TypeScript decodes: owned values, `&str`, `&[T]` and `&Record` alike.

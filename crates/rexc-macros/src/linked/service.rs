@@ -18,7 +18,8 @@ pub(crate) fn service(args: TokenStream, item: TokenStream) -> TokenStream {
         let args = rexc_decl::read_args(args.into()).map_err(|e| e.to_syn())?;
         let decl = rexc_decl::linked::read_service(&item, &args).map_err(|e| e.to_syn())?;
         let name = ident.to_string();
-        let required = (!decl.optional).then(|| quote! { impl ::rexc::services::Required for dyn #ident {} });
+        let is_required = !decl.optional;
+        let required = is_required.then(|| quote! { impl ::rexc::services::Required for dyn #ident {} });
         Ok(super::gate::on(
             decl.platforms,
             quote! {
@@ -26,6 +27,7 @@ pub(crate) fn service(args: TokenStream, item: TokenStream) -> TokenStream {
 
                 impl ::rexc::Service for dyn #ident {
                     const NAME: &'static str = ::core::concat!(::core::module_path!(), "::", #name);
+                    const REQUIRED: bool = #is_required;
 
                     fn slot() -> &'static ::rexc::services::Slot<Self> {
                         static SLOT: ::rexc::services::Slot<dyn #ident> = ::rexc::services::Slot::new();

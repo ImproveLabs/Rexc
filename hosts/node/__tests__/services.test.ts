@@ -57,14 +57,32 @@ test("web: the wasm library installs frame's provider before the scene is called
   }
 }, 300_000);
 
+/** Runs the program that owns its link crate, on this Mac: Rexc's Apple backend. */
+function runOwner(...args: string[]) {
+  writeLinkCrate(linkCrate(resolveModules(runner)), runner);
+  const run = spawnSync("cargo", ["run", "-q", "--", ...args], { cwd: join(runner, "rexc-services-runner"), encoding: "utf8" });
+  expect(run.status, run.stderr).toBe(0);
+  return { lines: run.stdout.trim().split("\n"), stderr: run.stderr };
+}
+
+const STARTED = ["start: true", `hello: ${GREETING}`, "started: scene, scene with a host, frame"];
+
 test("Apple backend: a program that owns its link crate runs start() on this Mac", () => {
   if (process.platform !== "darwin") return;
-  writeLinkCrate(linkCrate(resolveModules(runner)), runner);
-  const run = spawnSync("cargo", ["run", "-q"], { cwd: join(runner, "rexc-services-runner"), encoding: "utf8" });
-  expect(run.status, run.stderr).toBe(0);
-  expect(run.stdout.trim().split("\n")).toEqual([
-    "start: true",
-    `hello: ${GREETING}`,
-    "started: scene, scene with a host, frame",
-  ]);
+  expect(runOwner().lines).toEqual(STARTED);
+}, 300_000);
+
+test("Apple backend: install_services() installs the services without a start hook, and start() may follow", () => {
+  if (process.platform !== "darwin") return;
+  const run = runOwner("services");
+  expect(run.lines).toEqual(["services: true", `hello: ${GREETING}`, "started: ", ...STARTED]);
+  expect(run.stderr).not.toContain("has a provider already");
+}, 300_000);
+
+test("Apple backend: a service called before anything is installed is reported once, by name", () => {
+  if (process.platform !== "darwin") return;
+  const run = runOwner("nothing");
+  expect(run.lines).toEqual(["installed: false", "installed: false"]);
+  expect(run.stderr.match(/rexc: Rexc service `rexc_fixture_scene::[\w:]*Greeting` has no provider/g)).toHaveLength(1);
+  expect(run.stderr).toContain("install_services() has not run yet");
 }, 300_000);

@@ -8,6 +8,7 @@ publish = false
 # The link crate, written by `rexc autolinking link` (app-owned: an rlib named rexc_autolink).
 rexc-autolink = { path = "../.rexc/link" }
 rexc-fixture-scene = { path = "../../modules/scene/rexc-fixture-scene" }
+rexc = "*"
 
 # The link crate takes `rexc` by name; this checkout supplies it.
 [patch.crates-io]

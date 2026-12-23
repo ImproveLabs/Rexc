@@ -39,6 +39,7 @@ mod executor;
 pub mod fields;
 mod host;
 mod js_types;
+mod report;
 pub mod services;
 pub mod wire;
 

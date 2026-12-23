@@ -1427,7 +1427,11 @@ impl scene::Greeting for FrameGreeting {
   `<crate>::<Type>` too.
 - `rexc::service::<dyn T>()` returns the provider, or panics with `ERR_REXC_NO_SERVICE` naming the trait;
   `rexc::try_service::<dyn T>()` returns a `rexc::Result`. In a checked app the call can only fail before
-  `rexc_autolink::start()`, or in a test that installed no fake. A call is an atomic load and a virtual call.
+  `rexc_autolink::start()` or `install_services()`, or in a test that installed no fake. A call is an atomic load and a
+  virtual call.
+- A `try_service` that fails is also reported, once per service, on stderr or the web's console, because a caller that
+  writes `.ok()` hides it: when the service must have a provider, or when the process has installed no service at all.
+  Nothing is reported with `rexc`'s `mock` feature. Android discards an app's stderr.
 - `#[rexc::service(optional)]` may have no provider; call it with `try_service`.
 - `#[rexc::service(android)]`, `#[rexc::provide(apple, web)]` and `#[rexc::start(android)]` limit a declaration to the
   platforms listed (`android`, `apple`, `web`, the backends of section 16), as `#[rexc(android)]` does for a member. Rexc
@@ -1474,6 +1478,9 @@ pub fn start_with_host() { install_closures(); }
 - `rexc_autolink::start()` runs once per process: it installs every service, registers the JavaScript modules, then
   runs the hooks, each crate's after those of the crates it depends on, otherwise by crate name, and a crate's in
   declaration order. A hook may call any service.
+- `rexc_autolink::install_services()` is the first of those steps alone: it installs every service, once, and registers
+  and runs nothing else. It is for a Rust program without JavaScript, or a host test, that wants the services but not
+  the hooks. `start()` may follow. An installed provider may still need what its crate's start hook sets up.
 - `#[rexc::start(host)]` is skipped where the process has no host for platform modules (`rexc::has_host()`): on
   Android, when no `RexcHost` was started before the library loaded (`RexcLink.start` starts it first); with `rexc`'s
   `mock` feature, in the Bun and Node add-on and in tests. On Apple and the web there is always one.

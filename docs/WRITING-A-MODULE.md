@@ -1322,6 +1322,8 @@ impl Greeting for FrameGreeting {
   add-on or in tests, nor in an Android process that started no `RexcHost`. Hooks run once per process; start one
   host per process.
 - A provider's `Default` only builds its value: on Apple it runs before `main`.
+- A Rust program without JavaScript, such as a desktop window, calls `rexc_autolink::install_services()` for the services
+  alone, or `start()` for the hooks too. If it calls neither, the first `try_service` of each service says so on stderr.
 - In a unit test, install a fake: `let _greeting = rexc::mock::service::<dyn Greeting>(FakeGreeting);`. It is used
   until the guard drops, alongside any module mocks.
 
