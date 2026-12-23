@@ -45,6 +45,11 @@ export type RexcTestModule = {
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
   checksum(bytes: Uint8Array): number;
   reversedBytes(bytes: Uint8Array): Uint8Array;
+  maybeReversed(bytes: Uint8Array | null): Uint8Array | null;
+  maybeReversedLater(bytes: Uint8Array | null): Promise<Uint8Array | null>;
+  /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
+  maybeLists(ints: number[] | null, longs: number[] | null, floats: number[] | null, doubles: number[] | null, flags: boolean[] | null): string;
+  maybeInts(count: number): number[] | null;
   blobSize(blob: Blob): number;
   makeBlob(name: string, size: number): Blob;
   totals(scores: Record<string, number[]>): Record<string, number>;
@@ -58,6 +63,7 @@ export type RexcTestModule = {
   onPrimitive(handler: (arg0: number) => number): void;
   onAction(handler: () => void): void;
   onReady(handler: () => boolean): void;
+  onRekey(handler: (arg0: KeyEvent) => KeyEvent): void;
   pressPrimitive(code: number): number;
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
   primitives(f: (arg0: number) => number, mix: (arg0: number, arg1: number, arg2: number, arg3: number, arg4: boolean) => number, action: () => void, floatOf: (arg0: number) => number, test: (arg0: number) => boolean): string;
@@ -68,6 +74,7 @@ export type RexcTestModule = {
   spread(join: (arg0: number, arg1: number, arg2: number, arg3: boolean, arg4: string, arg5: number, arg6: number[], arg7: Point) => string): string;
   mapTarget(target: Target, transform: (arg0: Target) => Target): Target;
   mapBytes(bytes: Uint8Array, transform: (arg0: Uint8Array) => Uint8Array): Uint8Array;
+  visitBlob(bytes: Uint8Array, name: string, times: number, visit: (arg0: Uint8Array, arg1: string, arg2: number) => number): number;
   failNow(code: string): number;
   failPlain(message: string): number;
   makeToken(name: string): object;
@@ -84,6 +91,7 @@ export type RexcTestModule = {
   counter: number;
   readonly title: string;
   currentToken: object | null;
+  attachment: Uint8Array | null;
   hasProfiles(): boolean;
   createProfile(code: number, name: string): boolean;
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */

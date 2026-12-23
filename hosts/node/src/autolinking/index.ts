@@ -33,6 +33,7 @@ export {
   resolutionText,
   type ResolveOptions,
   resolveModules,
+  withCratesReread,
   type ResolvedModule,
 } from "./resolve.ts";
 export {

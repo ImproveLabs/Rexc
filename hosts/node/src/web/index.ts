@@ -7,6 +7,7 @@ export {
 export {
   assertReady,
   rexcWebBind,
+  rexcWebBindAsync,
   rexcWebDirect,
   rexcWebInvoke,
   rexcWebInvokeAsync,

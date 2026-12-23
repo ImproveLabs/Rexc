@@ -238,6 +238,17 @@ pub trait RexcTest {
     fn clipboard_text(&self) -> Option<String>;
     fn checksum(&self, bytes: &[u8]) -> i64;
     fn reversed_bytes(&self, bytes: &[u8]) -> Vec<u8>;
+    fn maybe_reversed(&self, bytes: Option<&[u8]>) -> Option<Vec<u8>>;
+    async fn maybe_reversed_later(&self, bytes: Option<&[u8]>) -> Option<Vec<u8>>;
+    fn maybe_lists(
+        &self,
+        ints: Option<&[i32]>,
+        longs: Option<&[i64]>,
+        floats: Option<&[f32]>,
+        doubles: Option<&[f64]>,
+        flags: Option<&[bool]>,
+    ) -> String;
+    fn maybe_ints(&self, count: i32) -> Option<Vec<i32>>;
     fn blob_size(&self, blob: &Blob) -> i32;
     fn make_blob(&self, name: &str, size: i32) -> Blob;
     fn totals(&self, scores: &std::collections::HashMap<String, Vec<i32>>) -> std::collections::HashMap<String, i32>;
@@ -251,6 +262,7 @@ pub trait RexcTest {
     fn on_primitive(&self, handler: &rexc::Closure<(i32,), i32>);
     fn on_action(&self, handler: &rexc::Closure<(), ()>);
     fn on_ready(&self, handler: &rexc::Closure<(), bool>);
+    fn on_rekey(&self, handler: &rexc::Closure<(KeyEvent,), KeyEvent>);
     fn press_primitive(&self, code: i32) -> i32;
     fn primitives(
         &self,
@@ -266,6 +278,7 @@ pub trait RexcTest {
     fn spread(&self, join: &rexc::Closure<(i32, i64, f64, bool, String, f32, Vec<i32>, Point), String>) -> String;
     fn map_target(&self, target: &Target, transform: &rexc::Closure<(Target,), Target>) -> Target;
     fn map_bytes(&self, bytes: &[u8], transform: &rexc::Closure<(Vec<u8>,), Vec<u8>>) -> Vec<u8>;
+    fn visit_blob(&self, bytes: &[u8], name: &str, times: i32, visit: &rexc::Closure<(&[u8], &str, i32), i32>) -> i32;
     fn fail_now(&self, code: &str) -> i32;
     fn fail_plain(&self, message: &str) -> i32;
     #[rexc(kotlin = "rexc.test.Token")]
@@ -293,6 +306,8 @@ pub trait RexcTest {
     fn title(&self) -> String;
     #[rexc(get, set, kotlin = "rexc.test.Token")]
     fn current_token(&self) -> Option<rexc::SharedRef>;
+    #[rexc(get, set)]
+    fn attachment(&self) -> Option<Vec<u8>>;
     #[rexc(event, observed)]
     fn tick(payload: Tick);
     #[rexc(event)]

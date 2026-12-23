@@ -29,7 +29,7 @@ class BenchmarkTest {
     // Kotlin calling Rust closures through the lambdas a module holds.
     val handlers = ClosureBench.install(host)
     println("REXC-BENCH closure: ${ClosureBench.run(handlers, 1_000_000)}")
-    for (kind in listOf(0, 1, 2, 6, 7)) {
+    for (kind in listOf(0, 1, 2, 6, 7, 8)) {
       ClosureBench.loop(handlers, kind, 50_000)
       val n = 200_000
       val before = threads.getThreadAllocatedBytes(Thread.currentThread().id)

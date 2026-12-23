@@ -557,6 +557,40 @@ index 84b13a8..0ab1ec3 100644
      } else {
        context.resolveOnJSThread(id, outcome, checkNotNull(type), buffered)
      }
+diff --git a/api/src/main/kotlin/io/github/expo/modules/v2/binary/BinaryValueCodec.kt b/api/src/main/kotlin/io/github/expo/modules/v2/binary/BinaryValueCodec.kt
+index cc9d684..56c4c95 100644
+--- a/api/src/main/kotlin/io/github/expo/modules/v2/binary/BinaryValueCodec.kt
++++ b/api/src/main/kotlin/io/github/expo/modules/v2/binary/BinaryValueCodec.kt
+@@ -5,8 +5,8 @@ import io.github.expo.modules.v2.jsi.JavaScriptValue
+ import io.github.expo.modules.v2.records.Record
+ import io.github.expo.modules.v2.records.RecordRegistry
+ import io.github.expo.modules.v2.records.SchemaId
+-import io.github.expo.modules.v2.records.readers.BufferRecordReader
+-import io.github.expo.modules.v2.records.writers.BufferRecordWriter
++import io.github.expo.modules.v2.records.readRecord
++import io.github.expo.modules.v2.records.writeRecord
+ import io.github.expo.kolibri.binary.BinaryBuffer
+ import io.github.expo.kolibri.binary.BinaryTag
+ 
+@@ -56,7 +56,7 @@ object BinaryValueCodec {
+       BinaryTag.BYTE_ARRAY -> buf.getByteArray()
+       BinaryTag.EXTERNAL_SCHEMA -> {
+         val schemaId = SchemaId(buf.getExternalSchemaId())
+-        RecordRegistry.typeFor(schemaId).codec.decode(BufferRecordReader(buf))
++        buf.readRecord { RecordRegistry.typeFor(schemaId).codec.decode(it) }  // Rexc: with the thread's reader
+       }
+ 
+       else -> throw IllegalStateException("Unknown binary tag: $tag")
+@@ -149,8 +149,7 @@ object BinaryValueCodec {
+           "payload encode begins",
+       )
+     buf.putExternalSchemaHeader(type.schemaId.value)
+-    val writer = BufferRecordWriter(buf)
+-    type.anyCodec.encode(value as Record, writer)
++    buf.writeRecord { type.anyCodec.encode(value as Record, it) }  // Rexc: with the thread's writer
+   }
+ }
+ 
 diff --git a/api/src/main/kotlin/io/github/expo/modules/v2/binary/ModuleDescriptorEncoder.kt b/api/src/main/kotlin/io/github/expo/modules/v2/binary/ModuleDescriptorEncoder.kt
 index fcd4bbc..2231de7 100644
 --- a/api/src/main/kotlin/io/github/expo/modules/v2/binary/ModuleDescriptorEncoder.kt
@@ -648,6 +682,36 @@ index 1104817..e2db5eb 100644
        jsSuspendFunction(caller, params.size)
      } else {
        jsFunction(caller, params.size)
+diff --git a/api/src/main/kotlin/io/github/expo/modules/v2/converters/RecordConverter.kt b/api/src/main/kotlin/io/github/expo/modules/v2/converters/RecordConverter.kt
+index 013f5dc..c6f77b4 100644
+--- a/api/src/main/kotlin/io/github/expo/modules/v2/converters/RecordConverter.kt
++++ b/api/src/main/kotlin/io/github/expo/modules/v2/converters/RecordConverter.kt
+@@ -2,9 +2,9 @@ package io.github.expo.modules.v2.converters
+ 
+ import io.github.expo.modules.v2.records.Record
+ import io.github.expo.modules.v2.records.RecordType
+-import io.github.expo.modules.v2.records.readers.BufferRecordReader
++import io.github.expo.modules.v2.records.readRecord
+ import io.github.expo.modules.v2.records.readers.MapRecordReader
+-import io.github.expo.modules.v2.records.writers.BufferRecordWriter
++import io.github.expo.modules.v2.records.writeRecord
+ import io.github.expo.modules.v2.records.writers.MapRecordWriter
+ import io.github.expo.modules.v2.types.CppType
+ import io.github.expo.modules.v2.types.TypeCodesWriter
+@@ -36,11 +36,11 @@ internal class RecordConverter(
+ 
+   override fun writeToBuffer(buf: BinaryBuffer, value: Record?) =
+     buf.writePresent(value) { record ->
+-      recordType.anyCodec.encode(record, BufferRecordWriter(buf))
++      buf.writeRecord { recordType.anyCodec.encode(record, it) }  // Rexc: with the thread's writer, not a new one
+     }
+ 
+   override fun readFromBuffer(buf: BinaryBuffer): Record? =
+     buf.readPresent {
+-      recordType.anyCodec.decode(BufferRecordReader(buf))
++      buf.readRecord { recordType.anyCodec.decode(it) }  // Rexc: with the thread's reader, not a new one
+     }
+ }
 diff --git a/api/src/main/kotlin/io/github/expo/modules/v2/converters/SharedObjectConverter.kt b/api/src/main/kotlin/io/github/expo/modules/v2/converters/SharedObjectConverter.kt
 index 9f1cc58..f18529f 100644
 --- a/api/src/main/kotlin/io/github/expo/modules/v2/converters/SharedObjectConverter.kt
@@ -871,6 +935,40 @@ index 712fac2..cc547f5 100644
        )
      } catch (overflow: BufferOverflowException) {
        throw IllegalArgumentException(
+diff --git a/api/src/main/kotlin/io/github/expo/modules/v2/records/readers/BufferRecordReader.kt b/api/src/main/kotlin/io/github/expo/modules/v2/records/readers/BufferRecordReader.kt
+index 71d90d0..b0553a3 100644
+--- a/api/src/main/kotlin/io/github/expo/modules/v2/records/readers/BufferRecordReader.kt
++++ b/api/src/main/kotlin/io/github/expo/modules/v2/records/readers/BufferRecordReader.kt
+@@ -5,8 +5,11 @@ import io.github.expo.modules.v2.types.anyConverter
+ import io.github.expo.kolibri.binary.BinaryBuffer
+ 
+ internal class BufferRecordReader(
+-  private val buffer: BinaryBuffer,
++  internal var current: BinaryBuffer?,
+ ) : RecordReader {
++  // Rexc: each thread keeps one reader, over the buffer of the record it reads (RecordBuffers).
++  private val buffer: BinaryBuffer get() = current!!
++
+   override fun readIsPresent(): Boolean = buffer.getBoolean()
+ 
+   override fun readBoolean(): Boolean = buffer.getBoolean()
+diff --git a/api/src/main/kotlin/io/github/expo/modules/v2/records/writers/BufferRecordWriter.kt b/api/src/main/kotlin/io/github/expo/modules/v2/records/writers/BufferRecordWriter.kt
+index 950c94e..52ccea3 100644
+--- a/api/src/main/kotlin/io/github/expo/modules/v2/records/writers/BufferRecordWriter.kt
++++ b/api/src/main/kotlin/io/github/expo/modules/v2/records/writers/BufferRecordWriter.kt
+@@ -5,8 +5,11 @@ import io.github.expo.modules.v2.types.anyConverter
+ import io.github.expo.kolibri.binary.BinaryBuffer
+ 
+ internal class BufferRecordWriter(
+-  private val buffer: BinaryBuffer,
++  internal var current: BinaryBuffer?,
+ ) : RecordWriter {
++  // Rexc: each thread keeps one writer, over the buffer of the record it writes (RecordBuffers).
++  private val buffer: BinaryBuffer get() = current!!
++
+   override fun write(value: Boolean) {
+     buffer.putBoolean(value)
+   }
 diff --git a/api/src/main/kotlin/io/github/expo/modules/v2/types/TypeConverterRegistry.kt b/api/src/main/kotlin/io/github/expo/modules/v2/types/TypeConverterRegistry.kt
 index 8490c51..c5dfd44 100644
 --- a/api/src/main/kotlin/io/github/expo/modules/v2/types/TypeConverterRegistry.kt

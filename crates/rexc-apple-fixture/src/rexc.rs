@@ -109,6 +109,10 @@ pub trait RexcBuffers {
     fn last_address(&self) -> i64;
     fn echo(&self, buffer: &rexc::RexcBuffer) -> rexc::RexcBuffer;
     fn echo_bytes(&self, data: &[u8]) -> Vec<u8>;
+    fn maybe_bytes(&self, data: Option<&[u8]>) -> Option<Vec<u8>>;
+    async fn maybe_bytes_later(&self, data: Option<&[u8]>) -> Option<Vec<u8>>;
+    #[rexc(get, set)]
+    fn attachment(&self) -> Option<Vec<u8>>;
     fn take(&self, buffer: &rexc::RexcBuffer);
     fn nop(&self, value: i32);
     async fn sum_later(&self, buffer: &rexc::RexcBuffer) -> i64;
@@ -145,6 +149,8 @@ pub trait Callbacks {
     async fn map_async(&self, text: &str, transform: &rexc::AsyncClosure<(String,), String>) -> String;
     fn spread(&self, join: &rexc::Closure<(i32, i64, f64, bool, String, f32, Vec<i32>, Vec<u8>), String>) -> String;
     fn mix(&self, times: i64, f: &rexc::Closure<(i32, i64, f32, f64, bool), f64>) -> f64;
+    fn visit_blob(&self, bytes: &[u8], name: &str, times: i32, visit: &rexc::Closure<(&[u8], &str, i32), i32>) -> i32;
+    fn sum_known(&self, times: i64, f: &rexc::Closure<(i64,), Option<f64>>) -> f64;
     fn twice(&self, value: i64) -> i64;
     #[rexc(installed)]
     fn profiles(create: rexc::Closure<(ClipItem,), bool>, release: rexc::Closure<(i64,), ()>);

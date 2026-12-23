@@ -79,6 +79,7 @@ pub trait Shapes {
     fn round_trip(&self, shape: &Shape) -> Shape;
     fn all(&self, shapes: &[Shape]) -> Vec<Shape>;
     fn first(&self, shapes: &[Shape]) -> Option<Shape>;
+    fn packed(&self, bytes: Option<&[u8]>) -> Option<Vec<u8>>;
     fn transform(&self, shape: &Shape, change: &rexc::Closure<(Shape,), Shape>) -> Shape;
     async fn later(&self, shape: &Shape) -> Shape;
     fn announce(&self, shape: &Shape);

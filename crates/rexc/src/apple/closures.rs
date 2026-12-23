@@ -6,7 +6,7 @@
 //! the error `ERR_REXC_CLOSURE_DROPPED` and the closure is never called again, while the memory stays valid until
 //! Swift lets go. A panic in the closure becomes the error `ERR_REXC_PANIC`.
 use super::{CompleteFn, RexcBuf, REXC_CANCELLED, REXC_DECODE_ERROR, REXC_ERROR, REXC_OK};
-use crate::closure::{AsyncCallable, BoxFuture, Callable};
+use crate::closure::{AsyncCallable, BorrowingCallable, BoxFuture, Callable, ClosureArgs};
 use crate::codec::{Encode, Reader, Writer};
 use crate::{Args, Error, ErrorKind, Result};
 use std::ffi::c_void;
@@ -93,8 +93,8 @@ impl<F> ClosureSlot<F> {
     }
 }
 
-trait SyncSlot<A, R>: Send + Sync {
-    fn call(&self, args: A) -> Result<R>;
+trait SyncSlot<A: ClosureArgs, R>: Send + Sync {
+    fn call(&self, args: A::Given<'_>) -> Result<R>;
     fn revoke(&self);
     fn detach(&self);
     fn is_revoked(&self) -> bool;
@@ -103,11 +103,11 @@ trait SyncSlot<A, R>: Send + Sync {
     fn encode(&self, writer: &mut Writer);
 }
 
-impl<A: Args, R: Encode + 'static, F: Fn(A) -> Result<R> + Send + Sync + 'static> SyncSlot<A, R>
-    for ClosureSlot<F>
+impl<A: ClosureArgs, R: Encode + 'static, F: for<'a> Fn(A::Given<'a>) -> Result<R> + Send + Sync + 'static>
+    SyncSlot<A, R> for ClosureSlot<F>
 {
     #[inline]
-    fn call(&self, args: A) -> Result<R> {
+    fn call(&self, args: A::Given<'_>) -> Result<R> {
         match self.enter() {
             Some(_guard) => (self.func)(args),
             None => Err(closure_dropped()),
@@ -143,12 +143,12 @@ impl<A: Args, R: Encode + 'static, F: Fn(A) -> Result<R> + Send + Sync + 'static
 }
 
 /// A sync Rust closure for a closure parameter `(A...) throws -> R` of a Swift member.
-pub struct Closure<A, R> {
+pub struct Closure<A: ClosureArgs, R> {
     slot: Arc<dyn SyncSlot<A, R>>,
     _types: PhantomData<fn(A) -> R>,
 }
 
-impl<A: Args, R: Encode + 'static> Closure<A, R> {
+impl<A: ClosureArgs, R: Encode + 'static> Closure<A, R> {
     /// A closure from a Rust function of the closure's arguments that can't fail.
     pub fn new<F: Callable<A, R>>(function: F) -> Self {
         Self::from_fn(move |args| Ok(function.call_with(args)))
@@ -159,19 +159,30 @@ impl<A: Args, R: Encode + 'static> Closure<A, R> {
         Self::from_fn(move |args| function.call_with(args))
     }
 
+    /// As [`Closure::new`], from a function that borrows the arguments the declaration borrows (`&[u8]`, `&str`): it
+    /// reads them where Swift wrote them, for as long as the call lasts.
+    pub fn borrowing<F: BorrowingCallable<A, R>>(function: F) -> Self {
+        Self::from_fn(move |args| Ok(function.call_borrowing(args)))
+    }
+
+    /// As [`Closure::borrowing`], from a function that can fail.
+    pub fn try_borrowing<F: BorrowingCallable<A, Result<R>>>(function: F) -> Self {
+        Self::from_fn(move |args| function.call_borrowing(args))
+    }
+
     /// Calls the closure from Rust, as the module would (a mock module calls the closures it is given so): its
     /// result, or `ERR_REXC_CLOSURE_DROPPED` once its owner dropped or revoked it.
     #[inline]
-    pub fn call(&self, arguments: A) -> Result<R> {
+    pub fn call(&self, arguments: A::Given<'_>) -> Result<R> {
         self.slot.call(arguments)
     }
 
-    fn from_fn<F: Fn(A) -> Result<R> + Send + Sync + 'static>(function: F) -> Self {
+    fn from_fn<F: for<'a> Fn(A::Given<'a>) -> Result<R> + Send + Sync + 'static>(function: F) -> Self {
         Closure { slot: ClosureSlot::new(function), _types: PhantomData }
     }
 }
 
-impl<A, R> Closure<A, R> {
+impl<A: ClosureArgs, R> Closure<A, R> {
     /// A reference to the closure as the module holds one: what a mock keeps to call the closure later, from any
     /// thread, after the member that received it returned. See [`HeldClosure`].
     pub fn hold(&self) -> HeldClosure<A, R> {
@@ -194,7 +205,7 @@ impl<A, R> Closure<A, R> {
     }
 }
 
-impl<A, R> Drop for Closure<A, R> {
+impl<A: ClosureArgs, R> Drop for Closure<A, R> {
     fn drop(&mut self) {
         // Swift may keep calling; the slot stays (it holds an Arc) and answers "dropped".
         self.slot.revoke();
@@ -213,15 +224,15 @@ fn closure_dropped() -> Error {
 /// drops or revokes it, a call fails with `ERR_REXC_CLOSURE_DROPPED`. After [`Closure::detach`] the closure stays
 /// callable until the last holder lets go: dropping every `HeldClosure` (and every reference a module holds) drops the
 /// Rust function, as the platform letting go of it does. Clone it freely; each clone is one more holder.
-pub struct HeldClosure<A, R> {
+pub struct HeldClosure<A: ClosureArgs, R> {
     slot: Arc<dyn SyncSlot<A, R>>,
 }
 
-impl<A, R> HeldClosure<A, R> {
+impl<A: ClosureArgs, R> HeldClosure<A, R> {
     /// Calls the closure with its arguments as a tuple, on this thread: its result, or `ERR_REXC_CLOSURE_DROPPED` once
     /// its owner dropped or revoked it.
     #[inline]
-    pub fn call(&self, arguments: A) -> Result<R> {
+    pub fn call(&self, arguments: A::Given<'_>) -> Result<R> {
         self.slot.call(arguments)
     }
 
@@ -232,7 +243,7 @@ impl<A, R> HeldClosure<A, R> {
     }
 }
 
-impl<A, R> Clone for HeldClosure<A, R> {
+impl<A: ClosureArgs, R> Clone for HeldClosure<A, R> {
     fn clone(&self) -> Self {
         HeldClosure { slot: self.slot.clone() }
     }
@@ -240,7 +251,7 @@ impl<A, R> Clone for HeldClosure<A, R> {
 
 /// A call lends Swift the closure: Swift takes a reference of its own as it reads the argument, and releases it when it
 /// lets go of the closure. A call refused before it read the closure leaves nothing behind.
-impl<A: Args, R: Encode + 'static> Encode for Closure<A, R> {
+impl<A: ClosureArgs, R: Encode + 'static> Encode for Closure<A, R> {
     fn encode(&self, writer: &mut Writer) {
         writer.handle(|| self.slot.retain(), || self.slot.clone());
         self.slot.encode(writer);
@@ -257,20 +268,23 @@ extern "C" fn release<S>(context: *mut c_void) {
     }));
 }
 
-/// Writes bytes into `out` with malloc, which Swift frees.
+/// Writes bytes into the room `out` came with, on Swift's stack, when they fit; else into memory from malloc, which
+/// Swift frees.
 #[inline]
 fn write_out(out: *mut RexcBuf, bytes: &[u8]) {
-    if bytes.is_empty() {
-        unsafe { std::ptr::write(out, RexcBuf { ptr: std::ptr::null_mut(), len: 0, cap: 0 }) };
-        return;
-    }
-    let ptr = unsafe { malloc(bytes.len()) } as *mut u8;
-    if ptr.is_null() {
-        std::alloc::handle_alloc_error(std::alloc::Layout::from_size_align(bytes.len(), 1).unwrap());
+    let (mut ptr, mut cap) = unsafe { ((*out).ptr, (*out).cap) };
+    if bytes.len() > cap {
+        cap = bytes.len();
+        ptr = unsafe { malloc(cap) } as *mut u8;
+        if ptr.is_null() {
+            std::alloc::handle_alloc_error(std::alloc::Layout::from_size_align(cap, 1).unwrap());
+        }
     }
     unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
-        std::ptr::write(out, RexcBuf { ptr, len: bytes.len(), cap: bytes.len() });
+        if !bytes.is_empty() {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+        }
+        std::ptr::write(out, RexcBuf { ptr, len: bytes.len(), cap });
     }
 }
 
@@ -322,7 +336,7 @@ fn finish_outcome<R: Encode>(completion: Completion, result: std::thread::Result
     }
 }
 
-extern "C" fn call_sync<A: Args, R: Encode, F: Fn(A) -> Result<R> + Send + Sync>(
+extern "C" fn call_sync<A: ClosureArgs, R: Encode, F: for<'a> Fn(A::Given<'a>) -> Result<R> + Send + Sync>(
     context: *mut c_void,
     args: *const u8,
     len: usize,
@@ -333,17 +347,19 @@ extern "C" fn call_sync<A: Args, R: Encode, F: Fn(A) -> Result<R> + Send + Sync>
         return write_error_out(out, REXC_DROPPED, "ERR_REXC_CLOSURE_DROPPED", "the Rust closure was dropped by its owner");
     };
     let input = if args.is_null() || len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, len) } };
-    let decoded = catch_unwind(AssertUnwindSafe(|| A::decode_args(&mut Reader::of_lent(input))));
-    match decoded {
-        Err(payload) => write_error_out(out, REXC_ERROR, "ERR_REXC_PANIC", &crate::panic_message(&*payload)),
+    let called = catch_unwind(AssertUnwindSafe(|| {
+        A::decode_with(&mut Reader::of_lent(input), |arguments| (slot.func)(arguments))
+    }));
+    match called {
         Ok(Err(error)) => write_error_out(out, REXC_DECODE_ERROR, &error.code, &error.message),
-        Ok(Ok(arguments)) => write_outcome_out(out, catch_unwind(AssertUnwindSafe(|| (slot.func)(arguments)))),
+        Ok(Ok(result)) => write_outcome_out(out, Ok(result)),
+        Err(payload) => write_outcome_out::<R>(out, Err(payload)),
     }
 }
 
 /// The same closure called with primitives (rexc_apple.h, `rexc_closure_slots_fn`): Swift's `callSlots`, for a closure of
 /// `Bool`, `Int32`, `Int`, `Int64`, `Float` and `Double` only. Nothing is encoded or allocated unless it fails.
-extern "C" fn call_slots<A: Args, R: Encode, F: Fn(A) -> Result<R> + Send + Sync>(
+extern "C" fn call_slots<A: ClosureArgs, R: Encode, F: for<'a> Fn(A::Given<'a>) -> Result<R> + Send + Sync>(
     context: *mut c_void,
     slots: *const i64,
     result: *mut i64,
@@ -354,18 +370,16 @@ extern "C" fn call_slots<A: Args, R: Encode, F: Fn(A) -> Result<R> + Send + Sync
         return write_error_out(error, REXC_DROPPED, "ERR_REXC_CLOSURE_DROPPED", "the Rust closure was dropped by its owner");
     };
     let slots = unsafe { &*(slots as *const [i64; crate::MAX_CLOSURE_ARGUMENTS]) };
-    let Some(arguments) = A::from_slots(slots) else {
-        return not_primitive(error);
-    };
-    match catch_unwind(AssertUnwindSafe(|| (slot.func)(arguments))) {
-        Ok(Ok(value)) => match value.to_slot() {
+    match catch_unwind(AssertUnwindSafe(|| A::slots_with(slots, |arguments| (slot.func)(arguments)))) {
+        Ok(None) => not_primitive(error),
+        Ok(Some(Ok(value))) => match value.to_slot() {
             Some(value) => {
                 unsafe { std::ptr::write(result, value) };
                 REXC_OK
             }
             None => not_primitive(error),
         },
-        Ok(Err(failure)) => write_error_out(error, REXC_ERROR, &failure.code, &failure.message),
+        Ok(Some(Err(failure))) => write_error_out(error, REXC_ERROR, &failure.code, &failure.message),
         Err(payload) => write_error_out(error, REXC_ERROR, "ERR_REXC_PANIC", &crate::panic_message(&*payload)),
     }
 }

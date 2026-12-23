@@ -1,8 +1,10 @@
 //! A Rust closure of primitives only (`Bool`, `Int32`, `Int`, `Int64`, `Float`, `Double`) is called by Swift with its
-//! values in 64-bit slots: nothing is encoded and nothing allocated per call, on either side.
+//! values in 64-bit slots: nothing is encoded and nothing allocated per call, on either side. A small result of any
+//! other type is encoded into the caller's stack, so it allocates nothing either.
 use rexc::{Closure, Error};
 use rexc_apple_fixture::Callbacks;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 /// libmalloc calls `malloc_logger`, when set, for every allocation and free in the process, Swift's and Rust's alike.
 type MallocLogger = extern "C" fn(u32, usize, usize, usize, usize, u32);
@@ -23,8 +25,10 @@ extern "C" fn count(kind: u32, _: usize, _: usize, _: usize, _: usize, _: u32) {
     }
 }
 
-/// The allocations `body` makes on this thread.
+/// The allocations `body` makes on this thread. One test counts at a time: the logger and the count are the process's.
 fn allocations(body: impl FnOnce()) -> usize {
+    static COUNTING: Mutex<()> = Mutex::new(());
+    let _counting = COUNTING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     COUNTED_THREAD.store(unsafe { pthread_self() }, Ordering::Relaxed);
     ALLOCATIONS.store(0, Ordering::Relaxed);
     unsafe { malloc_logger = Some(count) };
@@ -57,6 +61,14 @@ fn a_closure_of_primitives_allocates_nothing_per_call() {
     assert!(made < 16, "{made} allocations for {CALLS} calls of (Int) throws -> Int");
     assert!(mixed < 16, "{mixed} allocations for {CALLS} calls of (Int32, Int64, Float, Double, Bool) -> Double");
 
+    // An optional is no primitive: it is encoded, into the caller's stack.
+    let known = Closure::new(|value: i64| (value % 2 == 0).then_some(1.0));
+    assert_eq!(callbacks.sum_known(10, &known).unwrap(), 5.0);
+    let optional = allocations(|| total = callbacks.sum_known(CALLS, &known).unwrap());
+    assert_eq!(total, (CALLS / 2) as f64);
+    println!("allocations for {CALLS} closure calls: (Int)->Double? {optional}");
+    assert!(optional < 16, "{optional} allocations for {CALLS} calls of (Int) throws -> Double?");
+
     // The measure counts: a closure of a String allocates on every call.
     let strings = Closure::new(|text: String| text);
     let input: Vec<String> = (0..1000).map(|index| index.to_string()).collect();
@@ -76,6 +88,48 @@ fn a_closure_of_primitives_allocates_nothing_per_call() {
     );
     assert!(installed_cached < 16, "{installed_cached} allocations for {CALLS} cached installed calls");
     assert!(installed_lookup < 16, "{installed_lookup} allocations for {CALLS} per-call lookup installed calls");
+}
+
+#[test]
+fn a_closure_that_borrows_its_arguments_copies_nothing_out() {
+    let callbacks = Callbacks::get();
+    let bytes: Vec<u8> = (0..100_000).map(|index| index as u8).collect();
+    let visit = |bytes: &[u8], name: &str, index: i32| (bytes.len() + name.len()) as i32 + bytes[1] as i32 + index;
+    let borrowing = Closure::borrowing(visit);
+    let owning = Closure::borrowing(move |bytes: &[u8], name: &str, index: i32| {
+        let (bytes, name) = (bytes.to_vec(), name.to_string());
+        visit(&bytes, &name, index)
+    });
+    let expected = 3 * (100_009 + 1) + 1 + 2;
+    assert_eq!(callbacks.visit_blob(&bytes, "\u{1F980} crab", 3, &borrowing).unwrap(), expected);
+    assert_eq!(callbacks.visit_blob(&bytes, "\u{1F980} crab", 3, &owning).unwrap(), expected);
+    assert_eq!(borrowing.call((&bytes, "\u{1F980} crab", 0)).unwrap(), 100_009 + 1);
+
+    let calls = 1_000;
+    let borrowed = allocations(|| assert!(callbacks.visit_blob(&bytes, "crab", calls, &borrowing).is_ok()));
+    let owned = allocations(|| assert!(callbacks.visit_blob(&bytes, "crab", calls, &owning).is_ok()));
+    println!("allocations for {calls} calls with a blob and a name: borrowed {borrowed}, owned {owned}");
+    assert!(owned >= borrowed + 2 * calls as usize, "{borrowed} allocations borrowed, {owned} owned");
+}
+
+/// The results on both sides of the room that Swift's call has for one.
+#[test]
+fn a_closure_result_of_any_size_arrives_whole() {
+    let callbacks = Callbacks::get();
+    let sizes = [0, 1, 255, 1019, 1020, 1021, 1024, 1025, 5_000, 300_000];
+    let items: Vec<String> = sizes.iter().map(|size| size.to_string()).collect();
+    let texts = Closure::new(|size: String| "x".repeat(size.parse().unwrap()));
+    let mapped = callbacks.map(&items, &texts).unwrap();
+    assert_eq!(mapped.iter().map(String::len).collect::<Vec<_>>(), sizes);
+    assert!(mapped.iter().all(|text| text.bytes().all(|byte| byte == b'x')));
+
+    for size in sizes {
+        let failing = Closure::try_new(move |_: String| -> rexc::Result<String> {
+            Err(Error::new("ERR_NOPE", "y".repeat(size)))
+        });
+        let error = callbacks.map(&items[..1], &failing).unwrap_err();
+        assert_eq!((error.code.as_str(), error.message.len()), ("ERR_NOPE", size));
+    }
 }
 
 #[test]

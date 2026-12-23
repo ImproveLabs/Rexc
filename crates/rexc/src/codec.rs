@@ -5,6 +5,7 @@
 //! variant index before a union payload.
 
 use crate::{Error, Result};
+use std::borrow::Cow;
 
 /// Encodes values: into a growable vector ([`Writer::new`]), or into a fixed buffer such as the one a Kotlin
 /// trampoline reads ([`Writer::fixed`], [`Writer::spilling`]).
@@ -416,26 +417,31 @@ impl<'a> Reader<'a> {
 
     #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
     #[inline]
-    pub fn string(&mut self) -> Result<String> {
+    pub fn text(&mut self) -> Result<Cow<'a, str>> {
         let len = self.count()?;
-        let bytes = self.bytes(len)?;
-        String::from_utf8(bytes.to_vec()).map_err(|_| Error::decode("a string was not valid UTF-8"))
+        let text = std::str::from_utf8(self.bytes(len)?).map_err(|_| Error::decode("a string was not valid UTF-8"))?;
+        Ok(Cow::Borrowed(text))
     }
 
     #[cfg(not(all(target_vendor = "apple", not(feature = "jvm"))))]
     #[inline]
-    pub fn string(&mut self) -> Result<String> {
+    pub fn text(&mut self) -> Result<Cow<'a, str>> {
         let prefix = self.i32()?;
         if prefix >= 0 {
             let bytes = self.bytes(prefix as usize)?;
             if bytes.is_ascii() {
-                Ok(unsafe { String::from_utf8_unchecked(bytes.to_vec()) })
+                Ok(Cow::Borrowed(unsafe { std::str::from_utf8_unchecked(bytes) }))
             } else {
-                Ok(bytes.iter().map(|&b| b as char).collect())
+                Ok(Cow::Owned(bytes.iter().map(|&b| b as char).collect()))
             }
         } else {
-            self.string_utf16(prefix)
+            self.string_utf16(prefix).map(Cow::Owned)
         }
+    }
+
+    #[inline]
+    pub fn string(&mut self) -> Result<String> {
+        self.text().map(Cow::into_owned)
     }
 
     #[doc(hidden)]
@@ -946,11 +952,11 @@ mod tests {
         assert_eq!(String::new().to_slot(), None);
         assert_eq!(String::from_slot(0), None);
 
-        use crate::closure::Args;
+        use crate::closure::ClosureArgs;
         let mut slots = [0i64; crate::MAX_CLOSURE_ARGUMENTS];
         slots[..5].copy_from_slice(&[-3, 5, 1.5f32.to_bits() as i64, 2.25f64.to_bits() as i64, 1]);
-        assert_eq!(<(i32, i64, f32, f64, bool)>::from_slots(&slots), Some((-3, 5, 1.5, 2.25, true)));
-        assert_eq!(<(i32, String)>::from_slots(&slots), None);
+        assert_eq!(<(i32, i64, f32, f64, bool)>::slots_with(&slots, |given| given), Some((-3, 5, 1.5, 2.25, true)));
+        assert_eq!(<(i32, String)>::slots_with(&slots, |given| given), None);
     }
 
     fn round_trip<T: Encode + Decode + PartialEq + std::fmt::Debug>(value: T) -> Vec<u8> {

@@ -109,6 +109,15 @@ impl<'f> Call<'f> {
         self.slot(rexc_jvalue { j: 0 })
     }
 
+    /// A `ByteArray?` argument (shape code `B`): `Some(bytes)` passes a byte[], `None` passes null.
+    #[inline]
+    pub fn opt_bytes(self, value: Option<&[u8]>) -> Self {
+        match value {
+            Some(bytes) => self.bytes(bytes),
+            None => self.slot(rexc_jvalue { l: std::ptr::null_mut() }),
+        }
+    }
+
     /// A primitive-array argument other than bytes (shape codes `N G R U O`: `IntArray`, `LongArray`,
     /// `FloatArray`, `DoubleArray`, `BooleanArray`): copied once, into the JVM
     /// array, when the call is made; no 256 KiB limit. `value` must outlive the call.
@@ -345,12 +354,18 @@ impl Outcome {
         self.opt_string()?.ok_or_else(|| Error::new("ERR_REXC_NULL", "a non-null String result was null"))
     }
 
+    /// A `ByteArray?` returned in its JNI slot.
+    pub fn opt_byte_array(self) -> Result<Option<Vec<u8>>> {
+        if self.result.is_null != 0 {
+            Ok(None)
+        } else {
+            Ok(Some(self.bytes()?.to_vec()))
+        }
+    }
+
     /// A `ByteArray` returned in its JNI slot.
     pub fn byte_array(self) -> Result<Vec<u8>> {
-        if self.result.is_null != 0 {
-            return Err(Error::new("ERR_REXC_NULL", "a non-null ByteArray result was null"));
-        }
-        Ok(self.bytes()?.to_vec())
+        self.opt_byte_array()?.ok_or_else(|| Error::new("ERR_REXC_NULL", "a non-null ByteArray result was null"))
     }
 
     /// A `SharedRef<T>?` returned in its JNI slot (shape code `P`): the object it carries.

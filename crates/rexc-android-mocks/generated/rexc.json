@@ -1153,6 +1153,58 @@
         },
         {
           "async": false,
+          "fingerprint": "7b540e36e5db7ea5",
+          "javascriptName": "maybeReversed",
+          "js": false,
+          "kind": "function",
+          "name": "maybe_reversed",
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "(bytes?)->bytes?"
+        },
+        {
+          "async": true,
+          "fingerprint": "6c4e3215a1e666dd",
+          "javascriptName": "maybeReversedLater",
+          "js": false,
+          "kind": "function",
+          "name": "maybe_reversed_later",
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "async (bytes?)->bytes?"
+        },
+        {
+          "async": false,
+          "fingerprint": "e6d0382e8c50e9af",
+          "javascriptName": "maybeLists",
+          "js": false,
+          "kind": "function",
+          "name": "maybe_lists",
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "([i32]?,[i64]?,[f32]?,[f64]?,[bool]?)->string"
+        },
+        {
+          "async": false,
+          "fingerprint": "66509094cf3a0ec4",
+          "javascriptName": "maybeInts",
+          "js": false,
+          "kind": "function",
+          "name": "maybe_ints",
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "(i32)->[i32]?"
+        },
+        {
+          "async": false,
           "fingerprint": "37b70b19204b498b",
           "javascriptName": "blobSize",
           "js": false,
@@ -1322,6 +1374,19 @@
         },
         {
           "async": false,
+          "fingerprint": "b68a6b0de8b18af2",
+          "javascriptName": "onRekey",
+          "js": false,
+          "kind": "function",
+          "name": "on_rekey",
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "(fn(KeyEvent{code:i32,name:string})->KeyEvent{code:i32,name:string})->()"
+        },
+        {
+          "async": false,
           "fingerprint": "8c5845ef0b64766d",
           "javascriptName": "pressPrimitive",
           "js": false,
@@ -1423,6 +1488,19 @@
           ],
           "rs": false,
           "text": "(bytes,fn(bytes)->bytes)->bytes"
+        },
+        {
+          "async": false,
+          "fingerprint": "40bef58b99f4293f",
+          "javascriptName": "visitBlob",
+          "js": false,
+          "kind": "function",
+          "name": "visit_blob",
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "(bytes,string,i32,fn(bytes,string,i32)->i32)->i32"
         },
         {
           "async": false,
@@ -1639,6 +1717,23 @@
             "text": "(ref?)->()"
           },
           "text": "()->ref?"
+        },
+        {
+          "async": false,
+          "fingerprint": "9651a77c08c030d5",
+          "javascriptName": "attachment",
+          "js": false,
+          "kind": "property",
+          "name": "attachment",
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "setter": {
+            "fingerprint": "a202fcad71f2de66",
+            "text": "(bytes?)->()"
+          },
+          "text": "()->bytes?"
         },
         {
           "async": false,

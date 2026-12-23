@@ -27,6 +27,7 @@ import {
   rexcPaths,
   verify,
   verifyWebWarnings,
+  withCratesReread,
   writeLinkCrate,
 } from "../src/autolinking/index.ts";
 import { cfgMayHold, formatCfg, targetCfg } from "../src/autolinking/cfg.ts";
@@ -292,6 +293,27 @@ describe("resolve", () => {
     expect(res.duplicates.length).toBe(1);
     expect(res.duplicates[0]!.name).toBe("@scope/mod-a");
     expect(res.duplicates[0]!.roots.length).toBe(2);
+  });
+
+  test("a resolution kept over a generate reads each crate's new rexc.json", () => {
+    const app = makeTemp();
+    writeJson(join(app, "package.json"), {
+      name: "app",
+      rexc: { link: { crates: ["crates/shared", { path: "crates/web", platforms: ["web"] }] } },
+    });
+    writeModuleConfig(join(app, "modules/clock"), { crate: "rust" });
+    const crates = ["modules/clock/rust", "crates/shared", "crates/web"].map((dir) => join(app, dir));
+    for (const dir of crates) {
+      writeFile(join(dir, "Cargo.toml"), `[package]\nname = "${basename(dirname(dir))}-${basename(dir)}"\nversion = "0.1.0"\n`);
+    }
+    const before = resolveModules(app);
+    expect(before.modules[0]!.crate!.rustModules).toEqual([]);
+    for (const dir of crates) {
+      writeJson(join(dir, "generated/rexc.json"), { modules: [{ name: "Clock", implementation: "rust" }] });
+    }
+    const after = withCratesReread(before);
+    expect([after.modules[0]!.crate!, ...after.appCrates].map((c) => c.rustModules)).toEqual([["Clock"], ["Clock"], ["Clock"]]);
+    expect(after).toEqual(resolveModules(app));
   });
 });
 

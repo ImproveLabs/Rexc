@@ -450,6 +450,10 @@ async fn transform(&self, text: &str, with: &rexc::AsyncClosure<(String,), Strin
   JavaScript a function. Until S7, Android takes the slot path only for signatures of `Int`, `Long`, `Float`,
   `Double` and `Boolean` (results also `Unit`); any other generated interface wraps the lambda its method's types
   describe, which boxes as today's lambda parameters do.
+- An argument of a `Closure` may borrow: `&[u8]` and `&str` cross as `Vec<u8>` and `String` do, and the Rust function
+  (`Closure::borrowing`) reads them for the length of the call. The macro writes them `rexc::Borrowed<[u8]>` and
+  `rexc::Borrowed<str>` in the closure's Rust type, which has no lifetime to give a reference. An `AsyncClosure`'s
+  arguments are owned.
 - Swift needs no generated type: a closure parameter is a Swift closure type, `@escaping @Sendable` unless scoped
   (below), returning through `throws`.
 - **Scoped closures** (stage S7): `&rexc::ScopedClosure<(A, …), R>` declares that the platform calls the closure only
@@ -756,7 +760,7 @@ Everything Rexc writes for other languages lives in one folder per crate, commit
   async parameters.
 
 **Web runtime.** `<Module>.gen.web.ts` implements the same `<Module>Module` type for wasm. Generated
-methods call the linked module through `rexcWebInvoke` or `rexcWebInvokeAsync`.
+methods call the linked module through `rexcWebBind` or `rexcWebBindAsync`, which look a member up once.
 The `@improvelabs/rexc/web` entry supplies `rexcWebReady`, the generated codec, and `rexcWebInvoke`. Build with
 `rexc rust build --platform web` (wasm-bindgen 0.2.130, one link crate per app). Await `rexcWebReady` once at
 startup. Calls before initialization finishes throw `ERR_REXC_WEB_NOT_READY`.
@@ -788,7 +792,7 @@ Members with Kotlin or Swift halves but no `web=` throw `ERR_REXC_UNSUPPORTED_PL
 those modules. Wasm is single-threaded. Blocking platform calls and modules that assume native threads are unsupported on web.
 
 For pure-Rust modules (`#[rexc::module] impl`), generated TypeScript passes JavaScript values to
-`rexcWebInvoke` or `rexcWebInvokeAsync`. Wasm dispatches through each module’s `REXC_WEB` table.
+`rexcWebBind` or `rexcWebBindAsync`. Wasm dispatches through each module’s `REXC_WEB` table.
 The link crate registers these tables with `rexc::web::register_buffer` beside `rexc::js::register`.
 
 **What web supports today.** Scalars, strings, bytes, dates, optionals, lists, string maps, records, `rexc::Enum`
@@ -1057,10 +1061,10 @@ generation, the rule belongs to the declaration, and it is a function of the dec
 | Declared type | Android | Apple |
 | --- | --- | --- |
 | `bool`, integers and floats that are not optional | a JNI slot | a C value when every parameter and the result are scalars (`direct`), else the buffer |
-| bytes, primitive slices as parameters, `rexc::RexcBuffer`, `rexc::SharedRef` as a member's parameter or result | its own JNI slot | the buffer (bytes, or a pointer as an `i64`) |
+| bytes, optional or not, primitive slices as parameters, `rexc::RexcBuffer`, `rexc::SharedRef` as a member's parameter or result | its own JNI slot | the buffer (bytes, or a pointer as an `i64`) |
 | a closure | an object slot | a context pointer and a function pointer |
 | a `String` result | a JNI string | the buffer |
-| everything else (string parameters, `rexc::ActivityId`, optional scalars, records, enums, unions, lists, maps) | the thread's binary buffer | the buffer |
+| everything else (string parameters, `rexc::ActivityId`, optional scalars and primitive slices, records, enums, unions, lists, maps) | the thread's binary buffer | the buffer |
 | `async fn` | Expo's suspend trampoline | the `async` ABI |
 
 The macro applies the rule to the syntax of each parameter, the generator applies it to the model and **pins the
@@ -1531,7 +1535,7 @@ abstract class CounterSpec : Module() {
   for an event its payload's text, or `()`; for a property's getter `()->T` and its setter `(T)->()`), as 16 lowercase hexadecimal digits. No Kotlin name and no shape enters
   it. The plugin stamps it into the member table as given; it computes no fingerprint of its own.
 - `@RexcPin.shape` is the member's transport: `(` argument codes `)` result code, with an `a` in front for a suspend
-  member. Arguments: `Z` Boolean, `I` Int, `J` Long, `F` Float, `D` Double, `b` the thread's buffer, `B` ByteArray,
+  member. Arguments: `Z` Boolean, `I` Int, `J` Long, `F` Float, `D` Double, `b` the thread's buffer, `B` ByteArray or `ByteArray?`,
   `N` `G` `R` `U` `O` Int-, Long-, Float-, Double- and BooleanArray, `X` RexcBuffer, `P` SharedRef, `f` a closure.
   Results: the scalars, `V` Unit, `S` String, `b`, `B`, `X`, `P`; a suspend member's result is `V` or `b`. The plugin
   derives the shape from the Kotlin types, as it does today, and fails the build when the two differ

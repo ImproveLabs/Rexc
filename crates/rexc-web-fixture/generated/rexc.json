@@ -92,6 +92,19 @@
         },
         {
           "async": false,
+          "fingerprint": "7b540e36e5db7ea5",
+          "javascriptName": "maybeReversed",
+          "js": false,
+          "kind": "function",
+          "name": "maybe_reversed",
+          "platforms": [
+            "web"
+          ],
+          "rs": false,
+          "text": "(bytes?)->bytes?"
+        },
+        {
+          "async": false,
           "fingerprint": "ddf46be3cf26401b",
           "javascriptName": "maybe",
           "js": false,
@@ -160,6 +173,23 @@
           "text": "()->string"
         },
         {
+          "async": false,
+          "fingerprint": "9651a77c08c030d5",
+          "javascriptName": "attachment",
+          "js": false,
+          "kind": "property",
+          "name": "attachment",
+          "platforms": [
+            "web"
+          ],
+          "rs": false,
+          "setter": {
+            "fingerprint": "a202fcad71f2de66",
+            "text": "(bytes?)->()"
+          },
+          "text": "()->bytes?"
+        },
+        {
           "async": true,
           "fingerprint": "fead8cc748524865",
           "javascriptName": "delayed",
@@ -213,6 +243,32 @@
         },
         {
           "async": false,
+          "fingerprint": "ecf4dd56a570f35b",
+          "javascriptName": "visitBlob",
+          "js": false,
+          "kind": "function",
+          "name": "visit_blob",
+          "platforms": [
+            "web"
+          ],
+          "rs": false,
+          "text": "(bytes,string,fn(bytes,string)->i32)->i32"
+        },
+        {
+          "async": false,
+          "fingerprint": "98c069e054b7cae7",
+          "javascriptName": "runWideCallbacks",
+          "js": false,
+          "kind": "function",
+          "name": "run_wide_callbacks",
+          "platforms": [
+            "web"
+          ],
+          "rs": false,
+          "text": "([i32],fn(i32,i32)->i32,fn([i32])->i32)->i32"
+        },
+        {
+          "async": false,
           "fingerprint": "3b61c32663672a9b",
           "javascriptName": "touchBuffer",
           "js": false,
@@ -248,7 +304,7 @@
       "web": "WebFixturePlatform"
     },
     {
-      "fingerprint": "dd0a6be8b31b5b49",
+      "fingerprint": "321bf1254127477a",
       "implementation": "rust",
       "javascriptName": "WebRust",
       "js": false,
@@ -277,6 +333,30 @@
           "rs": false,
           "text": "platformScale(n:i32)->string",
           "typescriptReturnType": "string"
+        },
+        {
+          "arity": 1,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "b13b887f8c8ce331",
+          "javascriptName": "platformBytes",
+          "js": false,
+          "kind": "function",
+          "minArity": 0,
+          "name": "platform_bytes",
+          "parameters": [
+            {
+              "name": "data",
+              "typescriptType": "Uint8Array | null"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "platformBytes(data:bytes?)->bytes?",
+          "typescriptReturnType": "Uint8Array | null"
         },
         {
           "arity": 2,
@@ -872,6 +952,86 @@
           "rs": false,
           "text": "setClosureGate(open:bool)->()",
           "typescriptReturnType": "void"
+        },
+        {
+          "arity": 2,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "ec9d0a020c2218f8",
+          "javascriptName": "passBorrowingClosureToPlatform",
+          "js": false,
+          "kind": "function",
+          "minArity": 2,
+          "name": "pass_borrowing_closure_to_platform",
+          "parameters": [
+            {
+              "name": "bytes",
+              "typescriptType": "Uint8Array"
+            },
+            {
+              "name": "name",
+              "typescriptType": "string"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "passBorrowingClosureToPlatform(bytes:bytes,name:string)->i32",
+          "typescriptReturnType": "number"
+        },
+        {
+          "arity": 1,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "e7708cb3c914ca2b",
+          "javascriptName": "passWideClosuresToPlatform",
+          "js": false,
+          "kind": "function",
+          "minArity": 1,
+          "name": "pass_wide_closures_to_platform",
+          "parameters": [
+            {
+              "name": "values",
+              "typescriptType": "number[]"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "passWideClosuresToPlatform(values:[i32])->i32",
+          "typescriptReturnType": "number"
+        },
+        {
+          "arity": 2,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "e0ab7a6200a0cd93",
+          "javascriptName": "callListClosure",
+          "js": false,
+          "kind": "function",
+          "minArity": 2,
+          "name": "call_list_closure",
+          "parameters": [
+            {
+              "name": "id",
+              "typescriptType": "number"
+            },
+            {
+              "name": "values",
+              "typescriptType": "number[]"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "callListClosure(id:i32,values:[i32])->i32",
+          "typescriptReturnType": "number"
         },
         {
           "arity": 0,

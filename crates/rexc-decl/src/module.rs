@@ -179,7 +179,8 @@ pub struct Parameter {
     /// Kotlin's, Swift's and JavaScript's: `camelCase`.
     pub js_name: String,
     pub ty: TypeRef,
-    /// The type as written, for the macro.
+    /// The type for the macro, as written but for what a closure borrows: `&[u8]` and `&str` among its parameters are
+    /// `rexc::Borrowed<[u8]>` and `rexc::Borrowed<str>`.
     pub syntax: Type,
     /// The classes a `SharedRef` parameter carries (`#[rexc(kotlin = "...", swift = "...")]`).
     pub classes: Classes,
@@ -651,7 +652,7 @@ fn read_member(method: &syn::TraitItemFn, module: &ModuleDecl) -> Result<Member>
             js_name: lower_camel(&parameter_name),
             name: parameter_name,
             ty: type_ref(&typed.ty, position)?,
-            syntax: (*typed.ty).clone(),
+            syntax: with_borrowed_arguments(&typed.ty),
             classes,
             span: typed.span(),
         });
@@ -896,6 +897,28 @@ fn unwrap_result(ty: &Type) -> &Type {
     ty
 }
 
+/// A parameter's type with each reference among a closure's parameters named by `rexc::Borrowed`: a reference in a type
+/// would need a lifetime, and there is none that means "for each call".
+fn with_borrowed_arguments(ty: &Type) -> Type {
+    let mut ty = ty.clone();
+    let closure = match &mut ty {
+        Type::Reference(reference) => &mut *reference.elem,
+        ty => ty,
+    };
+    let Type::Path(path) = closure else { return ty };
+    let Some(last) = path.path.segments.last_mut().filter(|segment| segment.ident == "Closure") else { return ty };
+    let PathArguments::AngleBracketed(arguments) = &mut last.arguments else { return ty };
+    if let Some(GenericArgument::Type(Type::Tuple(parameters))) = arguments.args.first_mut() {
+        for parameter in &mut parameters.elems {
+            if let Type::Reference(reference) = parameter {
+                let borrowed = &reference.elem;
+                *parameter = syn::parse_quote_spanned!(reference.span()=> rexc::Borrowed<#borrowed>);
+            }
+        }
+    }
+    ty
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Position {
     /// A member's parameter: borrowed where the type has a borrowed form.
@@ -909,6 +932,10 @@ pub(crate) enum Position {
     Result,
     /// Inside another type, a closure's parameter or result, an event's payload, a field.
     Nested,
+    /// A parameter of a `rexc::Closure`: owned, or `&str` or `&[u8]`, which the closure borrows for the call.
+    ClosureParameter,
+    /// A parameter of an `rexc::AsyncClosure`, whose future outlives the call: owned.
+    AsyncClosureParameter,
     /// A parameter of `#[rexc(installed)]`: an owned `rexc::Closure` or `rexc::AsyncClosure`.
     Installed,
 }
@@ -926,6 +953,24 @@ pub(crate) fn type_ref(ty: &Type, position: Position) -> Result<TypeRef> {
                     format!("`{written}`: an installed closure is taken by value so installing hands ownership over"),
                 )
                 .help("remove `&`: write `rexc::Closure<(A,), R>` or `rexc::AsyncClosure<(A,), R>`"));
+            }
+            if position == Position::ClosureParameter && reference.mutability.is_none() {
+                match &*reference.elem {
+                    Type::Path(path) if path.path.is_ident("str") => return Ok(TypeRef::String),
+                    Type::Slice(slice) if matches!(&*slice.elem, Type::Path(path) if path.path.is_ident("u8")) => {
+                        return Ok(TypeRef::Bytes)
+                    }
+                    _ => {}
+                }
+                return Err(at(codes::BORROWING, format!("`{written}`: a closure borrows only `&str` and `&[u8]`"))
+                    .help("write the owned type: `Vec<T>`, `T`"));
+            }
+            if position == Position::AsyncClosureParameter {
+                return Err(at(
+                    codes::BORROWING,
+                    format!("`{written}`: an async closure's arguments are owned, as its future outlives the call"),
+                )
+                .help("write the owned type: `String`, `Vec<T>`, `T`"));
             }
             if !matches!(position, Position::Parameter | Position::OptionalParameter | Position::RustParameter) {
                 return Err(at(codes::BORROWING, format!("`{written}`: only a member's parameter is borrowed"))
@@ -1081,7 +1126,12 @@ pub(crate) fn type_ref(ty: &Type, position: Position) -> Result<TypeRef> {
             }
             let parameters = match argument(0)? {
                 Type::Tuple(tuple) => {
-                    tuple.elems.iter().map(|t| type_ref(t, Position::Nested)).collect::<Result<Vec<_>>>()?
+                    let position = if name == "AsyncClosure" {
+                        Position::AsyncClosureParameter
+                    } else {
+                        Position::ClosureParameter
+                    };
+                    tuple.elems.iter().map(|t| type_ref(t, position)).collect::<Result<Vec<_>>>()?
                 }
                 other => {
                     return Err(Diagnostic::new(

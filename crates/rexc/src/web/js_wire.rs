@@ -6,6 +6,8 @@ use crate::{Error, Result};
 pub use js_sys::{Array, Object};
 use js_sys::{BigInt, Uint8Array};
 #[cfg(target_arch = "wasm32")]
+use std::collections::HashMap;
+#[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 pub use wasm_bindgen::JsValue;
 
@@ -237,30 +239,29 @@ pub fn write_list<T>(values: &[T], write: impl Fn(&T) -> JsValue) -> JsValue {
 
 #[cfg(target_arch = "wasm32")]
 thread_local! {
-    static FIELD_NAMES: std::cell::RefCell<std::collections::HashMap<String, JsValue>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+    static FIELD_NAMES: std::cell::RefCell<HashMap<&'static str, &'static JsValue>> =
+        std::cell::RefCell::new(HashMap::new());
 }
 
-/// Test hook: the names [`object_get`] keeps.
+/// A declared field's name as a JavaScript string, made once for the life of the page. Only for names the code declares:
+/// a key of a dictionary or of JSON is read with [`item_get`].
+#[cfg(target_arch = "wasm32")]
+fn field_name(name: &'static str) -> &'static JsValue {
+    FIELD_NAMES
+        .with_borrow_mut(|names| *names.entry(name).or_insert_with(|| Box::leak(Box::new(JsValue::from_str(name)))))
+}
+
+/// Test hook: the names [`field_name`] keeps.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn rexc_web_field_name_count() -> usize {
     FIELD_NAMES.with(|names| names.borrow().len())
 }
 
-/// Reads a declared field. The names are kept for the life of the page, so this is only for names the code declares: a
-/// key of a dictionary or of JSON is read with [`item_get`].
+/// Reads a declared field.
 #[cfg(target_arch = "wasm32")]
-pub fn object_get(obj: &Object, key: &str) -> Result<JsValue> {
-    FIELD_NAMES.with(|cache| {
-        let mut map = cache.borrow_mut();
-        let js_key = if let Some(existing) = map.get(key) {
-            existing
-        } else {
-            map.entry(key.to_owned()).or_insert_with(|| JsValue::from_str(key))
-        };
-        js_sys::Reflect::get(obj, js_key).map_err(|error| bad_arg(format!("property {key}: {error:?}")))
-    })
+pub fn object_get(obj: &Object, key: &'static str) -> Result<JsValue> {
+    js_sys::Reflect::get(obj, field_name(key)).map_err(|error| bad_arg(format!("property {key}: {error:?}")))
 }
 
 /// Reads an entry by the key `Object.keys` returned.
@@ -377,14 +378,14 @@ impl IntoJsArg for [u8] {
 }
 
 #[cfg(target_arch = "wasm32")]
-impl<A, R> IntoJsArg for super::Closure<A, R> {
+impl<A: crate::closure::ClosureArgs, R> IntoJsArg for super::Closure<A, R> {
     fn into_js_arg(&self) -> JsValue {
         write_i32(self.js_id())
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-impl<A, R> IntoJsArg for &super::Closure<A, R> {
+impl<A: crate::closure::ClosureArgs, R> IntoJsArg for &super::Closure<A, R> {
     fn into_js_arg(&self) -> JsValue {
         write_i32(self.js_id())
     }
@@ -542,15 +543,15 @@ impl JsArg for crate::ActivityId {
     }
 }
 
-pub fn field<T: JsArg>(object: &Object, name: &str) -> Result<T> {
+pub fn field<T: JsArg>(object: &Object, name: &'static str) -> Result<T> {
     read_field(object, name, T::from_js)
 }
 
-pub fn export_field<T: JsArg>(object: &Object, name: &str) -> Result<T> {
+pub fn export_field<T: JsArg>(object: &Object, name: &'static str) -> Result<T> {
     read_field(object, name, T::from_export)
 }
 
-fn read_field<T>(object: &Object, name: &str, read: impl FnOnce(&JsValue) -> Result<T>) -> Result<T> {
+fn read_field<T>(object: &Object, name: &'static str, read: impl FnOnce(&JsValue) -> Result<T>) -> Result<T> {
     in_field(name, read(&object_get(object, name)?))
 }
 
@@ -561,11 +562,19 @@ fn in_field<T>(name: &str, read: Result<T>) -> Result<T> {
     })
 }
 
-pub fn set(object: &Object, key: &str, value: JsValue) {
-    js_sys::Reflect::set(object, &JsValue::from_str(key), &value).expect("fresh Rexc object");
+#[wasm_bindgen]
+extern "C" {
+    /// An object Rexc made, whose fields are assigned (`object[name] = value`): `Reflect.set` would check each result and
+    /// catch what cannot be thrown.
+    type Fresh;
+    #[wasm_bindgen(method, structural, indexing_setter)]
+    fn assign(this: &Fresh, name: &JsValue, value: &JsValue);
 }
 
-use std::collections::HashMap;
+/// Writes a declared field of an object made for it.
+pub fn set(object: &Object, key: &'static str, value: JsValue) {
+    object.unchecked_ref::<Fresh>().assign(field_name(key), &value);
+}
 
 fn read_map<T>(value: &JsValue, read: fn(&JsValue) -> Result<T>) -> Result<HashMap<String, T>> {
     let object = as_object(value)?;

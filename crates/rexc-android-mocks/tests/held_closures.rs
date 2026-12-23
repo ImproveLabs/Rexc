@@ -22,6 +22,18 @@ impl FakeKeys {
 }
 
 impl RexcTestMock for FakeKeys {
+    fn visit_blob(
+        &self,
+        bytes: &[u8],
+        name: &str,
+        times: i32,
+        visit: &rexc::Closure<(rexc::Borrowed<[u8]>, rexc::Borrowed<str>, i32), i32>,
+    ) -> rexc::Result<i32> {
+        // A mock lends its own bytes, as the platform does.
+        let held = visit.hold();
+        (0..times).map(|index| held.call((bytes, name, index))).sum()
+    }
+
     fn on_key(&self, handler: &rexc::Closure<(KeyEvent,), bool>) -> rexc::Result<()> {
         *self.handler.lock().unwrap() = Some(handler.hold());
         Ok(())
@@ -131,6 +143,11 @@ fn a_mock_keeps_a_closure_and_calls_it_later_from_another_thread() {
     assert!(!freed.load(Ordering::SeqCst));
     module.forget_key_handler().unwrap();
     assert!(freed.load(Ordering::SeqCst));
+
+    // One that borrows its arguments reads the mock's own bytes.
+    let visit =
+        rexc::Closure::borrowing(|bytes: &[u8], name: &str, index: i32| (bytes.len() + name.len()) as i32 * index);
+    assert_eq!(module.visit_blob(&[1, 2, 3], "ab", 3, &visit).unwrap(), 15);
 
     // An async closure, kept the same way and awaited from another thread.
     let doubled = rexc::AsyncClosure::new(|x: i32| async move { Ok(x * 2) });

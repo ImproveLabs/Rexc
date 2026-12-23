@@ -281,6 +281,13 @@ impl<T: Wire + ?Sized> Wire for &T {
     }
 }
 
+/// A closure's borrowed argument crosses as an owned one does.
+impl<T: Wire + ?Sized> Wire for crate::Borrowed<T> {
+    fn write(text: &mut Text) {
+        T::write(text)
+    }
+}
+
 impl<T: Wire> Wire for Option<T> {
     fn write(text: &mut Text) {
         T::write(text);
@@ -348,7 +355,7 @@ arguments!(A, B, C, D, E, F, G);
 arguments!(A, B, C, D, E, F, G, H);
 
 #[cfg(not(target_arch = "wasm32"))]
-impl<A: Arguments, R: Wire> Wire for crate::Closure<A, R> {
+impl<A: Arguments + crate::closure::ClosureArgs, R: Wire> Wire for crate::Closure<A, R> {
     fn write(text: &mut Text) {
         text.push("fn(");
         A::write(text);
@@ -368,7 +375,7 @@ impl<A: Arguments, R: Wire> Wire for crate::AsyncClosure<A, R> {
 }
 
 #[cfg(target_arch = "wasm32")]
-impl<A: Arguments, R: Wire> Wire for crate::Closure<A, R> {
+impl<A: Arguments + crate::closure::ClosureArgs, R: Wire> Wire for crate::Closure<A, R> {
     fn write(text: &mut Text) {
         text.push("fn(");
         A::write(text);
@@ -397,6 +404,10 @@ mod tests {
         assert_eq!(Text::of::<Option<&[i32]>>(), "[i32]?");
         assert_eq!(Text::of::<HashMap<String, Option<String>>>(), "{string:string?}");
         assert_eq!(Text::of::<crate::Closure<(i32, String), bool>>(), "fn(i32,string)->bool");
+        assert_eq!(
+            Text::of::<crate::Closure<(crate::Borrowed<[u8]>, crate::Borrowed<str>), Vec<u8>>>(),
+            Text::of::<crate::Closure<(Vec<u8>, String), Vec<u8>>>(),
+        );
         assert_eq!(function(true, &[<&str as Wire>::write], <() as Wire>::write), "async (string)->()");
         assert_eq!(format!("{:016x}", fingerprint("")), "cbf29ce484222325");
     }

@@ -86,13 +86,14 @@ typedef void (*rexc_drop_fn)(void *ctx);
 typedef void (*rexc_retain_fn)(void *ctx);
 
 /// A Rust closure that a `@Rexc` member takes, as Swift calls it. `ctx` is the closure, lent for the member's call:
-/// Swift retains it with a `rexc_retain_fn` to keep it, and releases it with a `rexc_drop_fn`. The arguments are encoded like a call's; the result (or the error: code, message) is written into `out`, allocated
-/// with malloc, which Swift frees.
+/// Swift retains it with a `rexc_retain_fn` to keep it, and releases it with a `rexc_drop_fn`. The arguments are encoded
+/// like a call's. `out` comes with `cap` bytes of the caller's at `ptr` (or NULL and 0): the result (or the error: code,
+/// message) is written there when it fits, and `ptr` stays. Else `ptr` is new memory from malloc, which Swift frees.
 typedef int32_t (*rexc_closure_call_fn)(void *ctx, const uint8_t *args, size_t len, rexc_buf *out);
 /// The same closure called with primitive arguments and result, when every one is a Bool, Int32, Int, Int64, Float or
 /// Double (or the result is Void): no encoding and no allocation. `slots` holds 8 values, one per argument in order:
 /// an integer or Bool as its value, a Float or Double as its IEEE bits, zero-extended. On REXC_OK `*result` is the
-/// result in the same form (0 for Void); otherwise `error` is the code and message, allocated with malloc.
+/// result in the same form (0 for Void); otherwise `error` is the code and message, as in `out` above.
 typedef int32_t (*rexc_closure_slots_fn)(void *ctx, const int64_t *slots, int64_t *result, rexc_buf *error);
 /// An async Rust closure: Rust runs the future and calls `complete(complete_ctx, status, ptr, len)` once. Returns the
 /// call's task for a `rexc_closure_task_fn`, or NULL when it completed at once.

@@ -101,8 +101,8 @@ fn arguments(packed: wasm_bindgen::JsValue) -> js_sys::Array {
 fn register_rust_closure(handler: RustSyncHandler, is_async: bool) -> (u64, u64) {
     #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "
 export function rexc_make_rust_callback(id, isAsync) {
-  const call = (...args) => RexcWebHost.rexc_web_call_rust_sync_closure(id, args[0]);
-  const callback = isAsync ? async (...args) => call(...args) : call;
+  const call = (args) => RexcWebHost.rexc_web_call_rust_sync_closure(id, args);
+  const callback = isAsync ? async (args) => call(args) : call;
   callback.rexcRelease = () => RexcWebHost.rexc_web_release_rust_sync_closure(id);
   return callback;
 }")]
@@ -119,15 +119,15 @@ export function rexc_make_rust_callback(id, isAsync) {
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn rust_closure_new<A, R, F>(body: F) -> super::Closure<A, R>
 where
-    A: crate::closure::EncodeArgsJs + crate::closure::DecodeArgsJs + 'static,
+    A: crate::closure::ClosureArgs,
     R: super::JsArg + 'static,
-    F: Fn(A) -> crate::Result<R> + Send + Sync + 'static,
+    F: for<'a> Fn(A::Given<'a>) -> crate::Result<R> + Send + Sync + 'static,
 {
-    let body: Arc<dyn Fn(A) -> crate::Result<R> + Send + Sync> = Arc::new(body);
+    let body: super::call::Body<A, R> = Arc::new(body);
     let handler_body = body.clone();
     let handler: RustSyncHandler = Arc::new(move |packed| {
-        A::pull_js(&arguments(packed))
-            .and_then(|arguments| handler_body(arguments))
+        A::pull_js_with(&arguments(packed), |arguments| handler_body(arguments))
+            .and_then(|result| result)
             .map(R::into_js)
             .map_err(super::js_error::error_to_js)
     });

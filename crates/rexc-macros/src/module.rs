@@ -460,10 +460,14 @@ fn web_binding(decl: &ModuleDecl, members: &[&Member], cfg: &TokenStream) -> Tok
 }
 
 fn web_js_arguments(member: &Member) -> TokenStream {
-    let pushes = member.parameters.iter().map(|p| {
-        let name = ident(&p.name);
+    web_js_values(member.parameters.iter().map(|p| (ident(&p.name), &p.ty)))
+}
+
+/// The JavaScript array of a call's values.
+fn web_js_values<'a>(values: impl Iterator<Item = (Ident, &'a TypeRef)>) -> TokenStream {
+    let pushes = values.map(|(name, ty)| {
         // Method lookup dereferences borrowed records without requiring JsArg for &T.
-        if matches!(p.ty, TypeRef::Optional(_)) {
+        if matches!(ty, TypeRef::Optional(_)) {
             quote! {
                 arr.push(&match &#name {
                     Some(value) => value.into_js_arg(),
@@ -528,10 +532,9 @@ fn web_getter(member: &Member) -> TokenStream {
 
 fn web_setter(member: &Member) -> TokenStream {
     let field = field(member, "set");
+    let args = web_js_values(std::iter::once((ident("value"), &member.returns)));
     quote! {
-        let arr = ::rexc::web::js_wire::Array::new();
-        arr.push(&::rexc::web::js_wire::into_js_arg(&value));
-        return self.inner.#field.invoke_js(arr.into()).map(|_| ());
+        return self.inner.#field.invoke_js(#args).map(|_| ());
     }
 }
 
@@ -1045,6 +1048,7 @@ fn android_argument(name: &TokenStream, ty: &TypeRef) -> TokenStream {
         'f' => quote! { .closure(#name) },
         'S' if matches!(ty, TypeRef::Optional(_)) => quote! { .opt_string(#name) },
         'S' => quote! { .string(#name) },
+        'B' if matches!(ty, TypeRef::Optional(_)) => quote! { .opt_bytes(#name) },
         'B' => quote! { .bytes(#name) },
         'N' | 'G' | 'R' | 'U' | 'O' => quote! { .array(#name) },
         'X' => quote! { .buffer(#name) },
@@ -1077,6 +1081,7 @@ fn android_result(call: TokenStream, ty: &TypeRef) -> TokenStream {
         'D' => quote! { return #call.invoke().map(|outcome| outcome.double()); },
         'S' if matches!(ty, TypeRef::Optional(_)) => quote! { return #call.invoke()?.opt_string(); },
         'S' => quote! { return #call.invoke()?.string(); },
+        'B' if matches!(ty, TypeRef::Optional(_)) => quote! { return #call.invoke()?.opt_byte_array(); },
         'B' => quote! { return #call.invoke()?.byte_array(); },
         'X' => quote! { return #call.invoke()?.buffer(); },
         'P' if matches!(ty, TypeRef::Optional(_)) => {

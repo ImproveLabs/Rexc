@@ -8,7 +8,7 @@ import RexcNodeAPI
 @RexcSpec(
   name: "Shapes",
   implementation: Shapes.self,
-  fingerprints: ["describe": "146c1774ef09b4a6", "roundTrip": "661a9dfb255e59f5", "all": "132e57935761bb31", "first": "c94152bdc89f7318", "transform": "a913d9383301e1db", "later": "3df5e29cd0444e8d", "announce": "353797422da8c0c8", "drawn": "636bc73a9a806fc3", "installHandlers": "f27e36dd634d10d4"],
+  fingerprints: ["describe": "146c1774ef09b4a6", "roundTrip": "661a9dfb255e59f5", "all": "132e57935761bb31", "first": "c94152bdc89f7318", "packed": "7b540e36e5db7ea5", "transform": "a913d9383301e1db", "later": "3df5e29cd0444e8d", "announce": "353797422da8c0c8", "drawn": "636bc73a9a806fc3", "installHandlers": "f27e36dd634d10d4"],
   events: ["drawn"],
   observed: [],
   installed: ["handlers"],
@@ -21,6 +21,7 @@ nonisolated public protocol ShapesSpec: RexcModuleSpec {
   func roundTrip(shape: Shape) throws -> Shape
   func all(shapes: [Shape]) throws -> [Shape]
   func first(shapes: [Shape]) throws -> Shape?
+  func packed(bytes: Data?) throws -> Data?
   func transform(shape: Shape, change: @escaping @Sendable (Shape) throws -> Shape) throws -> Shape
   func later(shape: Shape) async throws -> Shape
   func announce(shape: Shape) throws

@@ -8,7 +8,7 @@ import RexcNodeAPI
 @RexcSpec(
   name: "RexcBuffers",
   implementation: RexcBuffers.self,
-  fingerprints: ["frame": "2883a5e18b32eda7", "exchange": "c8cab405413aad82", "resetChecks": "cbb5c99de7cd13d6", "checked": "15f1a05217a2ceea", "errors": "15f1a05217a2ceea", "firstError": "204ba11d407bb18c", "swiftDriven": "a292fa747c71d5d6", "noCall": "fb3a44dbd3a76834", "touch": "bbe1f3119545f28d", "sum": "cf7a4e8a36f0b949", "lastAddress": "15f1a05217a2ceea", "echo": "f9e1829b6751854d", "echoBytes": "e21a5c116e1e13e5", "take": "e8c0ff3cb399d5cc", "nop": "c8cab405413aad82", "sumLater": "806d98002adbf5e8", "exchangeBytes": "9061f9459e0f505b", "closeFrame": "cbb5c99de7cd13d6", "freshFrame": "2883a5e18b32eda7", "frameLater": "975e93dd19a5f33f", "closedLater": "975e93dd19a5f33f", "forgetFrame": "cbb5c99de7cd13d6", "frameReleased": "1dc38455397a9071", "liveBlocks": "15f1a05217a2ceea", "viewStatus": "a087d4e008400262", "staleView": "a087d4e008400262", "wristView": "a087d4e008400262", "phaseChecks": "7bece4a0360bcaf2", "benchSwift": "8906bd9696715e95"],
+  fingerprints: ["frame": "2883a5e18b32eda7", "exchange": "c8cab405413aad82", "resetChecks": "cbb5c99de7cd13d6", "checked": "15f1a05217a2ceea", "errors": "15f1a05217a2ceea", "firstError": "204ba11d407bb18c", "swiftDriven": "a292fa747c71d5d6", "noCall": "fb3a44dbd3a76834", "touch": "bbe1f3119545f28d", "sum": "cf7a4e8a36f0b949", "lastAddress": "15f1a05217a2ceea", "echo": "f9e1829b6751854d", "echoBytes": "e21a5c116e1e13e5", "maybeBytes": "7b540e36e5db7ea5", "maybeBytesLater": "6c4e3215a1e666dd", "attachment": "9651a77c08c030d5", "set:attachment": "a202fcad71f2de66", "take": "e8c0ff3cb399d5cc", "nop": "c8cab405413aad82", "sumLater": "806d98002adbf5e8", "exchangeBytes": "9061f9459e0f505b", "closeFrame": "cbb5c99de7cd13d6", "freshFrame": "2883a5e18b32eda7", "frameLater": "975e93dd19a5f33f", "closedLater": "975e93dd19a5f33f", "forgetFrame": "cbb5c99de7cd13d6", "frameReleased": "1dc38455397a9071", "liveBlocks": "15f1a05217a2ceea", "viewStatus": "a087d4e008400262", "staleView": "a087d4e008400262", "wristView": "a087d4e008400262", "phaseChecks": "7bece4a0360bcaf2", "benchSwift": "8906bd9696715e95"],
   events: [],
   observed: [],
   rs: [],
@@ -28,6 +28,9 @@ nonisolated public protocol RexcBuffersSpec: RexcModuleSpec {
   func lastAddress() throws -> Int
   func echo(buffer: RexcBuffer) throws -> RexcBuffer
   func echoBytes(data: Data) throws -> Data
+  func maybeBytes(data: Data?) throws -> Data?
+  func maybeBytesLater(data: Data?) async throws -> Data?
+  var attachment: Data? { get set }
   func take(buffer: RexcBuffer) throws
   func nop(value: Int32) throws
   func sumLater(buffer: RexcBuffer) async throws -> Int

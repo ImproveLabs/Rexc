@@ -52,7 +52,7 @@ fn listener_stub_throws_before_invoking_wasm() {
     let web = &files["typescript/View.gen.web.ts"];
     let mount = web.lines().find(|line| line.contains("mount(")).unwrap();
     assert!(mount.contains(") { throw Object.assign") && mount.contains("ERR_REXC_UNSUPPORTED_PLATFORM"), "{mount}");
-    assert!(!mount.contains("call("));
+    assert!(!mount.contains("__call_"));
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn a_dependency_s_listeners_and_objects_behave_as_the_crate_s_own_on_web() {
             .unwrap_or_else(|| panic!("{web}"))
     };
     for member in ["watch(", "settle("] {
-        assert!(line(member).contains(UNSUPPORTED) && !line(member).contains("rexcWebInvoke"), "{}", line(member));
+        assert!(line(member).contains(UNSUPPORTED) && !line(member).contains("__call_"), "{}", line(member));
     }
     assert!(line("open(").contains("return decodeWatch(__out);"), "{}", line("open("));
     assert!(line("cancel(").contains("encodeWatch(watch)"), "{}", line("cancel("));
@@ -164,13 +164,13 @@ fn a_dependency_s_listeners_and_objects_behave_as_the_crate_s_own_on_web() {
     let bundle = std::fs::read_to_string(dependent.join("generated/typescript/Bundle.gen.web.ts")).unwrap();
     for expected in [
         wrapper,
-        r#"add(watch: RexcInputs.Watch) { call("add", encodeWatch(watch)); },"#,
-        r#"first() { const __out = call("first"); return (__out == null ? null : decodeWatch(__out)); },"#,
+        r#"add(watch: RexcInputs.Watch) { __call_add(__self(), encodeWatch(watch)); },"#,
+        r#"first() { const __out = __call_first(__self()); return (__out == null ? null : decodeWatch(__out)); },"#,
     ] {
         assert!(bundle.contains(expected), "{bundle}");
     }
     let listen = bundle.lines().find(|line| line.contains("listen(")).unwrap();
-    assert!(listen.contains(UNSUPPORTED) && !listen.contains("call("), "{listen}");
+    assert!(listen.contains(UNSUPPORTED) && !listen.contains("__call_"), "{listen}");
 }
 
 #[test]

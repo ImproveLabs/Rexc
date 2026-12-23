@@ -73,10 +73,19 @@ export async function rexcWebReady(options: RexcWebReadyOptions): Promise<void> 
 }
 
 async function loadFromUrls(glueUrl: string, wasmUrl = glueUrl.replace(/\.js(\?.*)?$/, "_bg.wasm$1")) {
-  const glue = (await import(/* @metro-ignore */ glueUrl)) as WasmGlue;
-  const response = await fetch(wasmUrl);
-  if (!response.ok) throw new Error(`failed to fetch ${wasmUrl}: ${response.status}`);
-  return { glue, wasm: response };
+  // Both at once: neither needs the other to download. A glue that does not load is the error reported.
+  const abort = new AbortController();
+  const [glue, response] = await Promise.allSettled([
+    (import(/* @metro-ignore */ glueUrl) as Promise<WasmGlue>).catch((error) => {
+      abort.abort();
+      throw error;
+    }),
+    fetch(wasmUrl, { signal: abort.signal }),
+  ]);
+  if (glue.status === "rejected") throw glue.reason;
+  if (response.status === "rejected") throw response.reason;
+  if (!response.value.ok) throw new Error(`failed to fetch ${wasmUrl}: ${response.value.status}`);
+  return { glue: glue.value, wasm: response.value };
 }
 
 async function load(options: RexcWebReadyOptions) {

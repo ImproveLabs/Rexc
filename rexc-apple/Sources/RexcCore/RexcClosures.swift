@@ -43,23 +43,28 @@ public final class RexcRustFunction: RexcDecodable, @unchecked Sendable {
   @inlinable
   public func call<each A: RexcEncodable, R: RexcDecodable>(_ arguments: repeat each A) throws -> R {
     // A platform object among the arguments is lent for the call; one in the result is given (DESIGN.md).
-    var out = rexc_buf(ptr: nil, len: 0, cap: 0)
     let call = unsafeBitCast(function, to: rexc_closure_call_fn.self)
-    let status: Int32 = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { scratch in
-      var writer = RexcWriter(stackScratch: scratch, handles: .lent)
-      for argument in repeat each arguments {
-        argument.rexcEncode(into: &writer)
+    // Room on the stack for the result: Rust allocates only for a larger one. Swift always finds 1 KiB on the stack.
+    return try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 1024) { room in
+      var out = rexc_buf(ptr: room.baseAddress, len: 0, cap: room.count)
+      let status: Int32 = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { scratch in
+        var writer = RexcWriter(stackScratch: scratch, handles: .lent)
+        for argument in repeat each arguments {
+          argument.rexcEncode(into: &writer)
+        }
+        return writer.withBorrowedBytes { ptr, len in
+          call(context, ptr, len, &out)
+        }
       }
-      return writer.withBorrowedBytes { ptr, len in
-        call(context, ptr, len, &out)
+      defer {
+        if out.ptr != room.baseAddress { free(out.ptr) }
       }
+      var reader = RexcReader(out.ptr, out.len, handles: .given)
+      guard status == Int32(REXC_OK) else {
+        throw RexcRustError(status: status, reader: &reader)
+      }
+      return try R(rexcFrom: &reader)
     }
-    defer { free(out.ptr) }
-    var reader = RexcReader(out.ptr, out.len, handles: .given)
-    guard status == Int32(REXC_OK) else {
-      throw RexcRustError(status: status, reader: &reader)
-    }
-    return try R(rexcFrom: &reader)
   }
 
   @usableFromInline

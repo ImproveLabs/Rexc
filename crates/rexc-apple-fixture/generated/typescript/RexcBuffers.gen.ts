@@ -24,6 +24,9 @@ export type RexcBuffersModule = {
   lastAddress(): number;
   echo(buffer: object): object;
   echoBytes(data: Uint8Array): Uint8Array;
+  maybeBytes(data: Uint8Array | null): Uint8Array | null;
+  maybeBytesLater(data: Uint8Array | null): Promise<Uint8Array | null>;
+  attachment: Uint8Array | null;
   take(buffer: object): void;
   nop(value: number): void;
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */

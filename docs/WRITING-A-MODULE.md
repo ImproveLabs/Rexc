@@ -479,6 +479,21 @@ let result = rexc::block_on(callbacks.map_async("hi", &later))?;
 - Cancelling the Swift task or the Kotlin coroutine that awaits an async closure drops the closure's future. The call
   throws `CancellationError` in Swift and `CancellationException` in Kotlin. In a task or coroutine that is already
   cancelled, the closure isn't called, so don't rely on one for cleanup there.
+- **Borrowed arguments.** A closure's `Vec<u8>` or `String` argument is a copy made for each call. Declare `&[u8]` or
+  `&str` instead when the closure only reads it (a video sample, a Bluetooth packet), and make the closure with
+  `Closure::borrowing` (`try_borrowing` for one that can fail):
+
+  ```rust
+  // fn on_sample(&self, handler: &rexc::Closure<(&[u8], i64), ()>);
+  let feed = rexc::Closure::borrowing(move |sample: &[u8], time: i64| decoder.feed(sample, time));
+  ```
+
+  The borrow lasts for the call. Kotlin, Swift and JavaScript see the types they see for owned arguments, so changing
+  one to the other changes no platform code. Apple reads the bytes where Swift wrote them. Android does too when they
+  are larger than the thread's buffer (256 KiB); smaller ones are copied once into memory the thread keeps, because a
+  call back into Kotlin reuses that buffer. On web they are copied into wasm's memory as before. Only `&[u8]` and `&str`
+  borrow, and not in an `AsyncClosure`, whose future outlives the call (`REXC0203`). Code that names the type outside a
+  declaration, such as a mock's method, writes `rexc::Closure<(rexc::Borrowed<[u8]>, i64), ()>`.
 - In a Swift Spec a closure parameter is `@escaping @Sendable` and `throws`. Optional closures, closures inside other
   types, and returned closures are errors in the Rust declaration.
 - **Arity.** A closure takes at most 8 arguments (`rexc::MAX_CLOSURE_ARGUMENTS`), and a member at most 8 (Expo's
@@ -488,12 +503,14 @@ let result = rexc::block_on(callbacks.map_async("hi", &later))?;
   (returning one of those or nothing) is called with its values in 64-bit slots: nothing is boxed and nothing is
   allocated, for every such generated interface (`PrimitiveClosureAllocationTest`, `ArtBenchmarkTest`). On an
   emulator a call costs 12 ns and 0 bytes, against 9 ns for a bare `external fun`. A closure with a record or a
-  string still boxes and crosses through the buffer (16 bytes and 138 ns for `(KeyEvent) -> Boolean`) until REXC.md's
-  stage S7.
+  string crosses through the thread's buffer. A record argument allocates nothing either, as the thread keeps the writer
+  it goes through (`PrimitiveClosureAllocationTest`, on a desktop JVM; on an emulator it cost 16 bytes and 138 ns for
+  `(KeyEvent) -> Boolean` before that, not measured since). A returned record costs the record.
 
   On Apple there is nothing to declare: a sync closure parameter whose types are all `Bool`, `Int32`, `Int`, `Int64`,
   `Float` and `Double` (or that returns nothing) is called that way already, with its values in 64-bit slots on the
-  stack (`RexcRustFunction.callSlots`), where any other closure encodes its arguments and result (3 allocations a call).
+  stack (`RexcRustFunction.callSlots`). Any other closure encodes its arguments and result, on the stack too while they
+  are small (256 bytes and 1 KiB): what it allocates is a larger one, and the values themselves (a `String`, an array).
 
 ### Installed closures (`#[rexc(installed)]`)
 

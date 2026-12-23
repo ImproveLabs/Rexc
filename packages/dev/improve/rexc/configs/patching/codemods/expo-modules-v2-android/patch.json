@@ -74,11 +74,19 @@
       "language": "kotlin"
     },
     {
+      "path": "api/src/main/kotlin/io/github/expo/modules/v2/binary/BinaryValueCodec.kt",
+      "language": "kotlin"
+    },
+    {
       "path": "api/src/main/kotlin/io/github/expo/modules/v2/binary/ModuleDescriptorEncoder.kt",
       "language": "kotlin"
     },
     {
       "path": "api/src/main/kotlin/io/github/expo/modules/v2/converters/FunctionConverter.kt",
+      "language": "kotlin"
+    },
+    {
+      "path": "api/src/main/kotlin/io/github/expo/modules/v2/converters/RecordConverter.kt",
       "language": "kotlin"
     },
     {
@@ -99,6 +107,14 @@
     },
     {
       "path": "api/src/main/kotlin/io/github/expo/modules/v2/modules/ModuleRegistry.kt",
+      "language": "kotlin"
+    },
+    {
+      "path": "api/src/main/kotlin/io/github/expo/modules/v2/records/readers/BufferRecordReader.kt",
+      "language": "kotlin"
+    },
+    {
+      "path": "api/src/main/kotlin/io/github/expo/modules/v2/records/writers/BufferRecordWriter.kt",
       "language": "kotlin"
     },
     {

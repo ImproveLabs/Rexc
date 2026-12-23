@@ -76,6 +76,9 @@ arm64 macOS host), **desktop JVM** (HotSpot, JDK 17, on the macOS host), **iOS s
 | Runs on a physical Android device | VERIFIED BY RUNNING | Meta Quest 3, release build (benchmarks below, run by the project owner) |
 | Android ABIs other than arm64-v8a | NOT DONE | the example apps build arm64-v8a only |
 | Primitive closures without boxing, Android: a `fun interface` of `Int`, `Long`, `Float`, `Double` and `Boolean` (or `Unit`) as a closure parameter; Rust's closure behind it is called with 64-bit slots through one static native method (`rexc_api.closure_new_slots`, appended), 0 bytes a call; Rust sees the lambda type's canonical text; JavaScript functions behind one box through the same slots; any other `fun interface` parameter is a compile error | VERIFIED BY RUNNING | desktop JVM (`PrimitiveClosureAllocationTest`: 0.00 against 32 bytes a call, and 0.00 for a `fun interface` with nothing in and `Unit` or `Boolean` out; `ClosureTest`, every kind, a negative zero and a NaN; `JavaScriptAndRustTest`; compiler-plugin `rexcPrimitiveFunInterface` box and `rexcPrimitiveFunInterfaces` diagnostics); Android emulator (`ArtBenchmarkTest` asserts under 1 byte a call for `IntToInt`, `Action` `() -> Unit` and `Ready` `() -> Boolean`: 0.0 bytes each, against 32.0 through `(Int) -> Int`; `ClosureTest`) |
+| Record readers and writers kept by each thread, Android (`RecordBuffers`): a record crossing makes neither | VERIFIED BY RUNNING | desktop JVM (`PrimitiveClosureAllocationTest`: under 1 byte a call for `(KeyEvent) -> Boolean`); allocation on ART and the time saved NOT MEASURED |
+| Small closure results in the caller's stack buffer, Apple: up to 1 KiB, a larger one from `malloc` | VERIFIED BY RUNNING | macOS host (`cargo test --test primitive_closures`: 1 allocation for 100,000 calls of `(Int) throws -> Double?`; results of 0 bytes to 300,000, on both sides of the room, and errors as long); the time saved NOT MEASURED |
+| Closure arguments that borrow (`&[u8]`, `&str`, `Closure::borrowing`) | VERIFIED BY RUNNING | macOS host (`primitive_closures`: 2 allocations fewer a call than a closure that copies its bytes and name); desktop JVM (`ClosureTest`: bytes under and over the thread's buffer, while the closure calls back into Kotlin); mocks; wasm; the time saved NOT MEASURED |
 | Primitive closures without allocation, Apple: a sync closure parameter of `Bool`, `Int32`, `Int`, `Int64`, `Float` and `Double` only is called through `RexcRustFunction.callSlots` (a fourth function in a closure's encoding) | VERIFIED BY RUNNING | macOS host (`cargo test --test primitive_closures`: libmalloc's `malloc_logger` counts 6 allocations for 100,000 calls, all in the member call around them, against 300,006 through the encoded path; errors and panics keep their codes) |
 | A Rust view of a `RexcBuffer` made per call (Android): the buffer remembers the last Rust layout checked (`rexc_buffer_api.layout_known`, `layout_remember`, appended), and a buffer handed over again reuses its address | VERIFIED BY RUNNING | desktop JVM and Android emulator (`BufferTest`: drift, a remembered layout, another layout, a closed buffer); `ArtBenchmarkTest` below |
 | Extern types in the generator | NOT DONE | |
@@ -192,6 +195,27 @@ per call (bytes per call).
 A member call costs the same: the trampoline calls the implementing class's override directly. Every closure with
 primitive types now takes the slot path. A closure with a record pays about 5 ns for the generated interface's wrapper
 around the boxed lambda until S7.
+
+### Android: a closure that returns a record, on a Quest
+
+NOT MEASURED. `ArtBenchmarkTest` has the series `kotlin->rust closure (KeyEvent)->KeyEvent`, which
+crosses a record both ways. To measure it on a headset, build the two APKs at the top of this repository and give them
+to the script, which shows nothing on the device, changes no setting, refuses to run when either package is installed
+already, and uninstalls both when it ends:
+
+```sh
+./gradlew -PrexcBench :rexc-device:assembleRelease :rexc-device:assembleReleaseAndroidTest
+cd packages/dev/improve/rexc/android/rexc-device
+cp build/outputs/apk/release/rexc-device-release.apk rexc-device.apk
+cp build/outputs/apk/androidTest/release/rexc-device-release-androidTest.apk rexc-device-test.apk
+REXC_CLASSES=rexc.device.ArtBenchmarkTest ./run-on-device.sh <adb-serial>
+```
+
+Compare three of its `RexcBench` lines from the same run: `(KeyEvent)->KeyEvent`, `(KeyEvent)->Boolean` (a record one
+way) and `floor: static external fun (I)I`. Each has the median and the bytes allocated per call. Keep the headset awake
+and cool, and repeat the run if its rounds spread. For a before and after, build this commit and the one before the
+record readers were kept (`git log -- packages/dev/improve/rexc/android/api/kotlin/io/github/expo/modules/v2/records`),
+and alternate them.
 
 ### Apple: Rust and Hermes calling Swift
 

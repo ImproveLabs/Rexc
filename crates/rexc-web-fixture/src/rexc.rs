@@ -87,6 +87,13 @@ impl WebRust {
         }
     }
 
+    /// Optional bytes through the platform half and back, the property included, called from Rust.
+    pub fn platform_bytes(data: Option<Vec<u8>>) -> Option<Vec<u8>> {
+        let web = WebFixture::get();
+        web.set_attachment(web.maybe_reversed(data.as_deref()).expect("maybe_reversed").as_deref()).expect("set");
+        web.attachment().expect("get")
+    }
+
     pub fn combine(a: i32, b: i32) -> i32 {
         a.saturating_add(b)
     }
@@ -227,6 +234,54 @@ impl WebRust {
         let _ = open;
     }
 
+    /// As `pass_closure_to_platform`, with a closure that borrows its arguments.
+    pub fn pass_borrowing_closure_to_platform(bytes: &[u8], name: &str) -> i32 {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let visit = rexc::Closure::borrowing(|bytes: &[u8], name: &str| {
+                bytes.iter().map(|byte| i32::from(*byte)).sum::<i32>() + name.len() as i32
+            });
+            assert_eq!(
+                visit.call((bytes, name)).expect("call"),
+                WebFixture::get().visit_blob(bytes, name, &visit).expect("visit_blob")
+            );
+            WebFixture::get().visit_blob(bytes, name, &visit).expect("visit_blob")
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (bytes, name);
+            0
+        }
+    }
+
+    /// The web platform calls a Rust closure of two arguments, then one whose only argument is a list.
+    pub fn pass_wide_closures_to_platform(values: Vec<i32>) -> i32 {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let scale = rexc::Closure::new(|value: i32, by: i32| value * by);
+            let total = rexc::Closure::new(|values: Vec<i32>| values.iter().sum::<i32>());
+            WebFixture::get().run_wide_callbacks(&values, &scale, &total).expect("run_wide_callbacks")
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = values;
+            0
+        }
+    }
+
+    /// Rust calls the JavaScript closure the web host keeps as `id` with a list.
+    pub fn call_list_closure(id: i32, values: Vec<i32>) -> i32 {
+        #[cfg(target_arch = "wasm32")]
+        {
+            rexc::Closure::<(Vec<i32>,), i32>::from_id(id as u64).call((values,)).expect("call")
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (id, values);
+            0
+        }
+    }
+
     /// Rust creates a closure, passes it to the web platform, then drops it.
     pub fn pass_closure_to_platform() -> i32 {
         #[cfg(target_arch = "wasm32")]
@@ -249,6 +304,7 @@ pub trait WebFixture {
     fn add(&self, a: i32, b: i32) -> i32;
     fn echo(&self, text: &str) -> String;
     fn reversed(&self, data: &[u8]) -> Vec<u8>;
+    fn maybe_reversed(&self, data: Option<&[u8]>) -> Option<Vec<u8>>;
     fn maybe(&self, value: Option<i32>) -> Option<i32>;
     fn sorted(&self, values: &[i32]) -> Vec<i32>;
     fn flip(&self, value: bool) -> bool;
@@ -256,10 +312,19 @@ pub trait WebFixture {
     fn label(&self) -> String;
     #[rexc(get, set)]
     fn caption(&self) -> String;
+    #[rexc(get, set)]
+    fn attachment(&self) -> Option<Vec<u8>>;
     async fn delayed(&self, ms: i32) -> i32;
     async fn echo_owner(&self, owner: &OwnerUsageRow) -> OwnerUsageRow;
     async fn echo_delayed(&self, text: &str) -> String;
     fn run_callback(&self, f: &rexc::Closure<(i32,), i32>) -> i32;
+    fn visit_blob(&self, bytes: &[u8], name: &str, visit: &rexc::Closure<(&[u8], &str), i32>) -> i32;
+    fn run_wide_callbacks(
+        &self,
+        values: &[i32],
+        scale: &rexc::Closure<(i32, i32), i32>,
+        total: &rexc::Closure<(Vec<i32>,), i32>,
+    ) -> i32;
     fn touch_buffer(&self, buffer: &rexc::RexcBuffer) -> i32;
     #[rexc(event)]
     fn tick(count: i32);

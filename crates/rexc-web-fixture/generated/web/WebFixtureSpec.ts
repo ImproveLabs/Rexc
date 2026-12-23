@@ -5,14 +5,18 @@ export interface WebFixtureSpec {
   add(a: number, b: number): number;
   echo(text: string): string;
   reversed(data: Uint8Array): Uint8Array;
+  maybeReversed(data: Uint8Array | null): Uint8Array | null;
   maybe(value: number | null): number | null;
   sorted(values: number[]): number[];
   flip(value: boolean): boolean;
   readonly label: string;
   caption: string;
+  attachment: Uint8Array | null;
   delayed(ms: number): Promise<number>;
   echoOwner(owner: OwnerUsageRow): Promise<OwnerUsageRow>;
   echoDelayed(text: string): Promise<string>;
   runCallback(f: (arg0: number) => number): number;
+  visitBlob(bytes: Uint8Array, name: string, visit: (arg0: Uint8Array, arg1: string) => number): number;
+  runWideCallbacks(values: number[], scale: (arg0: number, arg1: number) => number, total: (arg0: number[]) => number): number;
   touchBuffer(buffer: object): number;
 }

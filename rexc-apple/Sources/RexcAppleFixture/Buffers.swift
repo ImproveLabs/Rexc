@@ -133,6 +133,10 @@ public final class RexcBuffers: RexcBuffersSpec, @unchecked Sendable {
   public func echo(buffer: RexcBuffer) throws -> RexcBuffer { buffer }
   /// The copying path beside `echo`: Data in, the same Data out (one copy each way).
   public func echoBytes(data: Data) -> Data { data }
+  /// Optional Data both ways, nil for None.
+  public func maybeBytes(data: Data?) -> Data? { data }
+  public func maybeBytesLater(data: Data?) async -> Data? { data }
+  public var attachment: Data?
   /// Takes a buffer and does nothing: the cost of handing one over.
   public func take(buffer: RexcBuffer) throws {}
   /// The floor beside `take`: a call with one Int.

@@ -1,6 +1,7 @@
 import { rexcWebCallClosure } from "../../src/web/index.ts";
 
 let caption = "";
+let attachment: unknown = null;
 
 export const WebFixturePlatform: Record<
   string,
@@ -23,6 +24,9 @@ export const WebFixturePlatform: Record<
       const bytes = data as Uint8Array;
       return bytes.slice().reverse();
     },
+    maybeReversed(data: unknown) {
+      return data === null ? null : (data as Uint8Array).slice().reverse();
+    },
     maybe(value: unknown) {
       return value ?? null;
     },
@@ -38,6 +42,13 @@ export const WebFixturePlatform: Record<
     runCallback(id: unknown) {
       return rexcWebCallClosure(id as number, [2]) as number;
     },
+    visitBlob(bytes: unknown, name: unknown, id: unknown) {
+      return rexcWebCallClosure(id as number, [bytes, name]) as number;
+    },
+    runWideCallbacks(values: unknown, scale: unknown, total: unknown) {
+      const scaled = rexcWebCallClosure(scale as number, [10, 4]) as number;
+      return scaled + (rexcWebCallClosure(total as number, [values]) as number);
+    },
     touchBuffer(buffer: unknown) {
       const copy = (buffer as Uint8Array).slice();
       if (copy.length > 0) copy[0] = 9;
@@ -46,6 +57,11 @@ export const WebFixturePlatform: Record<
     caption(value?: unknown) {
       if (value === undefined) return caption;
       caption = value as string;
+      return undefined;
+    },
+    attachment(value?: unknown) {
+      if (value === undefined) return attachment;
+      attachment = value;
       return undefined;
     },
     async echoOwner(owner: unknown) {

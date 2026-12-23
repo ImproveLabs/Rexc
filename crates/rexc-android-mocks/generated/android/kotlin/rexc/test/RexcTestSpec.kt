@@ -102,6 +102,18 @@ abstract class RexcTestSpec : Module() {
   @Rexc @RexcPin(fingerprint = "e21a5c116e1e13e5", shape = "(B)B")
   abstract fun reversedBytes(bytes: ByteArray): ByteArray
 
+  @Rexc @RexcPin(fingerprint = "7b540e36e5db7ea5", shape = "(B)B")
+  abstract fun maybeReversed(bytes: ByteArray?): ByteArray?
+
+  @Rexc @RexcPin(fingerprint = "6c4e3215a1e666dd", shape = "a(B)b")
+  abstract suspend fun maybeReversedLater(bytes: ByteArray?): ByteArray?
+
+  @Rexc @RexcPin(fingerprint = "e6d0382e8c50e9af", shape = "(bbbbb)S")
+  abstract fun maybeLists(ints: List<Int>?, longs: List<Long>?, floats: List<Float>?, doubles: List<Double>?, flags: List<Boolean>?): String
+
+  @Rexc @RexcPin(fingerprint = "66509094cf3a0ec4", shape = "(I)b")
+  abstract fun maybeInts(count: Int): List<Int>?
+
   @Rexc @RexcPin(fingerprint = "37b70b19204b498b", shape = "(b)I")
   abstract fun blobSize(blob: Blob): Int
 
@@ -141,6 +153,9 @@ abstract class RexcTestSpec : Module() {
   @Rexc @RexcPin(fingerprint = "9815c15d7b11f80a", shape = "(f)V")
   abstract fun onReady(handler: RexcCallback_Unit_To_Boolean_42fe5526356638d7)
 
+  @Rexc @RexcPin(fingerprint = "b68a6b0de8b18af2", shape = "(f)V")
+  abstract fun onRekey(handler: RexcCallback_KeyEvent_To_KeyEvent_e275591670734b31)
+
   @Rexc @RexcPin(fingerprint = "8c5845ef0b64766d", shape = "(I)I")
   abstract fun pressPrimitive(code: Int): Int
 
@@ -164,6 +179,9 @@ abstract class RexcTestSpec : Module() {
 
   @Rexc @RexcPin(fingerprint = "f5dae356ee1c3b39", shape = "(Bf)B")
   abstract fun mapBytes(bytes: ByteArray, transform: RexcCallback_ByteArray_To_ByteArray_2cfb3f499524da99): ByteArray
+
+  @Rexc @RexcPin(fingerprint = "40bef58b99f4293f", shape = "(BSIf)I")
+  abstract fun visitBlob(bytes: ByteArray, name: String, times: Int, visit: RexcCallback_ByteArray_String_Int_To_Int_963b1b97e23f5344): Int
 
   @Rexc @RexcPin(fingerprint = "eff7853ee6a2b5e0", shape = "(S)I")
   abstract fun failNow(code: String): Int
@@ -212,6 +230,9 @@ abstract class RexcTestSpec : Module() {
 
   @Rexc @get:RexcPin(fingerprint = "fc4e66cd7eb0f9ab", shape = "()P") @set:RexcPin(fingerprint = "d476bee3c4eade04", shape = "(P)V")
   abstract var currentToken: SharedRef<rexc.test.Token>?
+
+  @Rexc @get:RexcPin(fingerprint = "9651a77c08c030d5", shape = "()B") @set:RexcPin(fingerprint = "a202fcad71f2de66", shape = "(B)V")
+  abstract var attachment: ByteArray?
 
   @Event @RexcPin(fingerprint = "f95dbbfdb16c7da1")
   val onTick = event<Tick>(onStartObserving = ::onTickObserved, onStopObserving = ::onTickUnobserved)

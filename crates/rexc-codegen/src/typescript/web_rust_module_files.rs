@@ -1,6 +1,7 @@
 //! `<RustModule>.gen.web.ts`: wasm calls into pure-Rust modules (`REXC_WEB`).
 
 use super::module_files::{doc, parameter_name, ts_type, I64_NOTE};
+use super::web_calls::WebCalls;
 use super::web_codec;
 use crate::project::RustExports;
 use crate::spec::Crate;
@@ -26,13 +27,11 @@ fn module_file(krate: &Crate<'_>, header: &str, module: &RustModuleDecl, inputs:
     let name = parameter_name(&module.name);
     let mut used = BTreeSet::new();
     let mut body = String::new();
-    let registry = encode_string(&module.js_name);
-
-    let async_import = if module.functions.iter().any(|f| f.is_async) { ", rexcWebInvokeAsync" } else { "" };
-    writeln!(body, r#"import {{ rexcWebInvoke{async_import} }} from "@improvelabs/rexc/web";"#).unwrap();
-    writeln!(body, "import type {{ {name}Module }} from {:?};\n", krate.ts_import(&name)).unwrap();
+    let mut calls = WebCalls::new(&module.js_name);
+    let mut imports = format!("import type {{ {name}Module }} from {:?};\n\n", krate.ts_import(&name));
     for object in super::web_handles::objects(krate, module) {
-        writeln!(body, "import {{ encode{object}, decode{object} }} from \"{}\";", krate.web_wrapper(&object)).unwrap();
+        writeln!(imports, "import {{ encode{object}, decode{object} }} from \"{}\";", krate.web_wrapper(&object))
+            .unwrap();
     }
 
     super::web_handles::helpers(krate, module, inputs, &mut used, &mut body)?;
@@ -40,7 +39,7 @@ fn module_file(krate: &Crate<'_>, header: &str, module: &RustModuleDecl, inputs:
     writeln!(body, "export const {name}: {name}Module = {{").unwrap();
 
     for function in &module.functions {
-        body.push_str(&web_function(krate, function, Some(&registry), &mut used, inputs)?);
+        body.push_str(&web_function(krate, function, &mut calls, None, &mut used, inputs)?);
     }
 
     body.push_str("};\n");
@@ -50,14 +49,21 @@ fn module_file(krate: &Crate<'_>, header: &str, module: &RustModuleDecl, inputs:
             .unwrap();
         out.push('\n');
     }
+    if !calls.imports().is_empty() {
+        writeln!(out, "import {{ {} }} from \"@improvelabs/rexc/web\";", calls.imports().join(", ")).unwrap();
+    }
+    out.push_str(&imports);
+    out.push_str(&calls.declarations());
     out.push_str(&body);
     Ok(out)
 }
 
+/// One function of a module, or of an object: `receiver` is then the expression of its handle, its first argument.
 pub(super) fn web_function(
     krate: &Crate<'_>,
     function: &RustFunction,
-    registry: Option<&str>,
+    calls: &mut WebCalls,
+    receiver: Option<&str>,
     used: &mut BTreeSet<String>,
     inputs: &str,
 ) -> Result<String, String> {
@@ -67,7 +73,7 @@ pub(super) fn web_function(
         notes.push(I64_NOTE.to_string());
     }
     let mut out = String::new();
-    let indent = if registry.is_some() { "  " } else { "    " };
+    let indent = if receiver.is_none() { "  " } else { "    " };
     let prefix = if function.is_async {
         "async "
     } else if function.is_getter {
@@ -90,24 +96,12 @@ pub(super) fn web_function(
         writeln!(out, "{signature} {{ {error} }},").unwrap();
         return Ok(out);
     }
-    let encodes = function
-        .parameters
-        .iter()
-        .map(|p| web_codec::encode_type(krate, &p.ty, &parameter_name(&p.js_name)))
-        .collect::<Result<Vec<_>, _>>()?;
-    let args = encodes.join(", ");
-    let member = encode_string(&function.js_name);
-    let call = match (registry, function.is_async) {
-        (Some(registry), true) => {
-            format!("await {}", super::web_module_files::rexc_web_invoke_async_call(registry, &member, &args))
-        }
-        (Some(registry), false) => super::web_module_files::rexc_web_invoke_call(registry, &member, &args),
-        (None, is_async) => {
-            let invoke = if is_async { "await callAsync" } else { "call" };
-            let sep = if args.is_empty() { "" } else { ", " };
-            format!("{invoke}({member}{sep}{args})")
-        }
-    };
+    let mut arguments: Vec<String> = receiver.map(str::to_string).into_iter().collect();
+    for p in &function.parameters {
+        arguments.push(web_codec::encode_type(krate, &p.ty, &parameter_name(&p.js_name))?);
+    }
+    let call = calls.call(&function.js_name, function.is_async, &arguments.join(", "));
+    let call = if function.is_async { format!("await {call}") } else { call };
     if function.returns == TypeRef::Unit {
         writeln!(out, "{signature} {{ {call}; }},").unwrap();
     } else {
@@ -117,6 +111,3 @@ pub(super) fn web_function(
     Ok(out)
 }
 
-fn encode_string(value: &str) -> String {
-    serde_json::to_string(value).unwrap()
-}

@@ -92,6 +92,8 @@ class RexcTestModule : RexcTestSpec() {
 
   override var counter: Int = 0
 
+  override var attachment: ByteArray? = null
+
   override val title: String
     get() = "Rexc"
 
@@ -188,6 +190,18 @@ class RexcTestModule : RexcTestSpec() {
 
   override fun reversedBytes(bytes: ByteArray): ByteArray = bytes.reversedArray()
 
+  override fun maybeReversed(bytes: ByteArray?): ByteArray? = bytes?.reversedArray()
+
+  override suspend fun maybeReversedLater(bytes: ByteArray?): ByteArray? {
+    delay(1)
+    return bytes?.reversedArray()
+  }
+
+  override fun maybeLists(ints: List<Int>?, longs: List<Long>?, floats: List<Float>?, doubles: List<Double>?, flags: List<Boolean>?): String =
+    "$ints $longs $floats $doubles $flags"
+
+  override fun maybeInts(count: Int): List<Int>? = if (count < 0) null else List(count) { it }
+
   override fun blobSize(blob: Blob): Int = blob.data.size
 
   override fun makeBlob(name: String, size: Int): Blob = Blob(name, ByteArray(size) { it.toByte() })
@@ -247,6 +261,14 @@ class RexcTestModule : RexcTestSpec() {
     readyHandler = handler
   }
 
+  /** A record in and a record out, for `ClosureBench`. */
+  @Volatile
+  var rekeyHandler: RexcCallback_KeyEvent_To_KeyEvent_e275591670734b31? = null
+
+  override fun onRekey(handler: RexcCallback_KeyEvent_To_KeyEvent_e275591670734b31) {
+    rekeyHandler = handler
+  }
+
   override fun pressPrimitive(code: Int): Int = primitiveHandler?.invoke(code) ?: -1
 
   override fun primitives(
@@ -290,6 +312,13 @@ class RexcTestModule : RexcTestSpec() {
   // blocking calls on one instance from two threads at once.
 
   override fun mapTarget(target: Target, transform: RexcCallback_Target_To_Target_03c0f92f02b6478d): Target = transform(target)
+
+  /** The sum of what [visit] returns, called `times` times: Rust borrows the bytes and the name for each call. */
+  override fun visitBlob(bytes: ByteArray, name: String, times: Int, visit: RexcCallback_ByteArray_String_Int_To_Int_963b1b97e23f5344): Int {
+    var sum = 0
+    for (index in 0 until times) sum += visit(bytes, name, index)
+    return sum
+  }
 
   override fun mapBytes(bytes: ByteArray, transform: RexcCallback_ByteArray_To_ByteArray_2cfb3f499524da99): ByteArray = transform(bytes)
 

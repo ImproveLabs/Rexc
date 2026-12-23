@@ -169,10 +169,9 @@ internal class RexcSurface(
   private fun isRexcBuffer(plan: ValuePlan): Boolean =
     !plan.type.isMarkedNullable() && plan.type.classFqName?.asString() == REXC_BUFFER
 
-  // A non-null ByteArray rides its JNI slot as a byte[] (one copy, no 256 KiB buffer limit).
+  // A ByteArray, nullable or not, rides its JNI slot as a byte[] or null (one copy, no 256 KiB buffer limit).
   private fun isByteArray(plan: ValuePlan): Boolean =
-    plan.kind == ValueKind.PRIMITIVE_ARRAY && !plan.type.isMarkedNullable() &&
-      plan.type.classFqName?.asString() == "kotlin.ByteArray"
+    plan.kind == ValueKind.PRIMITIVE_ARRAY && plan.type.classFqName?.asString() == "kotlin.ByteArray"
 
   private fun jniCode(type: IrType): Char {
     if (type.isMarkedNullable()) return if (type.classFqName?.asString() == "kotlin.String") 'S' else 'L'

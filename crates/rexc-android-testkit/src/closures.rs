@@ -123,6 +123,18 @@ pub fn closure_report(host: &Host) -> String {
     });
     let _ = writeln!(out, "spread: {}", show(rexc.spread(&join)));
 
+    // 7b. Borrowed arguments: in the thread's buffer, which the call back into Kotlin reuses, and in one of their own when
+    // they are larger; a name that crosses as ASCII and one that crosses as UTF-16.
+    for (size, name) in [(0, ""), (1_000, "small"), (200_000, "\u{1F980} crab"), (300_000, "large")] {
+        let bytes: Vec<u8> = (0..size).map(|index| index as u8).collect();
+        let (inner, expected) = (rexc.clone(), bytes.clone());
+        let visit = Closure::try_borrowing_in(host, move |bytes: &[u8], label: &str, index: i32| {
+            let greeting = inner.greet(&"x".repeat(size))?;
+            Ok(i32::from(greeting.len() > size && bytes == expected && label == name) * (index + 1))
+        });
+        let _ = writeln!(out, "visitBlob {size}: {}", show(rexc.visit_blob(&bytes, name, 3, &visit)));
+    }
+
     // 7c. Primitive `fun interface`s: the same closures, called by Kotlin with nothing boxed (the slot path).
     let actions = Arc::new(AtomicUsize::new(0));
     let counted = actions.clone();
@@ -169,7 +181,7 @@ pub extern "system" fn Java_rexc_test_RustKit_detachedDropped(_: JNIEnv, _: *mut
     DETACHED_DROPPED.load(Ordering::SeqCst) as u8
 }
 
-/// Installs detached closures for Kotlin to time: (KeyEvent) -> Boolean and (Int) -> Int.
+/// Installs detached closures for Kotlin to time: (KeyEvent) -> Boolean, (KeyEvent) -> KeyEvent and (Int) -> Int.
 #[no_mangle]
 pub unsafe extern "system" fn Java_rexc_test_RustKit_installBenchClosures(_: JNIEnv, _: *mut c_void, api: i64, h: i64) {
     let host = host(api, h);
@@ -177,6 +189,9 @@ pub unsafe extern "system" fn Java_rexc_test_RustKit_installBenchClosures(_: JNI
     let key = Closure::new_in(&host, |event: KeyEvent| event.code >= 0);
     rexc.on_key(&key).expect("onKey");
     key.detach();
+    let rekey = Closure::new_in(&host, |event: KeyEvent| KeyEvent { code: event.code + 1, ..event });
+    rexc.on_rekey(&rekey).expect("onRekey");
+    rekey.detach();
     let int = Closure::new_in(&host, |x: i32| x + 1);
     rexc.on_int(&int).expect("onInt");
     int.detach();

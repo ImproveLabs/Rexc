@@ -28,7 +28,7 @@ test("the codemod makes the expected diff to upstream, and a second run changes 
   if (process.env.REXC_UPDATE_EXPECTED === "1") writeFileSync(EXPECTED, diff);
   expect(diff).toBe(readFileSync(EXPECTED, "utf8"));
   expect(codemodDiff({ directory: PACKAGE, twice: true })).toBe(diff);
-  // The codemod CLI runs once per file: 69 files, three times.
+  // The codemod CLI runs once per file: 83 files, three times.
 }, 300_000);
 
 test("patch.json lists every file the codemod edits, or the edit would never run", () => {
