@@ -257,20 +257,23 @@ extern "C" fn release<S>(context: *mut c_void) {
     }));
 }
 
-/// Writes bytes into `out` with malloc, which Swift frees.
+/// Writes bytes into the room `out` came with, on Swift's stack, when they fit; else into memory from malloc, which
+/// Swift frees.
 #[inline]
 fn write_out(out: *mut RexcBuf, bytes: &[u8]) {
-    if bytes.is_empty() {
-        unsafe { std::ptr::write(out, RexcBuf { ptr: std::ptr::null_mut(), len: 0, cap: 0 }) };
-        return;
-    }
-    let ptr = unsafe { malloc(bytes.len()) } as *mut u8;
-    if ptr.is_null() {
-        std::alloc::handle_alloc_error(std::alloc::Layout::from_size_align(bytes.len(), 1).unwrap());
+    let (mut ptr, mut cap) = unsafe { ((*out).ptr, (*out).cap) };
+    if bytes.len() > cap {
+        cap = bytes.len();
+        ptr = unsafe { malloc(cap) } as *mut u8;
+        if ptr.is_null() {
+            std::alloc::handle_alloc_error(std::alloc::Layout::from_size_align(cap, 1).unwrap());
+        }
     }
     unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
-        std::ptr::write(out, RexcBuf { ptr, len: bytes.len(), cap: bytes.len() });
+        if !bytes.is_empty() {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+        }
+        std::ptr::write(out, RexcBuf { ptr, len: bytes.len(), cap });
     }
 }
 

@@ -494,7 +494,8 @@ let result = rexc::block_on(callbacks.map_async("hi", &later))?;
 
   On Apple there is nothing to declare: a sync closure parameter whose types are all `Bool`, `Int32`, `Int`, `Int64`,
   `Float` and `Double` (or that returns nothing) is called that way already, with its values in 64-bit slots on the
-  stack (`RexcRustFunction.callSlots`), where any other closure encodes its arguments and result (3 allocations a call).
+  stack (`RexcRustFunction.callSlots`). Any other closure encodes its arguments and result, on the stack too while they
+  are small (256 bytes and 1 KiB): what it allocates is a larger one, and the values themselves (a `String`, an array).
 
 ### Installed closures (`#[rexc(installed)]`)
 

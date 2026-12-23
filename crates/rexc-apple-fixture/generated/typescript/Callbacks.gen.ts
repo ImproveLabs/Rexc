@@ -21,6 +21,8 @@ export type CallbacksModule = {
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
   mix(times: number, f: (arg0: number, arg1: number, arg2: number, arg3: number, arg4: boolean) => number): number;
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
+  sumKnown(times: number, f: (arg0: number) => number | null): number;
+  /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
   twice(value: number): number;
   hasProfiles(): boolean;
   createProfile(item: ClipItem): boolean;

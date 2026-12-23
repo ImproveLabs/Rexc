@@ -894,6 +894,30 @@
         },
         {
           "async": false,
+          "fingerprint": "7eb2ebbd19ba1d9e",
+          "javascriptName": "sumKnown",
+          "js": false,
+          "kind": "function",
+          "name": "sum_known",
+          "parameters": [
+            {
+              "name": "times",
+              "swiftType": "Int"
+            },
+            {
+              "name": "f",
+              "swiftType": "@escaping @Sendable (Int) throws -> Double?"
+            }
+          ],
+          "platforms": [
+            "apple"
+          ],
+          "rs": false,
+          "swiftReturnType": "Double",
+          "text": "(i64,fn(i64)->f64?)->f64"
+        },
+        {
+          "async": false,
           "fingerprint": "cef6210f15ef4535",
           "javascriptName": "twice",
           "js": false,

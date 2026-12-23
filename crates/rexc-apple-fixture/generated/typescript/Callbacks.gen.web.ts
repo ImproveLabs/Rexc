@@ -56,6 +56,13 @@ export const Callbacks: CallbacksModule & { name: string } = {
       rexcWebReleaseClosure(__rexc_c1);
     } },
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
+  sumKnown(times: number, f: (arg0: number) => number | null) { const __rexc_c1 = rexcWebRetainClosure((__arg) => f(__arg as Parameters<typeof f>[0]));
+    try {
+      const __out = rexcWebInvoke("Callbacks", "sumKnown", times, __rexc_c1); return (__out as number);
+    } finally {
+      rexcWebReleaseClosure(__rexc_c1);
+    } },
+  /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
   twice(value: number) { const __out = rexcWebInvoke("Callbacks", "twice", value); return (__out as number); },
   hasProfiles() { const __out = rexcWebInvoke("Callbacks", "hasProfiles"); return (__out as boolean); },
   createProfile(item: ClipItem) { const __out = rexcWebInvoke("Callbacks", "createProfile", item); return (__out as boolean); },

@@ -101,6 +101,17 @@ public final class Callbacks: CallbacksSpec {
     try stepper(value)
   }
 
+  /// The sum of the values the closure knows: a result that is encoded, though it is as small as a primitive.
+  public func sumKnown(times: Int, f: @escaping @Sendable (Int) throws -> Double?) throws -> Double {
+    var sum = 0.0
+    var index = 0
+    while index < times {
+      sum += try f(index) ?? 0
+      index += 1
+    }
+    return sum
+  }
+
   /// Calls the installed `stepper` closure `times` times after reading the property once (benchmark parity with `iterate`).
   public func iterateInstalled(times: Int, start: Int) throws -> Int {
     let step = try stepper
