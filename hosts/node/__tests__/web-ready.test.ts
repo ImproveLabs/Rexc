@@ -1,5 +1,58 @@
-import { expect, test } from "bun:test";
-import { configureWebHost, rexcWebBind, rexcWebBindAsync } from "../src/web/host.ts";
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { configureWebHost, rexcWebBind, rexcWebBindAsync, rexcWebInvoke } from "../src/web/host.ts";
+import { rexcWebReady } from "../src/web/ready.ts";
+
+const dir = mkdtempSync(join(tmpdir(), "rexc-web-ready-"));
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+const glue = (name: string, source: string) => {
+  const path = join(dir, name);
+  writeFileSync(path, source);
+  return pathToFileURL(path).href;
+};
+
+function fetching(answer: (signal?: AbortSignal | null) => Promise<Response>) {
+  globalThis.fetch = ((_: unknown, init?: RequestInit) => answer(init?.signal)) as typeof fetch;
+}
+
+test("a glue that does not load is the error, and the wasm download stops", async () => {
+  let stopped = false;
+  fetching((signal) => new Promise((_, reject) => {
+    signal!.addEventListener("abort", () => {
+      stopped = true;
+      reject(signal!.reason);
+    });
+  }));
+  await expect(rexcWebReady({ glueUrl: glue("broken.js", "throw new Error('broken glue')") })).rejects.toThrow("broken glue");
+  expect(stopped).toBe(true);
+});
+
+test("a wasm file that is not there is named with its status", async () => {
+  fetching(async () => new Response("", { status: 404 }));
+  const glueUrl = glue("fine.js", "export default async () => {}");
+  await expect(rexcWebReady({ glueUrl, wasmUrl: "/app_bg.wasm" })).rejects.toThrow("failed to fetch /app_bg.wasm: 404");
+});
+
+test("the wasm download starts before the glue has loaded", async () => {
+  let started!: () => void;
+  // The glue finishes loading only once the wasm file was asked for: one after the other, it would never finish.
+  (globalThis as { wasmAskedFor?: Promise<void> }).wasmAskedFor = new Promise((resolve) => (started = resolve));
+  fetching(async () => {
+    started();
+    return new Response("");
+  });
+  const source = "await globalThis.wasmAskedFor; export default async () => {}; export const rexc_web_invoke = () => 'called';";
+  await rexcWebReady({ glueUrl: glue("waits.js", source) });
+  expect(rexcWebInvoke("Any", "member")).toBe("called");
+  rmSync(dir, { recursive: true });
+});
 
 test("a bound member is looked up once for each wasm module", async () => {
   const add = rexcWebBind("Math", "add");
