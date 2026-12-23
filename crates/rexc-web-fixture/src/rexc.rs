@@ -234,6 +234,26 @@ impl WebRust {
         let _ = open;
     }
 
+    /// As `pass_closure_to_platform`, with a closure that borrows its arguments.
+    pub fn pass_borrowing_closure_to_platform(bytes: &[u8], name: &str) -> i32 {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let visit = rexc::Closure::borrowing(|bytes: &[u8], name: &str| {
+                bytes.iter().map(|byte| i32::from(*byte)).sum::<i32>() + name.len() as i32
+            });
+            assert_eq!(
+                visit.call((bytes, name)).expect("call"),
+                WebFixture::get().visit_blob(bytes, name, &visit).expect("visit_blob")
+            );
+            WebFixture::get().visit_blob(bytes, name, &visit).expect("visit_blob")
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (bytes, name);
+            0
+        }
+    }
+
     /// The web platform calls a Rust closure of two arguments, then one whose only argument is a list.
     pub fn pass_wide_closures_to_platform(values: Vec<i32>) -> i32 {
         #[cfg(target_arch = "wasm32")]
@@ -298,6 +318,7 @@ pub trait WebFixture {
     async fn echo_owner(&self, owner: &OwnerUsageRow) -> OwnerUsageRow;
     async fn echo_delayed(&self, text: &str) -> String;
     fn run_callback(&self, f: &rexc::Closure<(i32,), i32>) -> i32;
+    fn visit_blob(&self, bytes: &[u8], name: &str, visit: &rexc::Closure<(&[u8], &str), i32>) -> i32;
     fn run_wide_callbacks(
         &self,
         values: &[i32],

@@ -123,6 +123,18 @@ pub fn closure_report(host: &Host) -> String {
     });
     let _ = writeln!(out, "spread: {}", show(rexc.spread(&join)));
 
+    // 7b. Borrowed arguments: in the thread's buffer, which the call back into Kotlin reuses, and in one of their own when
+    // they are larger; a name that crosses as ASCII and one that crosses as UTF-16.
+    for (size, name) in [(0, ""), (1_000, "small"), (200_000, "\u{1F980} crab"), (300_000, "large")] {
+        let bytes: Vec<u8> = (0..size).map(|index| index as u8).collect();
+        let (inner, expected) = (rexc.clone(), bytes.clone());
+        let visit = Closure::try_borrowing_in(host, move |bytes: &[u8], label: &str, index: i32| {
+            let greeting = inner.greet(&"x".repeat(size))?;
+            Ok(i32::from(greeting.len() > size && bytes == expected && label == name) * (index + 1))
+        });
+        let _ = writeln!(out, "visitBlob {size}: {}", show(rexc.visit_blob(&bytes, name, 3, &visit)));
+    }
+
     // 7c. Primitive `fun interface`s: the same closures, called by Kotlin with nothing boxed (the slot path).
     let actions = Arc::new(AtomicUsize::new(0));
     let counted = actions.clone();

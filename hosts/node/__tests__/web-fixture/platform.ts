@@ -42,6 +42,9 @@ export const WebFixturePlatform: Record<
     runCallback(id: unknown) {
       return rexcWebCallClosure(id as number, [2]) as number;
     },
+    visitBlob(bytes: unknown, name: unknown, id: unknown) {
+      return rexcWebCallClosure(id as number, [bytes, name]) as number;
+    },
     runWideCallbacks(values: unknown, scale: unknown, total: unknown) {
       const scaled = rexcWebCallClosure(scale as number, [10, 4]) as number;
       return scaled + (rexcWebCallClosure(total as number, [values]) as number);

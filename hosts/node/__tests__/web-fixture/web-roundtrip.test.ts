@@ -55,6 +55,8 @@ describe("rexc web wasm", () => {
       const id = rexcWebRetainClosure((list) => sum(list as number[]));
       expect(WebRust.callListClosure(id, values)).toBe(total);
     }
+    expect(WebRust.passBorrowingClosureToPlatform(new Uint8Array([1, 2, 250]), "né")).toBe(256);
+    expect(WebFixture.visitBlob(new Uint8Array([7]), "ab", (bytes, name) => bytes[0]! + name.length)).toBe(9);
     expect(rexcWebRustSyncClosureTableSize()).toBe(rustSyncBefore);
     expect(rexcWebClosureTableSize()).toBe(jsBeforeRustClosure);
     WebFixture.caption = "set-on-web";

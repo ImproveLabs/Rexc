@@ -278,6 +278,7 @@ pub trait RexcTest {
     fn spread(&self, join: &rexc::Closure<(i32, i64, f64, bool, String, f32, Vec<i32>, Point), String>) -> String;
     fn map_target(&self, target: &Target, transform: &rexc::Closure<(Target,), Target>) -> Target;
     fn map_bytes(&self, bytes: &[u8], transform: &rexc::Closure<(Vec<u8>,), Vec<u8>>) -> Vec<u8>;
+    fn visit_blob(&self, bytes: &[u8], name: &str, times: i32, visit: &rexc::Closure<(&[u8], &str, i32), i32>) -> i32;
     fn fail_now(&self, code: &str) -> i32;
     fn fail_plain(&self, message: &str) -> i32;
     #[rexc(kotlin = "rexc.test.Token")]

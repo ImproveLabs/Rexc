@@ -894,6 +894,38 @@
         },
         {
           "async": false,
+          "fingerprint": "40bef58b99f4293f",
+          "javascriptName": "visitBlob",
+          "js": false,
+          "kind": "function",
+          "name": "visit_blob",
+          "parameters": [
+            {
+              "name": "bytes",
+              "swiftType": "Data"
+            },
+            {
+              "name": "name",
+              "swiftType": "String"
+            },
+            {
+              "name": "times",
+              "swiftType": "Int32"
+            },
+            {
+              "name": "visit",
+              "swiftType": "@escaping @Sendable (Data, String, Int32) throws -> Int32"
+            }
+          ],
+          "platforms": [
+            "apple"
+          ],
+          "rs": false,
+          "swiftReturnType": "Int32",
+          "text": "(bytes,string,i32,fn(bytes,string,i32)->i32)->i32"
+        },
+        {
+          "async": false,
           "fingerprint": "7eb2ebbd19ba1d9e",
           "javascriptName": "sumKnown",
           "js": false,

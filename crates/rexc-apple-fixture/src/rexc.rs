@@ -149,6 +149,7 @@ pub trait Callbacks {
     async fn map_async(&self, text: &str, transform: &rexc::AsyncClosure<(String,), String>) -> String;
     fn spread(&self, join: &rexc::Closure<(i32, i64, f64, bool, String, f32, Vec<i32>, Vec<u8>), String>) -> String;
     fn mix(&self, times: i64, f: &rexc::Closure<(i32, i64, f32, f64, bool), f64>) -> f64;
+    fn visit_blob(&self, bytes: &[u8], name: &str, times: i32, visit: &rexc::Closure<(&[u8], &str, i32), i32>) -> i32;
     fn sum_known(&self, times: i64, f: &rexc::Closure<(i64,), Option<f64>>) -> f64;
     fn twice(&self, value: i64) -> i64;
     #[rexc(installed)]

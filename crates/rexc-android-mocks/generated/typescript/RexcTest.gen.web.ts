@@ -138,6 +138,12 @@ export const RexcTest: RexcTestModule & { name: string } = {
     } finally {
       rexcWebReleaseClosure(__rexc_c1);
     } },
+  visitBlob(bytes: Uint8Array, name: string, times: number, visit: (arg0: Uint8Array, arg1: string, arg2: number) => number) { const __rexc_c3 = rexcWebRetainClosure((__args) => visit(...(__args as Parameters<typeof visit>)));
+    try {
+      const __out = rexcWebInvoke("RexcTest", "visitBlob", bytes, name, times, __rexc_c3); return (__out as number);
+    } finally {
+      rexcWebReleaseClosure(__rexc_c3);
+    } },
   failNow(code: string) { const __out = rexcWebInvoke("RexcTest", "failNow", code); return (__out as number); },
   failPlain(message: string) { const __out = rexcWebInvoke("RexcTest", "failPlain", message); return (__out as number); },
   makeToken(name: string) { const __out = rexcWebInvoke("RexcTest", "makeToken", name); return (() => { throw Object.assign(new Error("unsupported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); })(); },

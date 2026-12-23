@@ -12,6 +12,7 @@
 //! until Kotlin drops the last lambda, collected by the garbage collector. Either way the boxed Rust
 //! closure is dropped exactly once, when nothing can call it any more.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::{c_void, CString};
 use std::marker::PhantomData;
@@ -22,12 +23,12 @@ use std::task::{Context as TaskContext, Poll, Wake, Waker};
 
 use super::sys::{rexc_api, rexc_closure, rexc_error, REXC_PENDING};
 use super::Host;
-use crate::closure::{AsyncCallable, BoxFuture, Callable};
+use crate::closure::{AsyncCallable, BorrowingCallable, BoxFuture, Callable, ClosureArgs};
 use crate::codec::{Encode, Reader, Writer};
 use crate::{Args, Error, ErrorKind, Result};
 
 /// A Rust closure for a parameter of Kotlin type `(A...) -> R`. See the module docs for its lifetime.
-pub struct Closure<A, R> {
+pub struct Closure<A: ClosureArgs, R> {
     /// The closure librexc-core holds for Kotlin; `None` for one that only Rust calls (a mock build's).
     native: Option<Native>,
     body: Arc<dyn SyncBodyTrait<A, R>>,
@@ -40,8 +41,8 @@ struct Native {
     raw: *mut rexc_closure,
 }
 
-unsafe impl<A, R> Send for Closure<A, R> {}
-unsafe impl<A, R> Sync for Closure<A, R> {}
+unsafe impl<A: ClosureArgs, R> Send for Closure<A, R> {}
+unsafe impl<A: ClosureArgs, R> Sync for Closure<A, R> {}
 
 /// A closure body, shared directly by its Rust owner and librexc-core, and whether the owner revoked it.
 struct Body<F> {
@@ -72,15 +73,17 @@ impl<F> Body<F> {
     }
 }
 
-trait SyncBodyTrait<A, R>: Send + Sync {
-    fn call(&self, args: A) -> Result<R>;
+trait SyncBodyTrait<A: ClosureArgs, R>: Send + Sync {
+    fn call(&self, args: A::Given<'_>) -> Result<R>;
     fn revoke(&self);
     fn is_revoked(&self) -> bool;
 }
 
-impl<A: Args, R: Encode + 'static, F: Fn(A) -> Result<R> + Send + Sync + 'static> SyncBodyTrait<A, R> for Body<F> {
+impl<A: ClosureArgs, R: Encode + 'static, F: for<'a> Fn(A::Given<'a>) -> Result<R> + Send + Sync + 'static>
+    SyncBodyTrait<A, R> for Body<F>
+{
     #[inline]
-    fn call(&self, args: A) -> Result<R> {
+    fn call(&self, args: A::Given<'_>) -> Result<R> {
         (self.live()?)(args)
     }
 
@@ -112,7 +115,21 @@ unsafe extern "C" fn drop_body<F>(ctx: *mut c_void) {
     }));
 }
 
-impl<A: Args, R: Encode + 'static> Closure<A, R> {
+/// Runs `body` on a copy of `bytes` in memory that this thread keeps.
+fn with_copy<T>(bytes: &[u8], body: impl FnOnce(&[u8]) -> T) -> T {
+    thread_local! {
+        static COPY: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
+    }
+    // A call inside this one finds it empty, and copies into memory of its own.
+    let mut copy = COPY.take();
+    copy.clear();
+    copy.extend_from_slice(bytes);
+    let result = body(&copy);
+    COPY.set(copy);
+    result
+}
+
+impl<A: ClosureArgs, R: Encode + 'static> Closure<A, R> {
     /// A closure from a Rust function of the closure's arguments that can't fail, on the process's host
     /// (`rexc::android::init`). Panics when there is no host yet: use [`Closure::new_in`] with one. With `rexc`'s
     /// `mock` feature it needs no host: only Rust calls it ([`Closure::call`]).
@@ -125,6 +142,26 @@ impl<A: Args, R: Encode + 'static> Closure<A, R> {
         Self::from_fn(move |args| function.call_with(args))
     }
 
+    /// As [`Closure::new`], from a function that borrows the arguments the declaration borrows (`&[u8]`, `&str`): they
+    /// are valid for the call and are not copied out of the memory they came in, but for one copy of what crosses on the
+    /// thread's buffer, which a call back into Kotlin reuses.
+    pub fn borrowing<F: BorrowingCallable<A, R>>(function: F) -> Self {
+        Self::from_fn(move |args| Ok(function.call_borrowing(args)))
+    }
+
+    /// As [`Closure::borrowing`], from a function that can fail.
+    pub fn try_borrowing<F: BorrowingCallable<A, Result<R>>>(function: F) -> Self {
+        Self::from_fn(move |args| function.call_borrowing(args))
+    }
+
+    pub fn borrowing_in<F: BorrowingCallable<A, R>>(host: &Host, function: F) -> Self {
+        Self::make(host, move |args| Ok(function.call_borrowing(args)))
+    }
+
+    pub fn try_borrowing_in<F: BorrowingCallable<A, Result<R>>>(host: &Host, function: F) -> Self {
+        Self::make(host, move |args| function.call_borrowing(args))
+    }
+
     pub fn new_in<F: Callable<A, R>>(host: &Host, function: F) -> Self {
         Self::make(host, move |args| Ok(function.call_with(args)))
     }
@@ -134,31 +171,34 @@ impl<A: Args, R: Encode + 'static> Closure<A, R> {
     }
 
     #[cfg(not(feature = "mock"))]
-    fn from_fn<F: Fn(A) -> Result<R> + Send + Sync + 'static>(function: F) -> Self {
+    fn from_fn<F: for<'a> Fn(A::Given<'a>) -> Result<R> + Send + Sync + 'static>(function: F) -> Self {
         Self::make(&super::host().unwrap_or_else(|error| panic!("{error}")), function)
     }
 
     /// With `mock`, the generated API calls mocks, never Kotlin: the closure stays in Rust.
     #[cfg(feature = "mock")]
-    fn from_fn<F: Fn(A) -> Result<R> + Send + Sync + 'static>(function: F) -> Self {
+    fn from_fn<F: for<'a> Fn(A::Given<'a>) -> Result<R> + Send + Sync + 'static>(function: F) -> Self {
         Closure { native: None, body: Body::new(None, function), _types: PhantomData }
     }
 
     /// Calls the closure from Rust, as Kotlin would (a mock module calls the closures it is given so): its result,
     /// or `ERR_REXC_CLOSURE_DROPPED` once it was revoked.
     #[inline]
-    pub fn call(&self, arguments: A) -> Result<R> {
+    pub fn call(&self, arguments: A::Given<'_>) -> Result<R> {
         self.body.call(arguments)
     }
 
-    fn make<F: Fn(A) -> Result<R> + Send + Sync + 'static>(host: &Host, function: F) -> Self {
+    fn make<F: for<'a> Fn(A::Given<'a>) -> Result<R> + Send + Sync + 'static>(host: &Host, function: F) -> Self {
         let body = Body::new(Some(host.api), function);
         let native = Self::register(host, body.clone());
         Closure { native: Some(native), body, _types: PhantomData }
     }
 
-    fn register<F: Fn(A) -> Result<R> + Send + Sync + 'static>(host: &Host, body: Arc<Body<F>>) -> Native {
-        unsafe extern "C" fn call<A: Args, R: Encode, F: Fn(A) -> Result<R> + Send + Sync>(
+    fn register<F: for<'a> Fn(A::Given<'a>) -> Result<R> + Send + Sync + 'static>(
+        host: &Host,
+        body: Arc<Body<F>>,
+    ) -> Native {
+        unsafe extern "C" fn call<A: ClosureArgs, R: Encode, F: for<'a> Fn(A::Given<'a>) -> Result<R> + Send + Sync>(
             ctx: *mut c_void,
             data: *const u8,
             len: usize,
@@ -167,13 +207,15 @@ impl<A: Args, R: Encode + 'static> Closure<A, R> {
             let body = &*(ctx as *const Body<F>);
             let api = body.api.unwrap_unchecked();
             let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<R> {
-                // Decoded into owned values before the closure runs: it may call back into Kotlin,
-                // which reuses this buffer.
-                let args = {
-                    let bytes = if len == 0 { &[][..] } else { std::slice::from_raw_parts(data, len) };
-                    A::decode_args(&mut Reader::new(bytes))?
-                };
-                (body.live()?)(args)
+                let bytes = if len == 0 { &[][..] } else { std::slice::from_raw_parts(data, len) };
+                let run = |bytes: &[u8]| A::decode_with(&mut Reader::new(bytes), |args| (body.live()?)(args))?;
+                // The closure may call back into Kotlin, which reuses the thread's buffer: owned arguments are out of it
+                // by then, and borrowed ones need a copy. Arguments too large for it came in memory of their own.
+                if A::BORROWS && std::ptr::eq(data, (api.buffer)(&mut 0)) {
+                    with_copy(bytes, run)
+                } else {
+                    run(bytes)
+                }
             }));
             let failure = match outcome {
                 Ok(Ok(result)) => {
@@ -193,7 +235,11 @@ impl<A: Args, R: Encode + 'static> Closure<A, R> {
         }
         /// The primitive path: a Kotlin lambda of a `fun interface` whose types are all JVM primitives calls this, with
         /// its arguments in slots and nothing on the buffer (rexc_android.h, rexc_closure_slots_fn).
-        unsafe extern "C" fn call_slots<A: Args, R: Encode, F: Fn(A) -> Result<R> + Send + Sync>(
+        unsafe extern "C" fn call_slots<
+            A: ClosureArgs,
+            R: Encode,
+            F: for<'a> Fn(A::Given<'a>) -> Result<R> + Send + Sync,
+        >(
             ctx: *mut c_void,
             slots: *const i64,
             out: *mut i64,
@@ -203,8 +249,8 @@ impl<A: Args, R: Encode + 'static> Closure<A, R> {
             let api = body.api.unwrap_unchecked();
             let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<i64> {
                 let slots = &*(slots as *const [i64; crate::MAX_CLOSURE_ARGUMENTS]);
-                let args = A::from_slots(slots).ok_or_else(not_primitive)?;
-                (body.live()?)(args)?.to_slot().ok_or_else(not_primitive)
+                let result = A::slots_with(slots, |args| (body.live()?)(args)).ok_or_else(not_primitive)??;
+                result.to_slot().ok_or_else(not_primitive)
             }));
             let failure = match outcome {
                 Ok(Ok(slot)) => {
@@ -225,7 +271,7 @@ impl<A: Args, R: Encode + 'static> Closure<A, R> {
     }
 }
 
-impl<A, R> Closure<A, R> {
+impl<A: ClosureArgs, R> Closure<A, R> {
     /// Leaves the closure to Kotlin: it stays callable until Kotlin drops the last lambda made from
     /// it, then it is dropped (on the thread that let go last, such as the collector's).
     /// In a `mock` build, where Kotlin holds nothing, it stays callable for every [`HeldClosure`] a mock keeps.
@@ -261,15 +307,15 @@ impl<A, R> Closure<A, R> {
 /// stays callable until the last holder lets go: dropping every `HeldClosure` (and every lambda Kotlin
 /// holds) drops the Rust function, as the collector freeing the last lambda does. Each clone is one more
 /// holder.
-pub struct HeldClosure<A, R> {
+pub struct HeldClosure<A: ClosureArgs, R> {
     body: Arc<dyn SyncBodyTrait<A, R>>,
 }
 
-impl<A, R> HeldClosure<A, R> {
+impl<A: ClosureArgs, R> HeldClosure<A, R> {
     /// Calls the closure with its arguments as a tuple, on this thread: its result, or
     /// `ERR_REXC_CLOSURE_DROPPED` once its owner dropped or revoked it.
     #[inline]
-    pub fn call(&self, arguments: A) -> Result<R> {
+    pub fn call(&self, arguments: A::Given<'_>) -> Result<R> {
         self.body.call(arguments)
     }
 
@@ -280,13 +326,13 @@ impl<A, R> HeldClosure<A, R> {
     }
 }
 
-impl<A, R> Clone for HeldClosure<A, R> {
+impl<A: ClosureArgs, R> Clone for HeldClosure<A, R> {
     fn clone(&self) -> Self {
         HeldClosure { body: self.body.clone() }
     }
 }
 
-impl<A, R> Drop for Closure<A, R> {
+impl<A: ClosureArgs, R> Drop for Closure<A, R> {
     fn drop(&mut self) {
         self.revoke();
         if let Some(native) = self.native {
@@ -301,7 +347,7 @@ pub trait ClosureArg {
     fn raw_closure(&self) -> *mut c_void;
 }
 
-impl<A, R> ClosureArg for Closure<A, R> {
+impl<A: ClosureArgs, R> ClosureArg for Closure<A, R> {
     #[inline]
     fn raw_closure(&self) -> *mut c_void {
         self.native.map_or(std::ptr::null_mut(), |native| native.raw as *mut c_void)

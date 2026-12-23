@@ -180,6 +180,9 @@ abstract class RexcTestSpec : Module() {
   @Rexc @RexcPin(fingerprint = "f5dae356ee1c3b39", shape = "(Bf)B")
   abstract fun mapBytes(bytes: ByteArray, transform: RexcCallback_ByteArray_To_ByteArray_2cfb3f499524da99): ByteArray
 
+  @Rexc @RexcPin(fingerprint = "40bef58b99f4293f", shape = "(BSIf)I")
+  abstract fun visitBlob(bytes: ByteArray, name: String, times: Int, visit: RexcCallback_ByteArray_String_Int_To_Int_963b1b97e23f5344): Int
+
   @Rexc @RexcPin(fingerprint = "eff7853ee6a2b5e0", shape = "(S)I")
   abstract fun failNow(code: String): Int
 

@@ -74,6 +74,7 @@ export type RexcTestModule = {
   spread(join: (arg0: number, arg1: number, arg2: number, arg3: boolean, arg4: string, arg5: number, arg6: number[], arg7: Point) => string): string;
   mapTarget(target: Target, transform: (arg0: Target) => Target): Target;
   mapBytes(bytes: Uint8Array, transform: (arg0: Uint8Array) => Uint8Array): Uint8Array;
+  visitBlob(bytes: Uint8Array, name: string, times: number, visit: (arg0: Uint8Array, arg1: string, arg2: number) => number): number;
   failNow(code: string): number;
   failPlain(message: string): number;
   makeToken(name: string): object;

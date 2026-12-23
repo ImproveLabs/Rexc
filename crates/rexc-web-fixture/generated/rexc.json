@@ -243,6 +243,19 @@
         },
         {
           "async": false,
+          "fingerprint": "ecf4dd56a570f35b",
+          "javascriptName": "visitBlob",
+          "js": false,
+          "kind": "function",
+          "name": "visit_blob",
+          "platforms": [
+            "web"
+          ],
+          "rs": false,
+          "text": "(bytes,string,fn(bytes,string)->i32)->i32"
+        },
+        {
+          "async": false,
           "fingerprint": "98c069e054b7cae7",
           "javascriptName": "runWideCallbacks",
           "js": false,
@@ -291,7 +304,7 @@
       "web": "WebFixturePlatform"
     },
     {
-      "fingerprint": "903c298015488c59",
+      "fingerprint": "321bf1254127477a",
       "implementation": "rust",
       "javascriptName": "WebRust",
       "js": false,
@@ -939,6 +952,34 @@
           "rs": false,
           "text": "setClosureGate(open:bool)->()",
           "typescriptReturnType": "void"
+        },
+        {
+          "arity": 2,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "ec9d0a020c2218f8",
+          "javascriptName": "passBorrowingClosureToPlatform",
+          "js": false,
+          "kind": "function",
+          "minArity": 2,
+          "name": "pass_borrowing_closure_to_platform",
+          "parameters": [
+            {
+              "name": "bytes",
+              "typescriptType": "Uint8Array"
+            },
+            {
+              "name": "name",
+              "typescriptType": "string"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "passBorrowingClosureToPlatform(bytes:bytes,name:string)->i32",
+          "typescriptReturnType": "number"
         },
         {
           "arity": 1,

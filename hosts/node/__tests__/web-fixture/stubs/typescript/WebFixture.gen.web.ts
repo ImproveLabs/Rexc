@@ -31,6 +31,12 @@ export const WebFixture: WebFixtureModule & { name: string } = {
     } finally {
       rexcWebReleaseClosure(__rexc_c0);
     } },
+  visitBlob(bytes: Uint8Array, name: string, visit: (arg0: Uint8Array, arg1: string) => number) { const __rexc_c2 = rexcWebRetainClosure((__args) => visit(...(__args as Parameters<typeof visit>)));
+    try {
+      const __out = rexcWebInvoke("WebFixture", "visitBlob", bytes, name, __rexc_c2); return (__out as number);
+    } finally {
+      rexcWebReleaseClosure(__rexc_c2);
+    } },
   runWideCallbacks(values: number[], scale: (arg0: number, arg1: number) => number, total: (arg0: number[]) => number) { const __rexc_c1 = rexcWebRetainClosure((__args) => scale(...(__args as Parameters<typeof scale>)));
     const __rexc_c2 = rexcWebRetainClosure((__arg) => total(__arg as Parameters<typeof total>[0]));
     try {

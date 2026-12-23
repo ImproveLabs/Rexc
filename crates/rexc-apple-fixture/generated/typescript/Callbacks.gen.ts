@@ -20,6 +20,7 @@ export type CallbacksModule = {
   spread(join: (arg0: number, arg1: number, arg2: number, arg3: boolean, arg4: string, arg5: number, arg6: number[], arg7: Uint8Array) => string): string;
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
   mix(times: number, f: (arg0: number, arg1: number, arg2: number, arg3: number, arg4: boolean) => number): number;
+  visitBlob(bytes: Uint8Array, name: string, times: number, visit: (arg0: Uint8Array, arg1: string, arg2: number) => number): number;
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
   sumKnown(times: number, f: (arg0: number) => number | null): number;
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */

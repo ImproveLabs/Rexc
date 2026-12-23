@@ -450,6 +450,10 @@ async fn transform(&self, text: &str, with: &rexc::AsyncClosure<(String,), Strin
   JavaScript a function. Until S7, Android takes the slot path only for signatures of `Int`, `Long`, `Float`,
   `Double` and `Boolean` (results also `Unit`); any other generated interface wraps the lambda its method's types
   describe, which boxes as today's lambda parameters do.
+- An argument of a `Closure` may borrow: `&[u8]` and `&str` cross as `Vec<u8>` and `String` do, and the Rust function
+  (`Closure::borrowing`) reads them for the length of the call. The macro writes them `rexc::Borrowed<[u8]>` and
+  `rexc::Borrowed<str>` in the closure's Rust type, which has no lifetime to give a reference. An `AsyncClosure`'s
+  arguments are owned.
 - Swift needs no generated type: a closure parameter is a Swift closure type, `@escaping @Sendable` unless scoped
   (below), returning through `throws`.
 - **Scoped closures** (stage S7): `&rexc::ScopedClosure<(A, …), R>` declares that the platform calls the closure only

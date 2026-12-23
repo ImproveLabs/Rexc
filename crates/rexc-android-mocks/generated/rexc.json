@@ -1491,6 +1491,19 @@
         },
         {
           "async": false,
+          "fingerprint": "40bef58b99f4293f",
+          "javascriptName": "visitBlob",
+          "js": false,
+          "kind": "function",
+          "name": "visit_blob",
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "(bytes,string,i32,fn(bytes,string,i32)->i32)->i32"
+        },
+        {
+          "async": false,
           "fingerprint": "eff7853ee6a2b5e0",
           "javascriptName": "failNow",
           "js": false,

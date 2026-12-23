@@ -313,6 +313,13 @@ class RexcTestModule : RexcTestSpec() {
 
   override fun mapTarget(target: Target, transform: RexcCallback_Target_To_Target_03c0f92f02b6478d): Target = transform(target)
 
+  /** The sum of what [visit] returns, called `times` times: Rust borrows the bytes and the name for each call. */
+  override fun visitBlob(bytes: ByteArray, name: String, times: Int, visit: RexcCallback_ByteArray_String_Int_To_Int_963b1b97e23f5344): Int {
+    var sum = 0
+    for (index in 0 until times) sum += visit(bytes, name, index)
+    return sum
+  }
+
   override fun mapBytes(bytes: ByteArray, transform: RexcCallback_ByteArray_To_ByteArray_2cfb3f499524da99): ByteArray = transform(bytes)
 
   override fun failNow(code: String): Int = throw RexcTestError(code, "failed now with $code")

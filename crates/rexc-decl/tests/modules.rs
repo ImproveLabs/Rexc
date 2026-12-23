@@ -113,6 +113,8 @@ fn every_declared_type_has_its_text_and_transport() {
         ("&rexc::RexcBuffer", "rexc::RexcBuffer", "(buffer)->buffer", "(X)X"),
         ("&rexc::SharedRef", "Option<rexc::SharedRef>", "(ref)->ref?", "(P)P"),
         ("&rexc::Closure<(i32,), bool>", "()", "(fn(i32)->bool)->()", "(f)V"),
+        ("&rexc::Closure<(&[u8], &str), Vec<u8>>", "()", "(fn(bytes,string)->bytes)->()", "(f)V"),
+        ("&rexc::Closure<(Vec<u8>, String), Vec<u8>>", "()", "(fn(bytes,string)->bytes)->()", "(f)V"),
         ("&rexc::AsyncClosure<(String,), String>", "()", "(async fn(string)->string)->()", "(f)V"),
     ];
     for (parameter, result, text, shape) in rows {
@@ -156,6 +158,11 @@ fn every_code_is_raised_at_the_declaration() {
         (codes::NO_KOTLIN_WIDTH, module_error("    fn f(&self) -> u64;")),
         (codes::NO_KOTLIN_TYPE, module_error("    fn f(&self, u: rexc::Url);")),
         (codes::CLOSURE_POSITION, module_error("    fn f(&self) -> rexc::Closure<(), ()>;")),
+        (codes::BORROWING, module_error("    fn f(&self, c: &rexc::Closure<(&[i32],), ()>);")),
+        (codes::BORROWING, module_error("    fn f(&self, c: &rexc::Closure<(&mut [u8],), ()>);")),
+        (codes::BORROWING, module_error("    fn f(&self, c: &rexc::Closure<(Option<&str>,), ()>);")),
+        (codes::BORROWING, module_error("    fn f(&self, c: &rexc::Closure<(i32,), &str>);")),
+        (codes::BORROWING, module_error("    fn f(&self, c: &rexc::AsyncClosure<(&[u8],), ()>);")),
         (codes::CLOSURE_POSITION, module_error("    fn f(&self, c: Option<&rexc::Closure<(), ()>>);")),
         (
             codes::CLOSURE_POSITION,

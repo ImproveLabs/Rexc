@@ -56,6 +56,8 @@ class ClosureTest {
     assertEquals("[Point { x: 10.0, y: 10.0 }, Point { x: 20.0, y: 30.0 }]", line("mapPoints:"))
     assertEquals("2 [\"0:a\", \"1:b\"]", line("each:"))
     assertEquals("\"1 2 3.5 true five 6.5 [7] (8, 9)\"", line("spread:"))
+    // Borrowed bytes and text stay as Kotlin wrote them while the closure calls back into Kotlin.
+    for (size in listOf(0, 1_000, 200_000, 300_000)) assertEquals("6", line("visitBlob $size:"))
     assertEquals("true", line("detached pressKey(9):"))
     // Primitive `fun interface`s: every kind through its slot, a negative zero and a NaN by their bits.
     assertEquals("\"-84 98.75 -0.5 true false\" actions=1", line("primitives:"))

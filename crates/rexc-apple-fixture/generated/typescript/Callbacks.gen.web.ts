@@ -55,6 +55,12 @@ export const Callbacks: CallbacksModule & { name: string } = {
     } finally {
       rexcWebReleaseClosure(__rexc_c1);
     } },
+  visitBlob(bytes: Uint8Array, name: string, times: number, visit: (arg0: Uint8Array, arg1: string, arg2: number) => number) { const __rexc_c3 = rexcWebRetainClosure((__args) => visit(...(__args as Parameters<typeof visit>)));
+    try {
+      const __out = rexcWebInvoke("Callbacks", "visitBlob", bytes, name, times, __rexc_c3); return (__out as number);
+    } finally {
+      rexcWebReleaseClosure(__rexc_c3);
+    } },
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
   sumKnown(times: number, f: (arg0: number) => number | null) { const __rexc_c1 = rexcWebRetainClosure((__arg) => f(__arg as Parameters<typeof f>[0]));
     try {

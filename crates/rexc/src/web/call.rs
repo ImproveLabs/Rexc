@@ -1,6 +1,6 @@
 //! Async calls, buffers, closures and subscriptions on wasm web.
 
-use crate::closure::{BoxFuture, Callable};
+use crate::closure::{BorrowingCallable, BoxFuture, Callable, ClosureArgs};
 use crate::codec::{Decode, Encode, Reader, Writer};
 use crate::{Error, ErrorKind, Result};
 use std::cell::UnsafeCell;
@@ -300,18 +300,21 @@ impl Drop for Registration {
     }
 }
 
-struct ClosureState<A, R> {
+/// The Rust function behind a closure.
+pub(crate) type Body<A, R> = Arc<dyn for<'a> Fn(<A as ClosureArgs>::Given<'a>) -> Result<R> + Send + Sync>;
+
+struct ClosureState<A: ClosureArgs, R> {
     registration: Registration,
-    body: Option<Arc<dyn Fn(A) -> Result<R> + Send + Sync>>,
+    body: Option<Body<A, R>>,
 }
 
 /// JavaScript ↔ Rust closure handle.
-pub struct Closure<A, R> {
+pub struct Closure<A: ClosureArgs, R> {
     state: Arc<ClosureState<A, R>>,
     _types: PhantomData<fn(A) -> R>,
 }
 
-impl<A, R> Closure<A, R> {
+impl<A: ClosureArgs, R> Closure<A, R> {
     pub fn from_id(id: u64) -> Self {
         Closure {
             state: Arc::new(ClosureState { registration: Registration::new(id, 0), body: None }),
@@ -320,11 +323,7 @@ impl<A, R> Closure<A, R> {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn from_js_and_rust_sync(
-        js_id: u64,
-        rust_sync_id: u64,
-        body: Arc<dyn Fn(A) -> Result<R> + Send + Sync>,
-    ) -> Self {
+    pub(crate) fn from_js_and_rust_sync(js_id: u64, rust_sync_id: u64, body: Body<A, R>) -> Self {
         Closure {
             state: Arc::new(ClosureState {
                 registration: Registration::new(js_id, rust_sync_id),
@@ -359,15 +358,15 @@ impl<A, R> Closure<A, R> {
     }
 }
 
-impl<A, R> Drop for Closure<A, R> {
+impl<A: ClosureArgs, R> Drop for Closure<A, R> {
     fn drop(&mut self) {
         self.revoke();
     }
 }
 
-fn call_sync_state<A: crate::closure::EncodeArgsJs, R: super::JsArg + 'static>(
+fn call_sync_state<A: ClosureArgs, R: super::JsArg + 'static>(
     state: &ClosureState<A, R>,
-    arguments: A,
+    arguments: A::Given<'_>,
 ) -> Result<R> {
     if state.registration.is_revoked() {
         return Err(closure_dropped());
@@ -378,7 +377,7 @@ fn call_sync_state<A: crate::closure::EncodeArgsJs, R: super::JsArg + 'static>(
     #[cfg(target_arch = "wasm32")]
     {
         let arr = js_sys::Array::new();
-        arguments.push_js(&arr)?;
+        A::push_js_given(&arguments, &arr);
         let value = super::interop::call_js_closure_sync(state.registration.js_id, arr.into())?;
         return <R as super::JsArg>::from_js(&value);
     }
@@ -386,7 +385,7 @@ fn call_sync_state<A: crate::closure::EncodeArgsJs, R: super::JsArg + 'static>(
     Err(Error::new("ERR_REXC_UNSUPPORTED_PLATFORM", "web closures need wasm32"))
 }
 
-impl<A: crate::closure::EncodeArgsJs + crate::closure::DecodeArgsJs + 'static, R: super::JsArg + 'static> Closure<A, R> {
+impl<A: ClosureArgs, R: super::JsArg + 'static> Closure<A, R> {
     #[cfg(target_arch = "wasm32")]
     pub fn new<F: Callable<A, R>>(function: F) -> Self {
         super::closures::rust_closure_new(move |arguments| Ok(function.call_with(arguments)))
@@ -396,6 +395,19 @@ impl<A: crate::closure::EncodeArgsJs + crate::closure::DecodeArgsJs + 'static, R
     #[cfg(target_arch = "wasm32")]
     pub fn try_new<F: Callable<A, Result<R>>>(function: F) -> Self {
         super::closures::rust_closure_new(move |arguments| function.call_with(arguments))
+    }
+
+    /// As [`Closure::new`], from a function that borrows the arguments the declaration borrows (`&[u8]`, `&str`).
+    /// JavaScript's values are copied into wasm's memory all the same.
+    #[cfg(target_arch = "wasm32")]
+    pub fn borrowing<F: BorrowingCallable<A, R>>(function: F) -> Self {
+        super::closures::rust_closure_new(move |arguments| Ok(function.call_borrowing(arguments)))
+    }
+
+    /// As [`Closure::borrowing`], from a function that can fail.
+    #[cfg(target_arch = "wasm32")]
+    pub fn try_borrowing<F: BorrowingCallable<A, Result<R>>>(function: F) -> Self {
+        super::closures::rust_closure_new(move |arguments| function.call_borrowing(arguments))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -408,42 +420,42 @@ impl<A: crate::closure::EncodeArgsJs + crate::closure::DecodeArgsJs + 'static, R
         panic!("web Closure::try_new needs wasm32");
     }
 
-    pub fn call(&self, arguments: A) -> Result<R> {
+    pub fn call(&self, arguments: A::Given<'_>) -> Result<R> {
         call_sync_state(&self.state, arguments)
     }
 }
 
-impl<A, R> Encode for Closure<A, R> {
+impl<A: ClosureArgs, R> Encode for Closure<A, R> {
     fn encode(&self, writer: &mut Writer) {
         let id = i32::try_from(self.state.registration.js_id).unwrap_or(i32::MAX);
         id.encode(writer);
     }
 }
 
-impl<A, R> Decode for Closure<A, R> {
+impl<A: ClosureArgs, R> Decode for Closure<A, R> {
     fn decode(reader: &mut Reader<'_>) -> Result<Self> {
         Ok(Closure::from_id(i32::decode(reader)? as u64))
     }
 }
 
-pub struct HeldClosure<A, R> {
+pub struct HeldClosure<A: ClosureArgs, R> {
     state: Arc<ClosureState<A, R>>,
     _types: PhantomData<fn(A) -> R>,
 }
 
-impl<A, R> HeldClosure<A, R> {
+impl<A: ClosureArgs, R> HeldClosure<A, R> {
     pub fn is_revoked(&self) -> bool {
         self.state.registration.is_revoked()
     }
 }
 
-impl<A: crate::closure::EncodeArgsJs, R: super::JsArg + 'static> HeldClosure<A, R> {
-    pub fn call(&self, arguments: A) -> Result<R> {
+impl<A: ClosureArgs, R: super::JsArg + 'static> HeldClosure<A, R> {
+    pub fn call(&self, arguments: A::Given<'_>) -> Result<R> {
         call_sync_state(&self.state, arguments)
     }
 }
 
-impl<A, R> Clone for HeldClosure<A, R> {
+impl<A: ClosureArgs, R> Clone for HeldClosure<A, R> {
     fn clone(&self) -> Self {
         HeldClosure { state: self.state.clone(), _types: PhantomData }
     }

@@ -4,6 +4,7 @@
 use rexc::{Closure, Error};
 use rexc_apple_fixture::Callbacks;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 /// libmalloc calls `malloc_logger`, when set, for every allocation and free in the process, Swift's and Rust's alike.
 type MallocLogger = extern "C" fn(u32, usize, usize, usize, usize, u32);
@@ -24,8 +25,10 @@ extern "C" fn count(kind: u32, _: usize, _: usize, _: usize, _: usize, _: u32) {
     }
 }
 
-/// The allocations `body` makes on this thread.
+/// The allocations `body` makes on this thread. One test counts at a time: the logger and the count are the process's.
 fn allocations(body: impl FnOnce()) -> usize {
+    static COUNTING: Mutex<()> = Mutex::new(());
+    let _counting = COUNTING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     COUNTED_THREAD.store(unsafe { pthread_self() }, Ordering::Relaxed);
     ALLOCATIONS.store(0, Ordering::Relaxed);
     unsafe { malloc_logger = Some(count) };
@@ -85,6 +88,28 @@ fn a_closure_of_primitives_allocates_nothing_per_call() {
     );
     assert!(installed_cached < 16, "{installed_cached} allocations for {CALLS} cached installed calls");
     assert!(installed_lookup < 16, "{installed_lookup} allocations for {CALLS} per-call lookup installed calls");
+}
+
+#[test]
+fn a_closure_that_borrows_its_arguments_copies_nothing_out() {
+    let callbacks = Callbacks::get();
+    let bytes: Vec<u8> = (0..100_000).map(|index| index as u8).collect();
+    let visit = |bytes: &[u8], name: &str, index: i32| (bytes.len() + name.len()) as i32 + bytes[1] as i32 + index;
+    let borrowing = Closure::borrowing(visit);
+    let owning = Closure::borrowing(move |bytes: &[u8], name: &str, index: i32| {
+        let (bytes, name) = (bytes.to_vec(), name.to_string());
+        visit(&bytes, &name, index)
+    });
+    let expected = 3 * (100_009 + 1) + 1 + 2;
+    assert_eq!(callbacks.visit_blob(&bytes, "\u{1F980} crab", 3, &borrowing).unwrap(), expected);
+    assert_eq!(callbacks.visit_blob(&bytes, "\u{1F980} crab", 3, &owning).unwrap(), expected);
+    assert_eq!(borrowing.call((&bytes, "\u{1F980} crab", 0)).unwrap(), 100_009 + 1);
+
+    let calls = 1_000;
+    let borrowed = allocations(|| assert!(callbacks.visit_blob(&bytes, "crab", calls, &borrowing).is_ok()));
+    let owned = allocations(|| assert!(callbacks.visit_blob(&bytes, "crab", calls, &owning).is_ok()));
+    println!("allocations for {calls} calls with a blob and a name: borrowed {borrowed}, owned {owned}");
+    assert!(owned >= borrowed + 2 * calls as usize, "{borrowed} allocations borrowed, {owned} owned");
 }
 
 /// The results on both sides of the room that Swift's call has for one.

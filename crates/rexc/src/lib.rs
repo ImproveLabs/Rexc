@@ -45,7 +45,9 @@ pub mod wire;
 pub use activity::{on_activity, ActivityChange, ActivityId};
 pub use backend::BACKEND;
 pub use bound::Bound;
-pub use closure::{Args, AsyncCallable, BoxFuture, Callable, MAX_CLOSURE_ARGUMENTS};
+pub use closure::{
+    Args, AsyncCallable, Borrowed, BorrowingCallable, BoxFuture, Callable, ClosureArgs, MAX_CLOSURE_ARGUMENTS,
+};
 pub use codec::{decode_all, Date, Decode, Encode, Reader, Url, Writer};
 pub(crate) use error::panic_message;
 pub use error::{Error, ErrorKind, Result};

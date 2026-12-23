@@ -377,14 +377,14 @@ impl IntoJsArg for [u8] {
 }
 
 #[cfg(target_arch = "wasm32")]
-impl<A, R> IntoJsArg for super::Closure<A, R> {
+impl<A: crate::closure::ClosureArgs, R> IntoJsArg for super::Closure<A, R> {
     fn into_js_arg(&self) -> JsValue {
         write_i32(self.js_id())
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-impl<A, R> IntoJsArg for &super::Closure<A, R> {
+impl<A: crate::closure::ClosureArgs, R> IntoJsArg for &super::Closure<A, R> {
     fn into_js_arg(&self) -> JsValue {
         write_i32(self.js_id())
     }

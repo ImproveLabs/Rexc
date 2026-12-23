@@ -27,6 +27,11 @@ fun interface RexcCallback_ByteArray_To_ByteArray_2cfb3f499524da99 {
 }
 
 /** A closure Rust passes. Rexc calls it on the thread that invokes it. */
+fun interface RexcCallback_ByteArray_String_Int_To_Int_963b1b97e23f5344 {
+  operator fun invoke(arg0: ByteArray, arg1: String, arg2: Int): Int
+}
+
+/** A closure Rust passes. Rexc calls it on the thread that invokes it. */
 fun interface RexcCallback_Change_To_Change_248cf5c3699dc6ab {
   operator fun invoke(arg0: Change): Change
 }

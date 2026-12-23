@@ -22,6 +22,7 @@ export type WebFixtureModule = {
   echoOwner(owner: OwnerUsageRow): Promise<OwnerUsageRow>;
   echoDelayed(text: string): Promise<string>;
   runCallback(f: (arg0: number) => number): number;
+  visitBlob(bytes: Uint8Array, name: string, visit: (arg0: Uint8Array, arg1: string) => number): number;
   runWideCallbacks(values: number[], scale: (arg0: number, arg1: number) => number, total: (arg0: number[]) => number): number;
   touchBuffer(buffer: object): number;
   /** Listens to one of `WebFixtureEvents`, until `remove()`. */

@@ -8,7 +8,7 @@ import RexcNodeAPI
 @RexcSpec(
   name: "Callbacks",
   implementation: Callbacks.self,
-  fingerprints: ["map": "f2b0353e0bfea511", "adjust": "7890d7470f3dd996", "count": "fdce863c4eba26c7", "store": "d6daed07656f6364", "callStored": "2123e67055ed68cf", "releaseStored": "cbb5c99de7cd13d6", "iterate": "9e01d2eba267fc3a", "mapAsync": "07ff779e4323644d", "spread": "66a546421eda64ab", "mix": "d6b74bc10b1e9f98", "sumKnown": "7eb2ebbd19ba1d9e", "twice": "cef6210f15ef4535", "installProfiles": "4855b948515d048c", "installStepper": "a8431dc78a3d345a", "installAsyncHook": "58bbc7176d0d3870", "hasProfiles": "1dc38455397a9071", "createProfile": "eff7eb6c1ba96483", "releaseProfile": "321f7c4288706a27", "hasStepper": "1dc38455397a9071", "stepInstalled": "cef6210f15ef4535", "iterateInstalled": "72fa60253074a7b8", "iterateInstalledLookup": "72fa60253074a7b8", "runAsyncHook": "a3080d65aa0dd447"],
+  fingerprints: ["map": "f2b0353e0bfea511", "adjust": "7890d7470f3dd996", "count": "fdce863c4eba26c7", "store": "d6daed07656f6364", "callStored": "2123e67055ed68cf", "releaseStored": "cbb5c99de7cd13d6", "iterate": "9e01d2eba267fc3a", "mapAsync": "07ff779e4323644d", "spread": "66a546421eda64ab", "mix": "d6b74bc10b1e9f98", "visitBlob": "40bef58b99f4293f", "sumKnown": "7eb2ebbd19ba1d9e", "twice": "cef6210f15ef4535", "installProfiles": "4855b948515d048c", "installStepper": "a8431dc78a3d345a", "installAsyncHook": "58bbc7176d0d3870", "hasProfiles": "1dc38455397a9071", "createProfile": "eff7eb6c1ba96483", "releaseProfile": "321f7c4288706a27", "hasStepper": "1dc38455397a9071", "stepInstalled": "cef6210f15ef4535", "iterateInstalled": "72fa60253074a7b8", "iterateInstalledLookup": "72fa60253074a7b8", "runAsyncHook": "a3080d65aa0dd447"],
   events: [],
   observed: [],
   installed: ["profiles", "stepper", "asyncHook"],
@@ -26,6 +26,7 @@ nonisolated public protocol CallbacksSpec: RexcModuleSpec {
   func mapAsync(text: String, transform: @escaping @Sendable (String) async throws -> String) async throws -> String
   func spread(join: @escaping @Sendable (Int32, Int, Double, Bool, String, Float, [Int32], Data) throws -> String) throws -> String
   func mix(times: Int, f: @escaping @Sendable (Int32, Int, Float, Double, Bool) throws -> Double) throws -> Double
+  func visitBlob(bytes: Data, name: String, times: Int32, visit: @escaping @Sendable (Data, String, Int32) throws -> Int32) throws -> Int32
   func sumKnown(times: Int, f: @escaping @Sendable (Int) throws -> Double?) throws -> Double
   func twice(value: Int) throws -> Int
   var profiles: CallbacksProfiles { get throws }

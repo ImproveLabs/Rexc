@@ -37,6 +37,8 @@ export type WebRustModule = {
   liveClosures(): number;
   /** Whether the futures of kept async closures finish or wait. */
   setClosureGate(open: boolean): void;
+  /** As `pass_closure_to_platform`, with a closure that borrows its arguments. */
+  passBorrowingClosureToPlatform(bytes: Uint8Array, name: string): number;
   /** The web platform calls a Rust closure of two arguments, then one whose only argument is a list. */
   passWideClosuresToPlatform(values: number[]): number;
   /** Rust calls the JavaScript closure the web host keeps as `id` with a list. */
@@ -48,9 +50,9 @@ export type WebRustModule = {
 /** The app's functions, looked up at the first use of one. They then replace the getters below. */
 const load = (): WebRustModule => {
   const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown> & { __rexcExpect?: (members: Record<string, string[]>) => void }> } }).expo?.modules?.["WebRust"];
-  const current = native?.__rexcFingerprint === "903c298015488c59";
+  const current = native?.__rexcFingerprint === "321bf1254127477a";
   if (!current) native?.__rexcExpect?.({"WebCounter":["value","mount","placement","addLater","bump"]});
-  return Object.fromEntries(["platformScale", "platformBytes", "combine", "echoU8", "echoU16", "echoU32", "echoU64", "echoI16", "echoI64", "echoF32", "echoF64", "echoDate", "echoString", "greet", "translate", "axisName", "applyStep", "makeCounter", "emitFixtureTick", "beginRustTickListen", "drainRustTicks", "endRustTickListen", "keepClosure", "letGoOfClosures", "dropHeldClosures", "liveClosures", "setClosureGate", "passWideClosuresToPlatform", "callListClosure", "passClosureToPlatform"].map((member) => {
+  return Object.fromEntries(["platformScale", "platformBytes", "combine", "echoU8", "echoU16", "echoU32", "echoU64", "echoI16", "echoI64", "echoF32", "echoF64", "echoDate", "echoString", "greet", "translate", "axisName", "applyStep", "makeCounter", "emitFixtureTick", "beginRustTickListen", "drainRustTicks", "endRustTickListen", "keepClosure", "letGoOfClosures", "dropHeldClosures", "liveClosures", "setClosureGate", "passBorrowingClosureToPlatform", "passWideClosuresToPlatform", "callListClosure", "passClosureToPlatform"].map((member) => {
     const entry = native && Object.prototype.hasOwnProperty.call(native, member) ? native[member] : undefined;
     const missing = () => {
       throw Object.assign(new Error("Rust module WebRust." + member + " is missing from the installed app. Rebuild the app."), { code: "ERR_REXC_DRIFT" });
@@ -90,6 +92,7 @@ export const WebRust: WebRustModule = {
   get dropHeldClosures() { return load().dropHeldClosures; },
   get liveClosures() { return load().liveClosures; },
   get setClosureGate() { return load().setClosureGate; },
+  get passBorrowingClosureToPlatform() { return load().passBorrowingClosureToPlatform; },
   get passWideClosuresToPlatform() { return load().passWideClosuresToPlatform; },
   get callListClosure() { return load().callListClosure; },
   get passClosureToPlatform() { return load().passClosureToPlatform; },
