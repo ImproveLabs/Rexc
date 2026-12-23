@@ -63,6 +63,7 @@ export type RexcTestModule = {
   onPrimitive(handler: (arg0: number) => number): void;
   onAction(handler: () => void): void;
   onReady(handler: () => boolean): void;
+  onRekey(handler: (arg0: KeyEvent) => KeyEvent): void;
   pressPrimitive(code: number): number;
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
   primitives(f: (arg0: number) => number, mix: (arg0: number, arg1: number, arg2: number, arg3: number, arg4: boolean) => number, action: () => void, floatOf: (arg0: number) => number, test: (arg0: number) => boolean): string;

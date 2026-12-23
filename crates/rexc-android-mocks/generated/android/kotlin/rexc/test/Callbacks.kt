@@ -62,6 +62,11 @@ fun interface RexcCallback_KeyEvent_To_Boolean_dc5676acc4f90900 {
 }
 
 /** A closure Rust passes. Rexc calls it on the thread that invokes it. */
+fun interface RexcCallback_KeyEvent_To_KeyEvent_e275591670734b31 {
+  operator fun invoke(arg0: KeyEvent): KeyEvent
+}
+
+/** A closure Rust passes. Rexc calls it on the thread that invokes it. */
 fun interface RexcCallback_ListRexcBuffer_To_Int_255db29ac9ceebbc {
   operator fun invoke(arg0: List<RexcBuffer>): Int
 }

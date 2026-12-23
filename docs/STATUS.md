@@ -193,6 +193,27 @@ A member call costs the same: the trampoline calls the implementing class's over
 primitive types now takes the slot path. A closure with a record pays about 5 ns for the generated interface's wrapper
 around the boxed lambda until S7.
 
+### Android: a closure that returns a record, on a Quest
+
+NOT MEASURED. `ArtBenchmarkTest` has the series `kotlin->rust closure (KeyEvent)->KeyEvent`, which
+crosses a record both ways. To measure it on a headset, build the two APKs at the top of this repository and give them
+to the script, which shows nothing on the device, changes no setting, refuses to run when either package is installed
+already, and uninstalls both when it ends:
+
+```sh
+./gradlew -PrexcBench :rexc-device:assembleRelease :rexc-device:assembleReleaseAndroidTest
+cd packages/dev/improve/rexc/android/rexc-device
+cp build/outputs/apk/release/rexc-device-release.apk rexc-device.apk
+cp build/outputs/apk/androidTest/release/rexc-device-release-androidTest.apk rexc-device-test.apk
+REXC_CLASSES=rexc.device.ArtBenchmarkTest ./run-on-device.sh <adb-serial>
+```
+
+Compare three of its `RexcBench` lines from the same run: `(KeyEvent)->KeyEvent`, `(KeyEvent)->Boolean` (a record one
+way) and `floor: static external fun (I)I`. Each has the median and the bytes allocated per call. Keep the headset awake
+and cool, and repeat the run if its rounds spread. For a before and after, build this commit and the one before the
+record readers were kept (`git log -- packages/dev/improve/rexc/android/api/kotlin/io/github/expo/modules/v2/records`),
+and alternate them.
+
 ### Apple: Rust and Hermes calling Swift
 
 `cargo bench -p rexc-apple-fixture --bench calls`, release, Apple silicon Mac, median of 15 rounds of 200,000 calls

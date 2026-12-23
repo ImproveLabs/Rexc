@@ -1374,6 +1374,19 @@
         },
         {
           "async": false,
+          "fingerprint": "b68a6b0de8b18af2",
+          "javascriptName": "onRekey",
+          "js": false,
+          "kind": "function",
+          "name": "on_rekey",
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "(fn(KeyEvent{code:i32,name:string})->KeyEvent{code:i32,name:string})->()"
+        },
+        {
+          "async": false,
           "fingerprint": "8c5845ef0b64766d",
           "javascriptName": "pressPrimitive",
           "js": false,

@@ -153,6 +153,9 @@ abstract class RexcTestSpec : Module() {
   @Rexc @RexcPin(fingerprint = "9815c15d7b11f80a", shape = "(f)V")
   abstract fun onReady(handler: RexcCallback_Unit_To_Boolean_42fe5526356638d7)
 
+  @Rexc @RexcPin(fingerprint = "b68a6b0de8b18af2", shape = "(f)V")
+  abstract fun onRekey(handler: RexcCallback_KeyEvent_To_KeyEvent_e275591670734b31)
+
   @Rexc @RexcPin(fingerprint = "8c5845ef0b64766d", shape = "(I)I")
   abstract fun pressPrimitive(code: Int): Int
 

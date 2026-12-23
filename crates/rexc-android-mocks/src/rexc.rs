@@ -262,6 +262,7 @@ pub trait RexcTest {
     fn on_primitive(&self, handler: &rexc::Closure<(i32,), i32>);
     fn on_action(&self, handler: &rexc::Closure<(), ()>);
     fn on_ready(&self, handler: &rexc::Closure<(), bool>);
+    fn on_rekey(&self, handler: &rexc::Closure<(KeyEvent,), KeyEvent>);
     fn press_primitive(&self, code: i32) -> i32;
     fn primitives(
         &self,

@@ -79,6 +79,12 @@ export const RexcTest: RexcTestModule & { name: string } = {
     } finally {
       rexcWebReleaseClosure(__rexc_c0);
     } },
+  onRekey(handler: (arg0: KeyEvent) => KeyEvent) { const __rexc_c0 = rexcWebRetainClosure((__arg) => handler(__arg as Parameters<typeof handler>[0]));
+    try {
+      rexcWebInvoke("RexcTest", "onRekey", __rexc_c0);
+    } finally {
+      rexcWebReleaseClosure(__rexc_c0);
+    } },
   pressPrimitive(code: number) { const __out = rexcWebInvoke("RexcTest", "pressPrimitive", code); return (__out as number); },
   /** An `i64` crosses as a JavaScript number: values past 2^53 lose precision. */
   primitives(f: (arg0: number) => number, mix: (arg0: number, arg1: number, arg2: number, arg3: number, arg4: boolean) => number, action: () => void, floatOf: (arg0: number) => number, test: (arg0: number) => boolean) { const __rexc_c0 = rexcWebRetainClosure((__arg) => f(__arg as Parameters<typeof f>[0]));

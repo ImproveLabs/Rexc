@@ -169,7 +169,7 @@ pub extern "system" fn Java_rexc_test_RustKit_detachedDropped(_: JNIEnv, _: *mut
     DETACHED_DROPPED.load(Ordering::SeqCst) as u8
 }
 
-/// Installs detached closures for Kotlin to time: (KeyEvent) -> Boolean and (Int) -> Int.
+/// Installs detached closures for Kotlin to time: (KeyEvent) -> Boolean, (KeyEvent) -> KeyEvent and (Int) -> Int.
 #[no_mangle]
 pub unsafe extern "system" fn Java_rexc_test_RustKit_installBenchClosures(_: JNIEnv, _: *mut c_void, api: i64, h: i64) {
     let host = host(api, h);
@@ -177,6 +177,9 @@ pub unsafe extern "system" fn Java_rexc_test_RustKit_installBenchClosures(_: JNI
     let key = Closure::new_in(&host, |event: KeyEvent| event.code >= 0);
     rexc.on_key(&key).expect("onKey");
     key.detach();
+    let rekey = Closure::new_in(&host, |event: KeyEvent| KeyEvent { code: event.code + 1, ..event });
+    rexc.on_rekey(&rekey).expect("onRekey");
+    rekey.detach();
     let int = Closure::new_in(&host, |x: i32| x + 1);
     rexc.on_int(&int).expect("onInt");
     int.detach();

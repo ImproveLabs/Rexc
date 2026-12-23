@@ -69,6 +69,7 @@ class ArtBenchmarkTest {
         Series("kotlin->rust installed cached (Int)->Int") { n -> ClosureBench.loop(handlers, 6, n) },
         Series("kotlin->rust installed getter (Int)->Int") { n -> ClosureBench.loop(handlers, 7, n) },
         Series("kotlin->rust closure (KeyEvent)->Boolean") { n -> ClosureBench.loop(handlers, 1, n) },
+        Series("kotlin->rust closure (KeyEvent)->KeyEvent") { n -> ClosureBench.loop(handlers, 8, n) },
         Series("floor: static external fun (I)I") { n -> ClosureBench.loop(handlers, 2, n) },
       )
       for (series in all) {

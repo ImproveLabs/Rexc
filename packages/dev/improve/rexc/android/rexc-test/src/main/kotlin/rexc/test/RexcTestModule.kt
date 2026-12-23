@@ -261,6 +261,14 @@ class RexcTestModule : RexcTestSpec() {
     readyHandler = handler
   }
 
+  /** A record in and a record out, for `ClosureBench`. */
+  @Volatile
+  var rekeyHandler: RexcCallback_KeyEvent_To_KeyEvent_e275591670734b31? = null
+
+  override fun onRekey(handler: RexcCallback_KeyEvent_To_KeyEvent_e275591670734b31) {
+    rekeyHandler = handler
+  }
+
   override fun pressPrimitive(code: Int): Int = primitiveHandler?.invoke(code) ?: -1
 
   override fun primitives(
