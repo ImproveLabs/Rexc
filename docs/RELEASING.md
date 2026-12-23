@@ -30,7 +30,10 @@ To exercise the npm build and verification without publishing, run **Release** f
 
 ### Choosing the crates' version
 
-Raise the minor version whenever `rexc-macros` starts to write code that needs something new in `rexc`.
+**The next crates release must be `0.18.0`, not `0.17.x`.** Since `f6ef48df`, the code `rexc-macros` writes for a listener uses
+`rexc::web::WebListener`, which `rexc` 0.17.0 lacks. Delete this paragraph in the commit that bumps the crates to 0.18.0.
+
+In general, raise the minor version whenever `rexc-macros` starts to write code that needs something new in `rexc`.
 `rexc` asks for its macros by a range (`"0.16.0"` accepts any `0.16.x`), so after a patch release Cargo can pair the new
 macros with the old `rexc`, which doesn't compile.
 
