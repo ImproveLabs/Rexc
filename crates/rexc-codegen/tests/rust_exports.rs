@@ -197,6 +197,30 @@ fn rs_crates_write_no_native_facades_and_their_types_only_to_a_kotlin_package_th
 }
 
 #[test]
+fn crates_done_in_parallel_are_reported_in_the_order_given() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/crates");
+    let mut arguments = vec!["check".to_string()];
+    for name in ["missing-b", "rexc-rust-exports-fixture", "missing-a", "rexc-lifetimes-fixture", "missing-c"] {
+        arguments.extend(["--manifest-path".into(), crates.join(name).join("Cargo.toml").display().to_string()]);
+    }
+    let check = |jobs: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rexc-codegen"));
+        command.args(&arguments).env_remove("REXC_CODEGEN_JOBS");
+        if let Some(jobs) = jobs {
+            command.args(["--jobs", jobs]);
+        }
+        let output = command.output().unwrap();
+        assert!(!output.status.success());
+        (String::from_utf8(output.stdout).unwrap(), String::from_utf8(output.stderr).unwrap())
+    };
+    let on_every_core = check(None);
+    let place = |name: &str| on_every_core.1.find(name).unwrap_or_else(|| panic!("{}", on_every_core.1));
+    assert!(place("missing-b") < place("missing-a") && place("missing-a") < place("missing-c"));
+    assert_eq!(on_every_core, check(Some("1")));
+    assert_eq!(on_every_core, check(Some("3")));
+}
+
+#[test]
 fn explain_describes_rust_export_errors() {
     for code in [
         codes::RUST_MODULE,

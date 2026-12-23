@@ -28,9 +28,9 @@ import {
   verify,
   verifyCodegen,
   verifyWebWarnings,
+  withCratesReread,
   writeLinkCrate,
 } from "../src/autolinking/index.ts";
-import { clearCrateCache } from "../src/autolinking/crate.ts";
 import { rexcNodeTypesCommand } from "./rexc-node-types-command.ts";
 import { explainAutolinking } from "../src/autolinking/explain.ts";
 import { REXC_CRATES } from "../src/autolinking/crate.ts";
@@ -97,9 +97,6 @@ function runCodegenCommand(check: boolean, args: { crate?: string; all: boolean;
     process.exitCode = status;
     return;
   }
-  if (!check) {
-    clearCrateCache();
-  }
   if (check) {
     for (const { manifest } of manifests) {
       for (const warning of verifyWebWarnings(manifest)) {
@@ -108,7 +105,7 @@ function runCodegenCommand(check: boolean, args: { crate?: string; all: boolean;
     }
   }
   if (!check && projectRoot && manifests.length > 0 && (args.all || args.project)) {
-    const resolution = cachedResolution ? resolveModules(projectRoot) : resolveModules(projectRoot);
+    const resolution = cachedResolution ? withCratesReread(cachedResolution) : resolveModules(projectRoot);
     const link = linkCrate(resolution);
     for (const warning of link.warnings) console.warn(warning);
     writeLinkCrate(link, projectRoot);

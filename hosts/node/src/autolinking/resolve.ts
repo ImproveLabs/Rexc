@@ -3,7 +3,7 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { type AppConfig, type ModuleConfig, readAppConfig, readJson, readModuleConfig } from "./config.ts";
-import { type ResolvedCrate, readCrate } from "./crate.ts";
+import { clearCrateCache, type ResolvedCrate, readCrate } from "./crate.ts";
 import { nodeModulePaths, realpath, type RexcPaths, rexcPathsFor } from "./paths.ts";
 
 export type Platform = "android" | "apple" | "web";
@@ -205,6 +205,20 @@ export function resolveModules(projectRoot: string, options: ResolveOptions = {}
     ownerCrate,
     androidExtraLibraries,
     duplicates,
+  };
+}
+
+/**
+ * The resolution after `rexc-codegen generate`, which rewrites the `rexc.json` each crate is read with and nothing else
+ * that a resolution reads: the crates are read again, and the app's packages are not walked again.
+ */
+export function withCratesReread(resolution: Resolution): Resolution {
+  clearCrateCache();
+  return {
+    ...resolution,
+    modules: resolution.modules.map((m) => (m.crate ? { ...m, crate: readCrate(m.crate.dir) } : m)),
+    appCrates: resolution.appCrates.map((c) => ({ ...c, ...readCrate(c.dir) })),
+    ownerCrate: resolution.ownerCrate && readCrate(resolution.ownerCrate.dir),
   };
 }
 

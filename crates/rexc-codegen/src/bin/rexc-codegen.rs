@@ -6,7 +6,8 @@
 //! workspace `--manifest-path` names. With `--declared-only`, a crate with no library or nothing declared in it is
 //! passed over without a word, as `rexc generate --all` does for the crates it finds in the app's Cargo workspace.
 //! Several `--manifest-path`s are done in one process, which runs `cargo metadata` once per workspace: their crates are
-//! read and rendered in parallel, then written and reported in the order given. Each written file is then named from
+//! read and rendered in parallel, on every core unless `--jobs` or `REXC_CODEGEN_JOBS` says how many threads, then
+//! written and reported in the order given. Each written file is then named from
 //! the crate's directory, and every crate that fails is reported before the exit.
 //! `explain` prints what an error code means and how to fix it.
 use rayon::prelude::*;
@@ -72,7 +73,8 @@ fn main() {
             }
         }
         let (check, several) = (command == "check", tasks.len() > 1);
-        let jobs = jobs.unwrap_or(1).max(1);
+        let cores = || std::thread::available_parallelism().map_or(1, |cores| cores.get());
+        let jobs = jobs.unwrap_or_else(cores).min(tasks.len());
         let run_task = |task: &ManifestTask| {
             rexc_codegen::project::share_metadata();
             match task.declared_only {
@@ -80,7 +82,7 @@ fn main() {
                 false => rexc_codegen::project::plan(&task.path, check).map(Some),
             }
         };
-        let plans: Vec<_> = if jobs > 1 && tasks.len() > 1 {
+        let plans: Vec<_> = if jobs > 1 {
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(jobs)
                 .stack_size(8 << 20)
