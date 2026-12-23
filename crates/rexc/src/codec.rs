@@ -338,7 +338,7 @@ pub struct Reader<'a> {
 
 #[cold]
 #[inline(never)]
-fn underflow() -> Error {
+pub(crate) fn underflow() -> Error {
     Error::decode("the value ended early: the Rust bindings and the module disagree on its layout")
 }
 

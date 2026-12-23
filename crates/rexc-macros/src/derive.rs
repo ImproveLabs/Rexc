@@ -28,46 +28,15 @@ pub fn expand(input: &DeriveInput, kind: Derive) -> syn::Result<TokenStream> {
             let fields: Vec<_> = data.fields.iter().map(|f| f.ident.clone().unwrap()).collect();
             let types: Vec<_> = data.fields.iter().map(|f| codec(&f.ty)).collect();
             let field_names: Vec<String> = fields.iter().map(|f| syn::ext::IdentExt::unraw(f).to_string()).collect();
-            let wire_size_expr = if fields.is_empty() {
-                quote!(Some(0))
-            } else {
-                quote!({
-                    let mut total: usize = 0;
-                    let mut ok = true;
-                    #(
-                        match #types::WIRE_SIZE {
-                            Some(sz) => total += sz,
-                            None => ok = false,
-                        }
-                    )*
-                    if ok { Some(total) } else { None }
-                })
-            };
-            let is_pod_expr = if fields.is_empty() {
-                quote!(false)
-            } else {
-                quote!({
-                    let mut offset: usize = 0;
-                    let mut ok = cfg!(target_endian = "little");
-                    #(
-                        if !#types::IS_CONTIGUOUS_LE_POD {
-                            ok = false;
-                        }
-                        if ::core::mem::offset_of!(#name, #fields) != offset {
-                            ok = false;
-                        }
-                        match #types::WIRE_SIZE {
-                            Some(sz) => offset += sz,
-                            None => ok = false,
-                        }
-                    )*
-                    ok && ::core::mem::size_of::<#name>() == offset
-                })
-            };
+            // What every record does the same way is a function in `rexc::fields`: a program has thousands of records, and
+            // the compiler holds all the code written here in memory at once.
             quote! {
                 impl<__RexcCodec> rexc::Encode for #name #bounds {
-                    const WIRE_SIZE: Option<usize> = #wire_size_expr;
-                    const IS_CONTIGUOUS_LE_POD: bool = #is_pod_expr;
+                    const WIRE_SIZE: Option<usize> = rexc::fields::wire_size(&[#(#types::WIRE_SIZE),*]);
+                    const IS_CONTIGUOUS_LE_POD: bool = rexc::fields::contiguous(
+                        ::core::mem::size_of::<Self>(),
+                        &[#((::core::mem::offset_of!(Self, #fields), #types::WIRE_SIZE, #types::IS_CONTIGUOUS_LE_POD)),*],
+                    );
 
                     #[inline]
                     fn encode(&self, out: &mut rexc::Writer) {
@@ -79,27 +48,12 @@ pub fn expand(input: &DeriveInput, kind: Derive) -> syn::Result<TokenStream> {
                     where
                         Self: Sized,
                     {
-                        if <Self as rexc::Encode>::IS_CONTIGUOUS_LE_POD {
-                            out.put_count(items.len());
-                            let byte_len = items.len() * ::core::mem::size_of::<Self>();
-                            let bytes = unsafe {
-                                ::core::slice::from_raw_parts(items.as_ptr().cast::<u8>(), byte_len)
-                            };
-                            out.put_bytes(bytes);
-                        } else {
-                            if let Some(sz) = <Self as rexc::Encode>::WIRE_SIZE {
-                                out.reserve(4 + items.len().saturating_mul(sz));
-                            }
-                            out.put_count(items.len());
-                            for item in items {
-                                <Self as rexc::Encode>::encode(item, out);
-                            }
-                        }
+                        rexc::fields::encode_slice(items, out)
                     }
                 }
                 impl<__RexcCodec> rexc::Decode for #name #bounds {
-                    const WIRE_SIZE: Option<usize> = #wire_size_expr;
-                    const IS_CONTIGUOUS_LE_POD: bool = #is_pod_expr;
+                    const WIRE_SIZE: Option<usize> = <Self as rexc::Encode>::WIRE_SIZE;
+                    const IS_CONTIGUOUS_LE_POD: bool = <Self as rexc::Encode>::IS_CONTIGUOUS_LE_POD;
 
                     #[inline]
                     fn decode(input: &mut rexc::Reader<'_>) -> rexc::Result<Self> {
@@ -108,44 +62,7 @@ pub fn expand(input: &DeriveInput, kind: Derive) -> syn::Result<TokenStream> {
 
                     #[inline]
                     fn decode_vec(input: &mut rexc::Reader<'_>) -> rexc::Result<Vec<Self>> {
-                        if <Self as rexc::Decode>::IS_CONTIGUOUS_LE_POD {
-                            let count = input.count()?;
-                            let byte_len = count
-                                .checked_mul(::core::mem::size_of::<Self>())
-                                .ok_or_else(|| rexc::Error::new("ERR_REXC_DECODE", "list length overflow"))?;
-                            let src = input.bytes(byte_len)?;
-                            let mut out = Vec::<Self>::with_capacity(count);
-                            unsafe {
-                                ::core::ptr::copy_nonoverlapping(
-                                    src.as_ptr(),
-                                    out.as_mut_ptr().cast::<u8>(),
-                                    byte_len,
-                                );
-                                out.set_len(count);
-                            }
-                            Ok(out)
-                        } else if let Some(sz) = <Self as rexc::Decode>::WIRE_SIZE {
-                            let count = input.count()?;
-                            let byte_len = count
-                                .checked_mul(sz)
-                                .ok_or_else(|| rexc::Error::new("ERR_REXC_DECODE", "list length overflow"))?;
-                            if byte_len > input.remaining() {
-                                return Err(rexc::Error::new("ERR_REXC_DECODE", "the value ended early: the Rust bindings and the module disagree on its layout"));
-                            }
-                            let mut out = Vec::with_capacity(count);
-                            for _ in 0..count {
-                                out.push(<Self as rexc::Decode>::decode(input)?);
-                            }
-                            Ok(out)
-                        } else {
-                            let count = input.count()?;
-                            let cap = count.min(input.remaining() / <Self as rexc::Decode>::MIN_WIRE_SIZE.max(1));
-                            let mut out = Vec::with_capacity(cap);
-                            for _ in 0..count {
-                                out.push(<Self as rexc::Decode>::decode(input)?);
-                            }
-                            Ok(out)
-                        }
+                        rexc::fields::decode_vec(input)
                     }
                 }
                 impl<__RexcCodec> rexc::Wire for #name #bounds {
