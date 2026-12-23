@@ -3,7 +3,6 @@
 mod addon;
 mod call;
 mod functions;
-mod keys;
 mod listeners;
 mod modules;
 mod objects;

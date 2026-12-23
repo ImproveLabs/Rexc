@@ -5,6 +5,10 @@ mod conversion;
 mod descriptor;
 mod executor;
 mod fingerprint;
+#[cfg(all(any(feature = "node", feature = "values"), not(target_arch = "wasm32")))]
+mod host;
+#[cfg(all(any(feature = "node", feature = "values"), not(target_arch = "wasm32")))]
+mod keys;
 mod listeners;
 #[cfg(all(feature = "node", not(target_arch = "wasm32")))]
 pub mod node;
@@ -14,6 +18,8 @@ mod snapshot;
 mod target;
 mod task;
 mod value;
+#[cfg(all(feature = "values", not(target_arch = "wasm32")))]
+pub mod values;
 
 #[doc(hidden)]
 pub use abi::Api;

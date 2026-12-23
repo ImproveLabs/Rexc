@@ -3,9 +3,9 @@
 //! one of ours.
 use super::call::{deref, error, get, handle, ok, reference, string, throw, type_of, undefined, value, NodeCall};
 use super::functions::{member_function, method_property};
-use super::promises::Guard;
 use super::scope::Scope;
 use crate::js::abi::{Handle, Owned, Raw};
+use crate::js::host::Guard;
 use crate::js::Module;
 use napi_sys::{self as sys, napi_env, napi_value, PropertyAttributes, ValueType};
 use std::ffi::{c_void, CString};

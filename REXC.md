@@ -1393,6 +1393,36 @@ RustCounter.nextValue(4, 3); // 7
   `gate.js`, `lifetimes.js`) unchanged under both runtimes, with lifecycle cases for exit, liveness, `AbortSignal`,
   uncaught listener errors and worker teardown: `bun crates/rexc-node-tests/test.ts`.
 
+### A page in a web view
+
+The `values` feature of `rexc` implements the same table over plain values (`rexc::js::values`), so a page in an app's
+own web view (a WKWebView) calls the app's Rust modules without WebAssembly and without a JavaScript engine in reach of
+Rust. The app gives a `Page` the modules the page may call and carries text between the two:
+
+```rust
+let page = Page::new(&[&Settings::REXC_JS], || run_on_the_page_s_thread(deliver))?;
+let answer = page.answer(&request); // from the web view's prompt() handler, which returns `answer`
+if let Some(events) = page.take() {} // in `deliver`: evaluate `receive(events)` in the page
+page.close(); // the web view is gone
+```
+
+```ts
+import { openRexcModules, RexcPage } from "@improvelabs/rexc/values";
+
+const { page, modules } = openRexcModules((request) => prompt(request)!); // objects as in globalThis.expo.modules
+const numbered = new RexcPage((request) => prompt(request)!); // or, for generated web bindings: Rust objects as numbers
+```
+
+- The host never waits for the page. A call has its answer when it returns; completions and listener calls wait in a
+  queue, whose `wake` asks the page's thread to `take` them, at most 1024 at a time.
+- A page may call every module of its `Page`, and only those. Let only pages of the app's own bundle reach `answer`.
+- Values travel as JSON; `undefined`, NaN, the infinities, -0, bigints, dates, bytes, functions and Rust objects are
+  tagged (`crates/rexc/src/js/values/wire.rs` lists the forms). Bytes are copied.
+- Opening the page again (a reload) or `close` cancels its calls, drops its listeners and releases its objects. Numbers
+  of objects are never used twice: a stale one fails with `ERR_REXC_DISPOSED`.
+- `crates/rexc-values-tests` runs the Hermes harness's scripts on it under Bun, with cases for unknown names, unusual
+  values, numbered objects and a page that goes away: `bun crates/rexc-values-tests/test.ts`.
+
 ## 17. Services and start hooks
 
 A Rexc module crate sometimes needs something from a crate that depends on it, which Cargo forbids. A **service** is a

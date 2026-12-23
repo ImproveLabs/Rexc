@@ -20,6 +20,7 @@
       "browser": "./src/web/index.ts",
       "default": "./src/web/index.ts"
     },
+    "./values": "./src/values/index.ts",
     "./typegen": "./src/typegen.ts",
     "./autolinking": "./src/autolinking/index.ts",
     "./node-preload": "./src/node-preload.ts",
@@ -48,7 +49,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && bun scripts/package.ts",
     "fixtures": "bun scripts/fixtures.ts",
-    "test": "bun test __tests__/host.test.ts __tests__/typegen.test.ts __tests__/names.test.ts __tests__/autolinking.test.ts __tests__/flatcap.test.ts __tests__/rust.test.ts __tests__/services.test.ts && node --expose-gc --test __tests__/host.node-test.ts __tests__/typegen.node-test.ts __tests__/rust.node-test.ts && bun ../../crates/rexc-node-tests/test.ts"
+    "test": "bun test __tests__/host.test.ts __tests__/typegen.test.ts __tests__/names.test.ts __tests__/autolinking.test.ts __tests__/flatcap.test.ts __tests__/rust.test.ts __tests__/services.test.ts && node --expose-gc --test __tests__/host.node-test.ts __tests__/typegen.node-test.ts __tests__/rust.node-test.ts && bun ../../crates/rexc-node-tests/test.ts && bun ../../crates/rexc-values-tests/test.ts"
   },
   "dependencies": {
     "citty-universal": "0.2.2",

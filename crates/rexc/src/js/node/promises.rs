@@ -5,32 +5,11 @@ use super::queue::ticket;
 use super::scope::Scope;
 use super::table::API;
 use crate::js::abi::{Owned, Raw};
+use crate::js::host::Guard;
 use crate::js::Member;
 use napi_sys::{self as sys, napi_deferred, napi_env, napi_ref, napi_value, ValueType};
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-
-/// Releases a Rust value exactly once, on drop.
-pub(super) struct Guard(Owned);
-
-impl Guard {
-    /// The Rust value it releases: for an object, the Arc's pointer.
-    pub fn data(&self) -> *mut c_void {
-        self.0.data
-    }
-}
-
-impl From<Owned> for Guard {
-    fn from(owned: Owned) -> Self {
-        Self(owned)
-    }
-}
-
-impl Drop for Guard {
-    fn drop(&mut self) {
-        unsafe { (self.0.release)(self.0.data) }
-    }
-}
 
 #[derive(Default)]
 pub(super) struct Deferred {

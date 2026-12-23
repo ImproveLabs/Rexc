@@ -3,29 +3,11 @@
 use super::call::{ok, NodeCall};
 use super::scope::Scope;
 use crate::js::abi::{Job, Raw};
+use crate::js::host::Event;
 use napi_sys::{self as sys, napi_env, napi_value, ThreadsafeFunctionCallMode, ThreadsafeFunctionReleaseMode};
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
-
-pub(super) struct Event {
-    pub id: u64,
-    pub listener: bool,
-    pub method: u32,
-    /// None for a released listener.
-    pub job: Option<Job>,
-}
-
-// The job's payload is Send by construction (Target::send requires it), and run is a plain function.
-unsafe impl Send for Event {}
-
-impl Drop for Event {
-    fn drop(&mut self) {
-        if let Some(job) = self.job.take() {
-            unsafe { (job.payload.release)(job.payload.data) }
-        }
-    }
-}
 
 struct State {
     pending: Vec<Event>,

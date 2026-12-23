@@ -1,0 +1,17 @@
+[package]
+name = "rexc-values-tests"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# The Hermes fixture of rexc-js-tests, answered as values: what a page in a web view gets.
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rexc-counter = { path = "../rexc-counter", features = ["js", "jvm"] }
+rexc = { path = "../rexc", features = ["js", "jvm", "values"] }
+
+# Keep the values feature local to this fixture.
+[workspace]

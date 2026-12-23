@@ -1,8 +1,9 @@
 //! The rexc_js.h table over Node-API. A JavaScript exception thrown by a getter, proxy or allocation stays pending in the
 //! environment and the operation reports an ordinary failure, so Rust returns and the host function rethrows it.
 use super::call::{handle, ok, pending, type_of, value, NodeCall};
-use super::{keys, listeners, objects, promises, queue};
+use super::{listeners, objects, promises, queue};
 use crate::js::abi::{Api, Handle, OwnedBytes, Raw, Span, VERSION};
+use crate::js::keys;
 use napi_sys::{self as sys, napi_value, KeyCollectionMode, KeyConversion, KeyFilter, PropertyAttributes, TypedarrayType, ValueType};
 use std::ffi::c_void;
 use std::ptr::null;

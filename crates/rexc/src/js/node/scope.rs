@@ -4,8 +4,9 @@ use super::call::{call, deref, error, take_exception, undefined, unref, NodeCall
 use super::listeners::Callback;
 use super::objects::Wrapper;
 use super::promises::Deferred;
-use super::queue::{Event, Queue};
+use super::queue::Queue;
 use super::table::API;
+use crate::js::host::Event;
 use crate::js::Module;
 use napi_sys::{self as sys, napi_env, napi_ref, napi_value};
 use std::cell::{Cell, RefCell};
@@ -91,7 +92,7 @@ impl Scope {
                 return Some(name);
             }
         }
-        let name = super::keys::name(index)?;
+        let name = crate::js::keys::name(index)?.as_ptr();
         let mut keys = self.keys.borrow_mut();
         if keys.len() <= index {
             keys.resize(index + 1, std::ptr::null());

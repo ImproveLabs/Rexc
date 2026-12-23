@@ -27,7 +27,17 @@ impl Member {
         self
     }
 
-    #[cfg(feature = "node")]
+    #[cfg(feature = "values")]
+    pub(super) fn is_async(&self) -> bool {
+        self.flags & 1 != 0
+    }
+
+    #[cfg(feature = "values")]
+    pub(super) fn is_getter(&self) -> bool {
+        self.flags & 2 != 0
+    }
+
+    #[cfg(any(feature = "node", feature = "values"))]
     pub(super) fn name(&self) -> &'static str {
         // SAFETY: new only accepts a static str.
         unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(self.name.data, self.name.len)) }
@@ -62,7 +72,7 @@ impl Module {
         unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(self.name.data, self.name.len)) }
     }
 
-    #[cfg(feature = "node")]
+    #[cfg(any(feature = "node", feature = "values"))]
     pub(super) fn members(&self) -> &'static [Member] {
         // SAFETY: new only accepts a static slice.
         unsafe { std::slice::from_raw_parts(self.members, self.count) }

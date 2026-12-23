@@ -1,8 +1,8 @@
 //! Listeners Rust holds: a function, or an object whose named methods are called with it as the receiver.
 use super::call::{call, deref, handle, ok, type_of, undefined, unref, value, NodeCall};
-use super::keys::span_bytes;
 use super::queue::ticket;
 use crate::js::abi::{Handle, Raw, Span};
+use crate::js::keys::span_bytes;
 use napi_sys::{self as sys, napi_env, napi_ref, napi_value, ValueType};
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};

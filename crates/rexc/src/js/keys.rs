@@ -1,7 +1,7 @@
-//! Interned property names. Node-API reads a NUL-terminated name directly, so no per-runtime key table is needed.
-use crate::js::abi::Span;
+//! Interned property names, for the hosts written in Rust. One table a process: a `Key` keeps its index for all of them.
+use super::abi::Span;
 use std::collections::HashMap;
-use std::ffi::{c_char, CString};
+use std::ffi::{CStr, CString};
 use std::sync::Mutex;
 
 struct Keys {
@@ -28,10 +28,10 @@ pub(super) fn intern(name: Span) -> usize {
 }
 
 /// The NUL-terminated spelling of an interned index.
-pub(super) fn name(index: usize) -> Option<*const c_char> {
+pub(super) fn name(index: usize) -> Option<&'static CStr> {
     let guard = KEYS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let keys = guard.as_ref()?;
-    keys.spellings.get(index.checked_sub(1)?).map(|spelling| spelling.as_ptr())
+    keys.spellings.get(index.checked_sub(1)?).map(|spelling| spelling.as_c_str())
 }
 
 /// # Safety
