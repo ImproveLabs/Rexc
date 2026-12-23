@@ -6,6 +6,17 @@ export type WebRustModule = {
   platformScale(n: number): string;
   /** Optional bytes through the platform half and back, the property included, called from Rust. */
   platformBytes(data?: Uint8Array | null): Uint8Array | null;
+  /** Keeps the listener until `unwatch`, in place of the one before it. */
+  watch(listener: RexcInputs.WatchListener): void;
+  /** Calls each method of the kept listener, in order. */
+  tellWatcher(name: string): void;
+  unwatch(): void;
+  /**
+   * Takes the listener for the call alone and fails.
+   *
+   * @throws An Error with a `WebRustRefuseWatcherErrorCode` code.
+   */
+  refuseWatcher(_listener: RexcInputs.WatchListener): number;
   combine(a: number, b: number): number;
   echoU8(value: number): number;
   echoU16(value: number): number;
@@ -47,12 +58,14 @@ export type WebRustModule = {
   passClosureToPlatform(): number;
 };
 
+export type WebRustRefuseWatcherErrorCode = "ERR_INVALID_OWNER";
+
 /** The app's functions, looked up at the first use of one. They then replace the getters below. */
 const load = (): WebRustModule => {
   const native = (globalThis as { expo?: { modules?: Record<string, Record<string, unknown> & { __rexcExpect?: (members: Record<string, string[]>) => void }> } }).expo?.modules?.["WebRust"];
-  const current = native?.__rexcFingerprint === "321bf1254127477a";
+  const current = native?.__rexcFingerprint === "f48bd70b3ae2b27b";
   if (!current) native?.__rexcExpect?.({"WebCounter":["value","mount","placement","addLater","bump"]});
-  return Object.fromEntries(["platformScale", "platformBytes", "combine", "echoU8", "echoU16", "echoU32", "echoU64", "echoI16", "echoI64", "echoF32", "echoF64", "echoDate", "echoString", "greet", "translate", "axisName", "applyStep", "makeCounter", "emitFixtureTick", "beginRustTickListen", "drainRustTicks", "endRustTickListen", "keepClosure", "letGoOfClosures", "dropHeldClosures", "liveClosures", "setClosureGate", "passBorrowingClosureToPlatform", "passWideClosuresToPlatform", "callListClosure", "passClosureToPlatform"].map((member) => {
+  return Object.fromEntries(["platformScale", "platformBytes", "watch", "tellWatcher", "unwatch", "refuseWatcher", "combine", "echoU8", "echoU16", "echoU32", "echoU64", "echoI16", "echoI64", "echoF32", "echoF64", "echoDate", "echoString", "greet", "translate", "axisName", "applyStep", "makeCounter", "emitFixtureTick", "beginRustTickListen", "drainRustTicks", "endRustTickListen", "keepClosure", "letGoOfClosures", "dropHeldClosures", "liveClosures", "setClosureGate", "passBorrowingClosureToPlatform", "passWideClosuresToPlatform", "callListClosure", "passClosureToPlatform"].map((member) => {
     const entry = native && Object.prototype.hasOwnProperty.call(native, member) ? native[member] : undefined;
     const missing = () => {
       throw Object.assign(new Error("Rust module WebRust." + member + " is missing from the installed app. Rebuild the app."), { code: "ERR_REXC_DRIFT" });
@@ -67,6 +80,10 @@ const load = (): WebRustModule => {
 export const WebRust: WebRustModule = {
   get platformScale() { return load().platformScale; },
   get platformBytes() { return load().platformBytes; },
+  get watch() { return load().watch; },
+  get tellWatcher() { return load().tellWatcher; },
+  get unwatch() { return load().unwatch; },
+  get refuseWatcher() { return load().refuseWatcher; },
   get combine() { return load().combine; },
   get echoU8() { return load().echoU8; },
   get echoU16() { return load().echoU16; },

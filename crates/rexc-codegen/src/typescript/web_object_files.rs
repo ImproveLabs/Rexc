@@ -1,7 +1,7 @@
 //! `<Object>.gen.web.ts`: wasm handles and `Symbol.dispose` for `#[rexc::object]` types.
 
 use super::web_calls::WebCalls;
-use super::web_rust_module_files::web_function;
+use super::web_rust_module_files::{listener_imports, web_function};
 use crate::project::RustExports;
 use crate::spec::Crate;
 use rexc_decl::RustModuleDecl;
@@ -72,6 +72,7 @@ fn object_file(krate: &Crate<'_>, header: &str, object: &RustModuleDecl, inputs:
         out.push('\n');
     }
     let mut runtime = calls.imports();
+    runtime.extend(listener_imports(krate, &object.functions));
     runtime.extend(["rexcWebObjectHandle", "rexcWebOwnObject", "rexcWebReleaseObject", "type RexcWebHandle"]);
     writeln!(out, "import {{ {} }} from \"@improvelabs/rexc/web\";", runtime.join(", ")).unwrap();
     out.push_str(&imports);

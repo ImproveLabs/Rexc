@@ -37,7 +37,7 @@ fn containers_cast_to_the_declared_output_type() {
 }
 
 #[test]
-fn listener_stub_throws_before_invoking_wasm() {
+fn a_listener_is_retained_for_the_call_and_dispatched_by_method() {
     let files = generated(
         "listener",
         r#"
@@ -51,8 +51,14 @@ fn listener_stub_throws_before_invoking_wasm() {
     );
     let web = &files["typescript/View.gen.web.ts"];
     let mount = web.lines().find(|line| line.contains("mount(")).unwrap();
-    assert!(mount.contains(") { throw Object.assign") && mount.contains("ERR_REXC_UNSUPPORTED_PLATFORM"), "{mount}");
-    assert!(!mount.contains("__call_"));
+    for snippet in [
+        "const __rexc_l1 = rexcWebRetainClosure((__call) =>",
+        r#"case "changed": return listener();"#,
+        r#"try { __call_mount(__self(), owner, __rexc_l1); } finally { rexcWebReleaseClosure(__rexc_l1); }"#,
+    ] {
+        assert!(mount.contains(snippet), "{mount}");
+    }
+    assert!(web.contains("import { rexcWebBind, rexcWebRetainClosure, rexcWebReleaseClosure, "), "{web}");
 }
 
 #[test]
@@ -120,9 +126,6 @@ fn split_module() -> (std::path::PathBuf, std::path::PathBuf) {
     (crates.join("rexc-dependency-fixture"), crates.join("rexc-dependent-fixture"))
 }
 
-const UNSUPPORTED: &str =
-    r#"throw Object.assign(new Error("listener is not supported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" });"#;
-
 #[test]
 fn a_dependency_s_listeners_and_objects_behave_as_the_crate_s_own_on_web() {
     let (dependency, dependent) = split_module();
@@ -147,8 +150,13 @@ fn a_dependency_s_listeners_and_objects_behave_as_the_crate_s_own_on_web() {
             .find(|line| line.trim_start().trim_start_matches("async ").starts_with(member))
             .unwrap_or_else(|| panic!("{web}"))
     };
+    // A dependency's listener is retained and dispatched as the crate's own.
     for member in ["watch(", "settle("] {
-        assert!(line(member).contains(UNSUPPORTED) && !line(member).contains("__call_"), "{}", line(member));
+        assert!(
+            line(member).contains("rexcWebRetainClosure") && line(member).contains("__call_"),
+            "{}",
+            line(member)
+        );
     }
     assert!(line("open(").contains("return decodeWatch(__out);"), "{}", line("open("));
     assert!(line("cancel(").contains("encodeWatch(watch)"), "{}", line("cancel("));
@@ -170,7 +178,7 @@ fn a_dependency_s_listeners_and_objects_behave_as_the_crate_s_own_on_web() {
         assert!(bundle.contains(expected), "{bundle}");
     }
     let listen = bundle.lines().find(|line| line.contains("listen(")).unwrap();
-    assert!(listen.contains(UNSUPPORTED) && !listen.contains("__call_"), "{listen}");
+    assert!(listen.contains("rexcWebRetainClosure") && listen.contains("__call_listen(__self(), __rexc_l0)"), "{listen}");
 }
 
 #[test]

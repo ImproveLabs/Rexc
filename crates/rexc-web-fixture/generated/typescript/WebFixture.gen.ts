@@ -25,6 +25,8 @@ export type WebFixtureModule = {
   visitBlob(bytes: Uint8Array, name: string, visit: (arg0: Uint8Array, arg1: string) => number): number;
   runWideCallbacks(values: number[], scale: (arg0: number, arg1: number) => number, total: (arg0: number[]) => number): number;
   touchBuffer(buffer: object): number;
+  activityLabel(activity: number): string;
+  sharedKind(value: object): string;
   /** Listens to one of `WebFixtureEvents`, until `remove()`. */
   addListener<E extends keyof WebFixtureEvents>(event: E, listener: WebFixtureEvents[E]): { remove(): void };
 };

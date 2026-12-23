@@ -5,14 +5,51 @@ use crate::spec::Crate;
 use rexc_decl::TypeRef;
 use std::collections::BTreeSet;
 
-/// Unsupported signatures must fail before retaining closures or building an argument list.
+/// Unsupported signatures must fail before retaining closures or building an argument list: an async closure, and a
+/// listener anywhere but as the parameter itself.
 pub fn unsupported(krate: &Crate<'_>, ty: &TypeRef, name: &str) -> Option<String> {
-    ty.any(&|t| match t {
+    let listener = matches!(ty, TypeRef::Named(n) if krate.is_listener(n));
+    (!listener && ty.any(&|t| match t {
         TypeRef::Named(n) => krate.is_listener(n),
-        TypeRef::Activity | TypeRef::SharedRef | TypeRef::Closure { is_async: true, .. } => true,
+        TypeRef::Closure { is_async: true, .. } => true,
         _ => false,
-    }).then(|| format!(
+    }))
+    .then(|| format!(
         r#"throw Object.assign(new Error("{name} is not supported on web"), {{ code: "ERR_REXC_UNSUPPORTED_PLATFORM" }});"#
+    ))
+}
+
+/// The listener named by `ty`, when the parameter is one.
+pub fn listener<'a>(krate: &'a Crate<'_>, ty: &TypeRef) -> Option<&'a rexc_decl::ListenerDecl> {
+    match ty {
+        TypeRef::Named(name) => krate.listener(name),
+        _ => None,
+    }
+}
+
+/// Retains one function that calls the listener object `var`: Rust sends `[method, args]` with export values, and
+/// each argument decodes as a Rust module's result does.
+pub fn listener_bind(
+    krate: &Crate<'_>,
+    listener: &rexc_decl::ListenerDecl,
+    var: &str,
+    temp: &str,
+    used: &mut BTreeSet<String>,
+) -> Result<String, String> {
+    let mut cases = String::new();
+    for function in &listener.functions {
+        let args = function
+            .parameters
+            .iter()
+            .enumerate()
+            .map(|(index, p)| Ok(format!("((__out: unknown) => {})(__args[{index}])", decode_output(krate, &p.ty, used)?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        // A listener with one method is a function in TypeScript (`export type Progress = (bytes: bigint) => void`).
+        let target = if listener.functions.len() == 1 { var.to_string() } else { format!("{var}.{}", function.js_name) };
+        cases.push_str(&format!(" case {:?}: return {target}({});", function.js_name, args.join(", ")));
+    }
+    Ok(format!(
+        "const {temp} = rexcWebRetainClosure((__call) => {{ const [__member, __args] = __call as [string, unknown[]]; switch (__member) {{{cases} }} }});"
     ))
 }
 
@@ -44,9 +81,6 @@ pub fn decode_output(krate: &Crate<'_>, ty: &TypeRef, used: &mut BTreeSet<String
         }
         TypeRef::Unit => "undefined".to_string(),
         TypeRef::Buffer => "(__out as Uint8Array)".to_string(),
-        TypeRef::Activity | TypeRef::SharedRef => {
-            r#"(() => { throw Object.assign(new Error("unsupported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); })()"#.to_string()
-        }
         _ => format!("(__out as {})", ts_type(ty, used, None)),
     })
 }

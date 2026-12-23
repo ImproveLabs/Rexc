@@ -100,12 +100,78 @@ describe("rexc web wasm", () => {
     expect(WebRust.applyStep(7, { type: "idle" })).toBe(7);
     const counter = WebRust.makeCounter(3);
     expect(counter.value).toBe(3);
-    expect(() => counter.mount(1, () => {})).toThrow("listener is not supported on web");
+    // A listener's calls arrive after the Rust call returns, as from a native host, and Rust releases it.
+    const closuresBeforeMount = rexcWebClosureTableSize();
+    const mounted: number[] = [];
+    counter.mount(5, (value) => mounted.push(value));
+    expect(mounted).toEqual([]);
+    await Promise.resolve();
+    expect(mounted).toEqual([5]);
+    expect(rexcWebClosureTableSize()).toBe(closuresBeforeMount);
+    expect(WebFixture.activityLabel(7)).toBe("activity 7");
+    expect(WebFixture.sharedKind({ kind: "canvas" })).toBe("canvas");
     expect(counter.placement()).toEqual({ ownerId: 3 });
     expect(await counter.addLater(4)).toBe(7);
     expect(await WorkspaceShell.readCounter(counter)).toBe(3);
     expect(counter.bump()).toBe(4);
     counter.dispose();
+  });
+
+  test("Rust keeps a listener past the call, calls its methods in order and frees it", async () => {
+    await rexcWebReady({ glueUrl, platform: WebFixturePlatform });
+    const before = rexcWebClosureTableSize();
+    const heard: unknown[] = [];
+    const listener = (fail?: boolean) => ({
+      moved(point: unknown, trail: unknown) {
+        heard.push(["moved", point, trail]);
+        if (fail) throw new Error("listener threw");
+      },
+      named: (name: string, note: string | null) => heard.push(["named", name, note]),
+      frame: (bytes: Uint8Array, labels: unknown) => heard.push(["frame", bytes, labels]),
+      total: (value: bigint, axis: unknown) => heard.push(["total", value, axis]),
+      ended: () => heard.push(["ended"]),
+    });
+    const calls = (name: string) => [
+      ["moved", { x: 1, y: 2 }, [{ x: 3, y: 4 }]],
+      ["named", name, null],
+      ["named", name, "again"],
+      ["frame", new Uint8Array([1, 2, 3]), { one: 1 }],
+      ["total", 1n << 60n, "vertical"],
+      ["ended"],
+    ];
+
+    WebRust.watch(listener());
+    expect(rexcWebClosureTableSize()).toBe(before + 1);
+    WebRust.tellWatcher("first");
+    expect(heard).toEqual([]);
+    await Promise.resolve();
+    expect(heard.splice(0)).toEqual(calls("first"));
+
+    // Calls already on their way arrive even when Rust drops the listener in the same task.
+    WebRust.tellWatcher("last");
+    WebRust.unwatch();
+    await Promise.resolve();
+    expect(heard.splice(0)).toEqual(calls("last"));
+    expect(rexcWebClosureTableSize()).toBe(before);
+
+    // A method that throws is reported, and the calls after it still arrive.
+    const reported: unknown[] = [];
+    const { error } = console;
+    console.error = (message: unknown) => reported.push(message);
+    try {
+      WebRust.watch(listener(true));
+      WebRust.tellWatcher("throwing");
+      await Promise.resolve();
+    } finally {
+      console.error = error;
+    }
+    expect(heard.splice(0)).toEqual(calls("throwing"));
+    expect(reported).toHaveLength(1);
+    expect(reported[0]).toContain("listener moved failed");
+    WebRust.unwatch();
+
+    expect(() => WebRust.refuseWatcher(listener())).toThrow("Invalid owner.");
+    expect(rexcWebClosureTableSize()).toBe(before);
   });
 
   test("declared types round-trip through sync and async Rust exports", async () => {

@@ -3,22 +3,8 @@
 use super::argument::argument;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use rexc_decl::{RustFunction, RustModuleDecl, TypeRef};
+use rexc_decl::{RustFunction, RustModuleDecl};
 use syn::{ImplItem, ItemImpl, Visibility};
-
-fn web_supported(function: &RustFunction) -> bool {
-    if function.parameters.iter().any(|p| {
-        let syn::Type::Path(path) = &p.rust_ty else { return false };
-        let syn::PathArguments::AngleBracketed(args) = &path.path.segments.last().unwrap().arguments else {
-            return false;
-        };
-        matches!(args.args.first(), Some(syn::GenericArgument::Type(syn::Type::TraitObject(_))))
-    }) {
-        return false;
-    }
-    let ok = |ty: &TypeRef| !matches!(ty, TypeRef::Activity | TypeRef::SharedRef);
-    function.parameters.iter().all(|p| ok(&p.ty)) && ok(&function.returns)
-}
 
 pub fn web_buffer(item: &ItemImpl, decl: &RustModuleDecl, object: bool) -> TokenStream {
     let ty = &decl.self_ty;
@@ -31,7 +17,6 @@ pub fn web_buffer(item: &ItemImpl, decl: &RustModuleDecl, object: bool) -> Token
         .functions
         .iter()
         .zip(methods)
-        .filter(|(function, _)| web_supported(function))
         .map(|(function, method)| buffer_member(ty, function, method, object))
         .collect();
     quote! {

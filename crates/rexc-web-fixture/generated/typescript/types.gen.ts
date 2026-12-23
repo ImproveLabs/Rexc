@@ -84,9 +84,19 @@ export interface WebCounter extends Disposable {
 
 export type LiveMountListener = (value: number) => void;
 
+/** Rust keeps one of these past the call that brings it. */
+export interface WatchListener {
+  moved(point: Point, trail: Point[]): void;
+  named(name: string, note?: string | null): void;
+  frame(bytes: Uint8Array, labels: Record<string, number>): void;
+  total(value: bigint, axis?: Axis | null): void;
+  ended(): void;
+}
+
 export declare namespace RexcInputs {
   export type WebCounter = import("./types.gen").WebCounter;
   export type LiveMountListener = import("./types.gen").LiveMountListener;
+  export type WatchListener = import("./types.gen").WatchListener;
   export type Point = {
     x: number;
     y: number;

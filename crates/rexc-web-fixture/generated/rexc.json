@@ -30,6 +30,143 @@
         }
       ],
       "name": "LiveMountListener"
+    },
+    {
+      "fingerprint": "5b03108ce528eb93",
+      "members": [
+        {
+          "arity": 2,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "ecebf81fd4aa57f3",
+          "javascriptName": "moved",
+          "js": false,
+          "kind": "function",
+          "minArity": 2,
+          "name": "moved",
+          "parameters": [
+            {
+              "name": "point",
+              "typescriptType": "Point"
+            },
+            {
+              "name": "trail",
+              "typescriptType": "Point[]"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "moved(point:Point,trail:[Point])->()",
+          "typescriptReturnType": "void"
+        },
+        {
+          "arity": 2,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "4ebfc514f2f1e24b",
+          "javascriptName": "named",
+          "js": false,
+          "kind": "function",
+          "minArity": 1,
+          "name": "named",
+          "parameters": [
+            {
+              "name": "name",
+              "typescriptType": "string"
+            },
+            {
+              "name": "note",
+              "typescriptType": "string | null"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "named(name:string,note:string?)->()",
+          "typescriptReturnType": "void"
+        },
+        {
+          "arity": 2,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "f7c77a85aaf6da23",
+          "javascriptName": "frame",
+          "js": false,
+          "kind": "function",
+          "minArity": 2,
+          "name": "frame",
+          "parameters": [
+            {
+              "name": "bytes",
+              "typescriptType": "Uint8Array"
+            },
+            {
+              "name": "labels",
+              "typescriptType": "Record<string, number>"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "frame(bytes:bytes,labels:{string:i32})->()",
+          "typescriptReturnType": "void"
+        },
+        {
+          "arity": 2,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "45b9d0b0ec2b866b",
+          "javascriptName": "total",
+          "js": false,
+          "kind": "function",
+          "minArity": 1,
+          "name": "total",
+          "parameters": [
+            {
+              "name": "value",
+              "typescriptType": "bigint"
+            },
+            {
+              "name": "axis",
+              "typescriptType": "Axis | null"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "total(value:u64,axis:Axis?)->()",
+          "typescriptReturnType": "void"
+        },
+        {
+          "arity": 0,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "45044aa668b82f70",
+          "javascriptName": "ended",
+          "js": false,
+          "kind": "function",
+          "minArity": 0,
+          "name": "ended",
+          "parameters": [],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "ended()->()",
+          "typescriptReturnType": "void"
+        }
+      ],
+      "name": "WatchListener"
     }
   ],
   "modules": [
@@ -282,6 +419,32 @@
         },
         {
           "async": false,
+          "fingerprint": "403254f590af7b23",
+          "javascriptName": "activityLabel",
+          "js": false,
+          "kind": "function",
+          "name": "activity_label",
+          "platforms": [
+            "web"
+          ],
+          "rs": false,
+          "text": "(activity)->string"
+        },
+        {
+          "async": false,
+          "fingerprint": "3fd9a5d6cd1003fd",
+          "javascriptName": "sharedKind",
+          "js": false,
+          "kind": "function",
+          "name": "shared_kind",
+          "platforms": [
+            "web"
+          ],
+          "rs": false,
+          "text": "(ref)->string"
+        },
+        {
+          "async": false,
           "fingerprint": "2af2b3192b419145",
           "javascriptName": "tick",
           "js": false,
@@ -304,7 +467,7 @@
       "web": "WebFixturePlatform"
     },
     {
-      "fingerprint": "321bf1254127477a",
+      "fingerprint": "f48bd70b3ae2b27b",
       "implementation": "rust",
       "javascriptName": "WebRust",
       "js": false,
@@ -357,6 +520,102 @@
           "rs": false,
           "text": "platformBytes(data:bytes?)->bytes?",
           "typescriptReturnType": "Uint8Array | null"
+        },
+        {
+          "arity": 1,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "c324e1f56121e698",
+          "javascriptName": "watch",
+          "js": false,
+          "kind": "function",
+          "minArity": 1,
+          "name": "watch",
+          "parameters": [
+            {
+              "name": "listener",
+              "typescriptType": "WatchListener"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "watch(listener:WatchListener)->()",
+          "typescriptReturnType": "void"
+        },
+        {
+          "arity": 1,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "6f3ad2cdf2e7736f",
+          "javascriptName": "tellWatcher",
+          "js": false,
+          "kind": "function",
+          "minArity": 1,
+          "name": "tell_watcher",
+          "parameters": [
+            {
+              "name": "name",
+              "typescriptType": "string"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "tellWatcher(name:string)->()",
+          "typescriptReturnType": "void"
+        },
+        {
+          "arity": 0,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "b55e5284d4b04af2",
+          "javascriptName": "unwatch",
+          "js": false,
+          "kind": "function",
+          "minArity": 0,
+          "name": "unwatch",
+          "parameters": [],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "unwatch()->()",
+          "typescriptReturnType": "void"
+        },
+        {
+          "arity": 1,
+          "async": false,
+          "errorCodes": [
+            {
+              "code": "ERR_INVALID_OWNER",
+              "message": "Invalid owner."
+            }
+          ],
+          "errorType": "UsageError",
+          "fingerprint": "935144b6b782a901",
+          "javascriptName": "refuseWatcher",
+          "js": false,
+          "kind": "function",
+          "minArity": 1,
+          "name": "refuse_watcher",
+          "parameters": [
+            {
+              "name": "_listener",
+              "typescriptType": "WatchListener"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "refuseWatcher(_listener:WatchListener)->i32 throws UsageError",
+          "typescriptReturnType": "number"
         },
         {
           "arity": 2,

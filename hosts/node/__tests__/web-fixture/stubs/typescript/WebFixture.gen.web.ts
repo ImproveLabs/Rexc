@@ -3,6 +3,7 @@ import type { OwnerUsageRow, Scale } from "./types.gen.ts";
 import { rexcWebBind, rexcWebBindAsync, rexcWebAddModuleListener, rexcWebRetainClosure, rexcWebReleaseClosure } from "../../../../src/web/index.ts";
 import type { WebFixtureEvents, WebFixtureModule } from "./WebFixture.gen.ts";
 
+const __call_activityLabel = /* @__PURE__ */ rexcWebBind("WebFixture", "activityLabel");
 const __call_add = /* @__PURE__ */ rexcWebBind("WebFixture", "add");
 const __call_attachment = /* @__PURE__ */ rexcWebBind("WebFixture", "attachment");
 const __call_caption = /* @__PURE__ */ rexcWebBind("WebFixture", "caption");
@@ -18,6 +19,7 @@ const __call_maybeReversed = /* @__PURE__ */ rexcWebBind("WebFixture", "maybeRev
 const __call_reversed = /* @__PURE__ */ rexcWebBind("WebFixture", "reversed");
 const __call_runCallback = /* @__PURE__ */ rexcWebBind("WebFixture", "runCallback");
 const __call_runWideCallbacks = /* @__PURE__ */ rexcWebBind("WebFixture", "runWideCallbacks");
+const __call_sharedKind = /* @__PURE__ */ rexcWebBind("WebFixture", "sharedKind");
 const __call_sorted = /* @__PURE__ */ rexcWebBind("WebFixture", "sorted");
 const __call_touchBuffer = /* @__PURE__ */ rexcWebBind("WebFixture", "touchBuffer");
 const __call_visitBlob = /* @__PURE__ */ rexcWebBind("WebFixture", "visitBlob");
@@ -65,6 +67,8 @@ export const WebFixture: WebFixtureModule & { name: string } = {
     rexcWebReleaseClosure(__rexc_c2);
     } },
   touchBuffer(buffer: Uint8Array) { const __raw = __call_touchBuffer(buffer) as [unknown, ...Uint8Array[]]; const __out = __raw[0]; buffer.set(__raw[1]!.subarray(0, buffer.length)); return (__out as number); },
+  activityLabel(activity: number) { const __out = __call_activityLabel(activity); return (__out as string); },
+  sharedKind(value: object) { const __out = __call_sharedKind(value); return (__out as string); },
   /** Listens to one of the module's events (web). */
   addListener<E extends keyof WebFixtureEvents>(event: E, listener: WebFixtureEvents[E]) {
     return rexcWebAddModuleListener("WebFixture", event as string, (payload) => {

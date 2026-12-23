@@ -15,7 +15,9 @@ const __call_clipboardText = /* @__PURE__ */ rexcWebBind("RexcTest", "clipboardT
 const __call_countTrue = /* @__PURE__ */ rexcWebBind("RexcTest", "countTrue");
 const __call_counter = /* @__PURE__ */ rexcWebBind("RexcTest", "counter");
 const __call_createProfile = /* @__PURE__ */ rexcWebBind("RexcTest", "createProfile");
+const __call_currentToken = /* @__PURE__ */ rexcWebBind("RexcTest", "currentToken");
 const __call_describe = /* @__PURE__ */ rexcWebBind("RexcTest", "describe");
+const __call_describeObject = /* @__PURE__ */ rexcWebBind("RexcTest", "describeObject");
 const __call_doubleLater = /* @__PURE__ */ rexcWebBindAsync("RexcTest", "doubleLater");
 const __call_each = /* @__PURE__ */ rexcWebBind("RexcTest", "each");
 const __call_echoTick = /* @__PURE__ */ rexcWebBind("RexcTest", "echoTick");
@@ -25,11 +27,13 @@ const __call_fail = /* @__PURE__ */ rexcWebBindAsync("RexcTest", "fail");
 const __call_failNow = /* @__PURE__ */ rexcWebBind("RexcTest", "failNow");
 const __call_failPlain = /* @__PURE__ */ rexcWebBind("RexcTest", "failPlain");
 const __call_forgetKeyHandler = /* @__PURE__ */ rexcWebBind("RexcTest", "forgetKeyHandler");
+const __call_fromClosure = /* @__PURE__ */ rexcWebBind("RexcTest", "fromClosure");
 const __call_greet = /* @__PURE__ */ rexcWebBind("RexcTest", "greet");
 const __call_hang = /* @__PURE__ */ rexcWebBindAsync("RexcTest", "hang");
 const __call_hasInstalledInt = /* @__PURE__ */ rexcWebBind("RexcTest", "hasInstalledInt");
 const __call_hasProfiles = /* @__PURE__ */ rexcWebBind("RexcTest", "hasProfiles");
 const __call_held = /* @__PURE__ */ rexcWebBind("RexcTest", "held");
+const __call_hold = /* @__PURE__ */ rexcWebBind("RexcTest", "hold");
 const __call_isEven = /* @__PURE__ */ rexcWebBind("RexcTest", "isEven");
 const __call_makeBlob = /* @__PURE__ */ rexcWebBind("RexcTest", "makeBlob");
 const __call_makeToken = /* @__PURE__ */ rexcWebBind("RexcTest", "makeToken");
@@ -68,10 +72,12 @@ const __call_textLength = /* @__PURE__ */ rexcWebBind("RexcTest", "textLength");
 const __call_threadName = /* @__PURE__ */ rexcWebBind("RexcTest", "threadName");
 const __call_title = /* @__PURE__ */ rexcWebBind("RexcTest", "title");
 const __call_tokenLater = /* @__PURE__ */ rexcWebBindAsync("RexcTest", "tokenLater");
+const __call_tokenName = /* @__PURE__ */ rexcWebBind("RexcTest", "tokenName");
 const __call_totals = /* @__PURE__ */ rexcWebBind("RexcTest", "totals");
 const __call_tripleLater = /* @__PURE__ */ rexcWebBindAsync("RexcTest", "tripleLater");
 const __call_twice = /* @__PURE__ */ rexcWebBind("RexcTest", "twice");
 const __call_visitBlob = /* @__PURE__ */ rexcWebBind("RexcTest", "visitBlob");
+const __call_withToken = /* @__PURE__ */ rexcWebBind("RexcTest", "withToken");
 
 /** Web runtime for `RexcTest` (wasm). */
 export const RexcTest: RexcTestModule & { name: string } = {
@@ -216,15 +222,25 @@ export const RexcTest: RexcTestModule & { name: string } = {
     } },
   failNow(code: string) { const __out = __call_failNow(code); return (__out as number); },
   failPlain(message: string) { const __out = __call_failPlain(message); return (__out as number); },
-  makeToken(name: string) { const __out = __call_makeToken(name); return (() => { throw Object.assign(new Error("unsupported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); })(); },
+  makeToken(name: string) { const __out = __call_makeToken(name); return (__out as object); },
   maybeToken(name: string | null) { const __out = __call_maybeToken(name); return (__out as object | null); },
-  tokenName(token: object | null) { throw Object.assign(new Error("token is not supported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); },
-  withToken(name: string, use: (arg0: object) => string) { throw Object.assign(new Error("use is not supported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); },
-  fromClosure(make: () => object | null) { throw Object.assign(new Error("make is not supported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); },
+  tokenName(token: object | null) { const __out = __call_tokenName(token); return (__out as string); },
+  withToken(name: string, use: (arg0: object) => string) { const __rexc_c1 = rexcWebRetainClosure((__arg) => use(__arg as Parameters<typeof use>[0]));
+    try {
+      const __out = __call_withToken(name, __rexc_c1); return (__out as string);
+    } finally {
+      rexcWebReleaseClosure(__rexc_c1);
+    } },
+  fromClosure(make: () => object | null) { const __rexc_c0 = rexcWebRetainClosure(() => make());
+    try {
+      const __out = __call_fromClosure(__rexc_c0); return (__out as string);
+    } finally {
+      rexcWebReleaseClosure(__rexc_c0);
+    } },
   emitToken(name: string) { __call_emitToken(name); },
-  hold(value: object | null) { throw Object.assign(new Error("value is not supported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); },
+  hold(value: object | null) { __call_hold(value); },
   held() { const __out = __call_held(); return (__out as object | null); },
-  describeObject(value: object) { throw Object.assign(new Error("value is not supported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); },
+  describeObject(value: object) { const __out = __call_describeObject(value); return (__out as string); },
   blockFor(ms: number) { const __out = __call_blockFor(ms); return (__out as number); },
   get counter() {
     const __out = __call_counter(undefined); return (__out as number);
@@ -233,8 +249,10 @@ export const RexcTest: RexcTestModule & { name: string } = {
   get title() {
     const __out = __call_title(undefined); return (__out as string);
   },
-  get currentToken(): object | null { throw Object.assign(new Error("value is not supported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); },
-  set currentToken(value: object | null) { throw Object.assign(new Error("value is not supported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); },
+  get currentToken() {
+    const __out = __call_currentToken(undefined); return (__out as object | null);
+  },
+  set currentToken(value) { __call_currentToken(value); },
   get attachment() {
     const __out = __call_attachment(undefined); return (__out as Uint8Array | null);
   },
@@ -266,5 +284,5 @@ export const RexcTest: RexcTestModule & { name: string } = {
   async callAsyncHandler(x: number) { const __out = await __call_callAsyncHandler(x); return (__out as string); },
   async awaitText(f: (arg0: string) => Promise<string>, text: string) { throw Object.assign(new Error("f is not supported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); },
   async maybeReversedLater(bytes: Uint8Array | null) { const __out = await __call_maybeReversedLater(bytes); return (__out as Uint8Array | null); },
-  async tokenLater(name: string) { const __out = await __call_tokenLater(name); return (() => { throw Object.assign(new Error("unsupported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); })(); },
+  async tokenLater(name: string) { const __out = await __call_tokenLater(name); return (__out as object); },
 };

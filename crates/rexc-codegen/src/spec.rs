@@ -45,9 +45,14 @@ impl Crate<'_> {
 
     /// Whether `name` is a `#[rexc::listener]`: this crate's, or a dependency's that this crate uses.
     pub(crate) fn is_listener(&self, name: &str) -> bool {
+        self.listener(name).is_some()
+    }
+
+    /// The `#[rexc::listener]` named `name`: this crate's, or a dependency's that this crate uses.
+    pub(crate) fn listener(&self, name: &str) -> Option<&rexc_decl::ListenerDecl> {
         std::iter::once(self.declarations)
             .chain(self.dependencies.iter().map(|(declarations, _)| *declarations))
-            .any(|declarations| declarations.rust_listeners.iter().any(|listener| listener.name == name))
+            .find_map(|declarations| declarations.rust_listeners.iter().find(|listener| listener.name == name))
     }
 
     /// The TypeScript file of `name` (a module, an object, `types` or `constants`).

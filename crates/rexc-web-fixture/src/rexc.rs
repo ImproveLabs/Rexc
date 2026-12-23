@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::tick_listen::{rust_ticks, tick_subscription};
 
@@ -40,6 +40,18 @@ pub enum Step {
 pub trait LiveMountListener: Send + Sync {
     fn changed(&self, value: i32);
 }
+
+/// Rust keeps one of these past the call that brings it.
+#[rexc::listener]
+pub trait WatchListener: Send + Sync {
+    fn moved(&self, point: &Point, trail: &[Point]);
+    fn named(&self, name: &str, note: Option<&str>);
+    fn frame(&self, bytes: Vec<u8>, labels: HashMap<String, i32>);
+    fn total(&self, value: u64, axis: Option<Axis>);
+    fn ended(&self);
+}
+
+static WATCHER: Mutex<Option<Box<dyn WatchListener>>> = Mutex::new(None);
 
 /// Counter object exercised through web `Symbol.dispose`.
 pub struct WebCounter {
@@ -92,6 +104,32 @@ impl WebRust {
         let web = WebFixture::get();
         web.set_attachment(web.maybe_reversed(data.as_deref()).expect("maybe_reversed").as_deref()).expect("set");
         web.attachment().expect("get")
+    }
+
+    /// Keeps the listener until `unwatch`, in place of the one before it.
+    pub fn watch(listener: Box<dyn WatchListener>) {
+        *WATCHER.lock().unwrap() = Some(listener);
+    }
+
+    /// Calls each method of the kept listener, in order.
+    pub fn tell_watcher(name: String) {
+        if let Some(watcher) = &*WATCHER.lock().unwrap() {
+            watcher.moved(&Point { x: 1, y: 2 }, &[Point { x: 3, y: 4 }]);
+            watcher.named(&name, None);
+            watcher.named(&name, Some("again"));
+            watcher.frame(vec![1, 2, 3], HashMap::from([("one".into(), 1)]));
+            watcher.total(1 << 60, Some(Axis::Vertical));
+            watcher.ended();
+        }
+    }
+
+    pub fn unwatch() {
+        *WATCHER.lock().unwrap() = None;
+    }
+
+    /// Takes the listener for the call alone and fails.
+    pub fn refuse_watcher(_listener: Box<dyn WatchListener>) -> Result<i32, UsageError> {
+        Err(UsageError::Invalid)
     }
 
     pub fn combine(a: i32, b: i32) -> i32 {
@@ -326,6 +364,8 @@ pub trait WebFixture {
         total: &rexc::Closure<(Vec<i32>,), i32>,
     ) -> i32;
     fn touch_buffer(&self, buffer: &rexc::RexcBuffer) -> i32;
+    fn activity_label(&self, activity: rexc::ActivityId) -> String;
+    fn shared_kind(&self, value: &rexc::SharedRef) -> String;
     #[rexc(event)]
     fn tick(count: i32);
 }

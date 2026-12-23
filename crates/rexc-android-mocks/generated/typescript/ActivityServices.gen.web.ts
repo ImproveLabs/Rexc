@@ -4,6 +4,7 @@ import { rexcWebBind, rexcWebAddModuleListener } from "@improvelabs/rexc/web";
 import type { ActivityServicesEvents, ActivityServicesModule } from "./ActivityServices.gen";
 
 const __call_activities = /* @__PURE__ */ rexcWebBind("ActivityServices", "activities");
+const __call_describe = /* @__PURE__ */ rexcWebBind("ActivityServices", "describe");
 const __call_environment = /* @__PURE__ */ rexcWebBind("ActivityServices", "environment");
 const __call_front = /* @__PURE__ */ rexcWebBind("ActivityServices", "front");
 const __call_reactPackage = /* @__PURE__ */ rexcWebBind("ActivityServices", "reactPackage");
@@ -12,7 +13,7 @@ const __call_reactPackage = /* @__PURE__ */ rexcWebBind("ActivityServices", "rea
 export const ActivityServices: ActivityServicesModule & { name: string } = {
   name: "ActivityServices",
   activities() { const __out = __call_activities(); return (__out as number[]); },
-  describe(activity: number) { throw Object.assign(new Error("activity is not supported on web"), { code: "ERR_REXC_UNSUPPORTED_PLATFORM" }); },
+  describe(activity: number) { const __out = __call_describe(activity); return (__out as string); },
   environment() { const __out = __call_environment(); return (__out as string); },
   front() { const __out = __call_front(); return (__out as string); },
   reactPackage() { const __out = __call_reactPackage(); return (__out as string); },

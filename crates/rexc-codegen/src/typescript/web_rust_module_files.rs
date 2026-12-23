@@ -49,8 +49,10 @@ fn module_file(krate: &Crate<'_>, header: &str, module: &RustModuleDecl, inputs:
             .unwrap();
         out.push('\n');
     }
-    if !calls.imports().is_empty() {
-        writeln!(out, "import {{ {} }} from \"@improvelabs/rexc/web\";", calls.imports().join(", ")).unwrap();
+    let mut runtime = calls.imports();
+    runtime.extend(listener_imports(krate, &module.functions));
+    if !runtime.is_empty() {
+        writeln!(out, "import {{ {} }} from \"@improvelabs/rexc/web\";", runtime.join(", ")).unwrap();
     }
     out.push_str(&imports);
     out.push_str(&calls.declarations());
@@ -97,17 +99,41 @@ pub(super) fn web_function(
         return Ok(out);
     }
     let mut arguments: Vec<String> = receiver.map(str::to_string).into_iter().collect();
-    for p in &function.parameters {
-        arguments.push(web_codec::encode_type(krate, &p.ty, &parameter_name(&p.js_name))?);
+    let mut setup = Vec::new();
+    let mut retained = Vec::new();
+    for (index, p) in function.parameters.iter().enumerate() {
+        let name = parameter_name(&p.js_name);
+        if let Some(listener) = web_codec::listener(krate, &p.ty) {
+            let temp = format!("__rexc_l{index}");
+            setup.push(web_codec::listener_bind(krate, listener, &name, &temp, used)?);
+            arguments.push(temp.clone());
+            retained.push(temp);
+        } else {
+            arguments.push(web_codec::encode_type(krate, &p.ty, &name)?);
+        }
     }
     let call = calls.call(&function.js_name, function.is_async, &arguments.join(", "));
     let call = if function.is_async { format!("await {call}") } else { call };
-    if function.returns == TypeRef::Unit {
-        writeln!(out, "{signature} {{ {call}; }},").unwrap();
+    let inner = if function.returns == TypeRef::Unit {
+        format!("{call};")
     } else {
         let decode = web_codec::decode_output(krate, &function.returns, used)?;
-        writeln!(out, "{signature} {{ const __out = {call}; return {decode}; }},").unwrap();
-    }
+        format!("const __out = {call}; return {decode};")
+    };
+    // Rust holds its own reference to a listener's function; this call's is released once Rust has it.
+    let body = if retained.is_empty() {
+        inner
+    } else {
+        let release: String = retained.iter().map(|temp| format!(" rexcWebReleaseClosure({temp});")).collect();
+        format!("{} try {{ {inner} }} finally {{{release} }}", setup.join(" "))
+    };
+    writeln!(out, "{signature} {{ {body} }},").unwrap();
     Ok(out)
+}
+
+/// The closure table's functions, when a function takes a listener.
+pub(super) fn listener_imports(krate: &Crate<'_>, functions: &[RustFunction]) -> &'static [&'static str] {
+    let takes = functions.iter().any(|f| f.parameters.iter().any(|p| web_codec::listener(krate, &p.ty).is_some()));
+    if takes { &["rexcWebRetainClosure", "rexcWebReleaseClosure"] } else { &[] }
 }
 

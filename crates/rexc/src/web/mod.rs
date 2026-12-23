@@ -6,6 +6,9 @@ mod events;
 mod export;
 mod interop;
 mod js_error;
+mod listener;
+#[cfg(target_arch = "wasm32")]
+pub use listener::{ListenerArg, WebListener};
 pub(crate) mod js_bridge;
 #[cfg(target_arch = "wasm32")]
 pub mod js_wire;

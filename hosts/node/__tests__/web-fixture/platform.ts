@@ -54,6 +54,12 @@ export const WebFixturePlatform: Record<
       if (copy.length > 0) copy[0] = 9;
       return [copy.length > 0 ? copy[0] : 0, copy];
     },
+    activityLabel(activity: unknown) {
+      return `activity ${activity as number}`;
+    },
+    sharedKind(value: unknown) {
+      return (value as { kind: string }).kind;
+    },
     caption(value?: unknown) {
       if (value === undefined) return caption;
       caption = value as string;

@@ -802,15 +802,16 @@ numeric handles (`rexcWebRetainClosure` / `rexc_web_retain_closure`), and `RexcB
 (no shared memory).
 
 **Also supported on web.** `#[rexc::object]` (`<Object>.gen.web.ts` with numeric handles and `Symbol.dispose` /
-`dispose()` via `rexcWebDisposeObject`), `#[rexc::constant(typescript)]` in `constants.gen.ts` (no wasm round-trip), and
-listener closure types in event maps (implemented on native only).
+`dispose()` via `rexcWebDisposeObject`), `#[rexc::constant(typescript)]` in `constants.gen.ts` (no wasm round-trip),
+`#[rexc::listener]` parameters of Rust module and object methods (`Box<dyn Listener>` / `Arc<dyn Listener>`, see
+section 16), and `SharedRef` and `ActivityId` members of platform modules (a JavaScript object passed through
+unchanged, and a number).
 
 **Deliberately unsupported on web (and why).**
 
 | Kind | Reason |
 | --- | --- |
-| `#[rexc::listener]` objects (`Box<dyn Listener>` / `Arc<dyn Listener>`) | Still use the native JSI listener table only. |
-| `SharedRef`, `Activity` | Platform shared memory and activity scoping are native-only. |
+| `rexc::AsyncClosure` parameters | No async JavaScript closure table on web yet. |
 | `mainActor` / blocking native calls | Browser wasm is single-threaded; UI threading does not match Apple/Android actors. |
 | `#[rexc(installed)]` closures | Rust-only native Spec storage (`ERR_REXC_UNSUPPORTED_PLATFORM` on web); web Specs omit them. |
 
@@ -1318,9 +1319,11 @@ The default `into_js(self)` delegates to `to_js_value`, so borrowed values and n
 can be encoded without cloning. A Rexc derive supplies the implementation for its type.
 Remove any manual `JsArg` implementation for that type to avoid conflicting implementations.
 
-On web, Rust module and object methods taking `Arc<dyn Listener>` or `Box<dyn Listener>` throw
-`ERR_REXC_UNSUPPORTED_PLATFORM` before dispatch. The wasm host supports module events and synchronous
-platform closures, but has no adapter for retaining and delivering Rust listener calls across threads.
+On web, a Rust module or object method taking `Arc<dyn Listener>` or `Box<dyn Listener>` gets the listener as one
+retained JavaScript function that dispatches `[method, args]` to it (a one-method listener is the function itself).
+Rust holds its own reference until it drops the listener, and each call reaches JavaScript after the current task, as
+a native host delivers it after the Rust call returns; arguments use the export codec of a Rust module's results. A
+listener nested in another type (`Option<Box<dyn Listener>>`, a list) still throws `ERR_REXC_UNSUPPORTED_PLATFORM`.
 
 ### Delivery, cancellation and reload
 
