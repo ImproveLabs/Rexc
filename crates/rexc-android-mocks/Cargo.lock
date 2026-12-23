@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "rexc"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "js-sys",
  "rexc-buffer",
@@ -95,11 +95,11 @@ dependencies = [
 
 [[package]]
 name = "rexc-buffer"
-version = "0.15.2"
+version = "0.16.0"
 
 [[package]]
 name = "rexc-decl"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -108,7 +108,7 @@ dependencies = [
 
 [[package]]
 name = "rexc-macros"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "proc-macro2",
  "quote",

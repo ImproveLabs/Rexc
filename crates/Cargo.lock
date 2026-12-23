@@ -228,7 +228,7 @@ dependencies = [
 
 [[package]]
 name = "rexc"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "async-executor",
  "futures-lite",
@@ -261,14 +261,14 @@ dependencies = [
 
 [[package]]
 name = "rexc-buffer"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "rexc-decl",
 ]
 
 [[package]]
 name = "rexc-codegen"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "proc-macro2",
  "rayon",
@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "rexc-decl"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -296,7 +296,7 @@ dependencies = [
 
 [[package]]
 name = "rexc-macros"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "proc-macro2",
  "quote",

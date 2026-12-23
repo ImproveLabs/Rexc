@@ -7,7 +7,7 @@
 # No account, no EAS, telemetry off. Steps (each one is what a consumer does):
 #   1. create-expo-app (blank-typescript@sdk-59), npm install
 #   2. copy the Rexc Rust crates (rexc, rexc-buffer, rexc-macros, rexc-decl, rexc-codegen) to <app>/rexc/crates
-#      (the Android fork `dev.improve.rexc:0.3.2-rexc.4` resolves from Maven Central)
+#      (the Android fork `dev.improve.rexc:0.3.2-rexc.5` resolves from Maven Central)
 #   3. add the local module package modules/rexc-spike (autolinked: nothing lists it)
 #   4. expo prebuild --platform android
 #   5. patch expo-modules-core (expo-modules-core-59.patch)
@@ -34,7 +34,7 @@ node -e '
   fs.writeFileSync("app.json", JSON.stringify(app, null, 2) + "\n");'
 npm install --no-audit --no-fund
 
-# 2. The Rexc Rust crates, from this checkout (`dev.improve.rexc:0.3.2-rexc.4` resolves from Maven Central).
+# 2. The Rexc Rust crates, from this checkout (`dev.improve.rexc:0.3.2-rexc.5` resolves from Maven Central).
 mkdir -p "$APP/rexc/crates"
 for crate in rexc rexc-buffer rexc-macros rexc-decl rexc-codegen; do
   rsync -a --delete --exclude target "$REPO/crates/$crate/" "$APP/rexc/crates/$crate/"
