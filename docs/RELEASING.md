@@ -28,6 +28,15 @@ with other ImproveLabs repositories come from [wac-fest](https://github.com/Impr
 To exercise the npm build and verification without publishing, run **Release** from the Actions tab with
 **workflow_dispatch** (always a dry run).
 
+### Choosing the crates' version
+
+**The next crates release must be `0.17.0`, not `0.16.x`.** Since `7338f2d8`, the code `rexc-macros` writes calls functions
+in `rexc::fields` that `rexc` 0.16.0 lacks. Delete this paragraph in the commit that bumps the crates to 0.17.0.
+
+In general, raise the minor version whenever `rexc-macros` starts to write code that needs something new in `rexc`.
+`rexc` asks for its macros by a range (`"0.16.0"` accepts any `0.16.x`), so after a patch release Cargo can pair the new
+macros with the old `rexc`, which doesn't compile.
+
 ## One-time setup
 
 ### npm (environment: `npm`, restricted to `production`)

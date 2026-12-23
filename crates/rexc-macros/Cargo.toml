@@ -1,5 +1,6 @@
 [package]
 name = "rexc-macros"
+# The next version is 0.17.0, not 0.16.x: docs/RELEASING.md, "Choosing the crates' version".
 version = "0.16.0"
 description = "Rexc's attribute macros: a module declared as a Rust trait"
 edition = "2021"
