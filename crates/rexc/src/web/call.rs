@@ -379,8 +379,7 @@ fn call_sync_state<A: crate::closure::EncodeArgsJs, R: super::JsArg + 'static>(
     {
         let arr = js_sys::Array::new();
         arguments.push_js(&arr)?;
-        let packed = if arr.length() == 1 { arr.get(0) } else { arr.into() };
-        let value = super::interop::call_js_closure_sync(state.registration.js_id, packed)?;
+        let value = super::interop::call_js_closure_sync(state.registration.js_id, arr.into())?;
         return <R as super::JsArg>::from_js(&value);
     }
     #[cfg(not(target_arch = "wasm32"))]

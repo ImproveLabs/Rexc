@@ -41,6 +41,10 @@ export const WebRust: WebRustModule = {
   liveClosures() { const __out = rexcWebInvoke("WebRust", "liveClosures"); return (__out as number); },
   /** Whether the futures of kept async closures finish or wait. */
   setClosureGate(open: boolean) { rexcWebInvoke("WebRust", "setClosureGate", open); },
+  /** The web platform calls a Rust closure of two arguments, then one whose only argument is a list. */
+  passWideClosuresToPlatform(values: number[]) { const __out = rexcWebInvoke("WebRust", "passWideClosuresToPlatform", values); return (__out as number); },
+  /** Rust calls the JavaScript closure the web host keeps as `id` with a list. */
+  callListClosure(id: number, values: number[]) { const __out = rexcWebInvoke("WebRust", "callListClosure", id, values); return (__out as number); },
   /** Rust creates a closure, passes it to the web platform, then drops it. */
   passClosureToPlatform() { const __out = rexcWebInvoke("WebRust", "passClosureToPlatform"); return (__out as number); },
 };

@@ -243,6 +243,19 @@
         },
         {
           "async": false,
+          "fingerprint": "98c069e054b7cae7",
+          "javascriptName": "runWideCallbacks",
+          "js": false,
+          "kind": "function",
+          "name": "run_wide_callbacks",
+          "platforms": [
+            "web"
+          ],
+          "rs": false,
+          "text": "([i32],fn(i32,i32)->i32,fn([i32])->i32)->i32"
+        },
+        {
+          "async": false,
           "fingerprint": "3b61c32663672a9b",
           "javascriptName": "touchBuffer",
           "js": false,
@@ -278,7 +291,7 @@
       "web": "WebFixturePlatform"
     },
     {
-      "fingerprint": "396dd8a310ad27b0",
+      "fingerprint": "903c298015488c59",
       "implementation": "rust",
       "javascriptName": "WebRust",
       "js": false,
@@ -926,6 +939,58 @@
           "rs": false,
           "text": "setClosureGate(open:bool)->()",
           "typescriptReturnType": "void"
+        },
+        {
+          "arity": 1,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "e7708cb3c914ca2b",
+          "javascriptName": "passWideClosuresToPlatform",
+          "js": false,
+          "kind": "function",
+          "minArity": 1,
+          "name": "pass_wide_closures_to_platform",
+          "parameters": [
+            {
+              "name": "values",
+              "typescriptType": "number[]"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "passWideClosuresToPlatform(values:[i32])->i32",
+          "typescriptReturnType": "number"
+        },
+        {
+          "arity": 2,
+          "async": false,
+          "errorCodes": [],
+          "errorType": null,
+          "fingerprint": "e0ab7a6200a0cd93",
+          "javascriptName": "callListClosure",
+          "js": false,
+          "kind": "function",
+          "minArity": 2,
+          "name": "call_list_closure",
+          "parameters": [
+            {
+              "name": "id",
+              "typescriptType": "number"
+            },
+            {
+              "name": "values",
+              "typescriptType": "number[]"
+            }
+          ],
+          "platforms": [
+            "android"
+          ],
+          "rs": false,
+          "text": "callListClosure(id:i32,values:[i32])->i32",
+          "typescriptReturnType": "number"
         },
         {
           "arity": 0,

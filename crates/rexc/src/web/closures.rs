@@ -101,8 +101,8 @@ fn arguments(packed: wasm_bindgen::JsValue) -> js_sys::Array {
 fn register_rust_closure(handler: RustSyncHandler, is_async: bool) -> (u64, u64) {
     #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "
 export function rexc_make_rust_callback(id, isAsync) {
-  const call = (...args) => RexcWebHost.rexc_web_call_rust_sync_closure(id, args[0]);
-  const callback = isAsync ? async (...args) => call(...args) : call;
+  const call = (args) => RexcWebHost.rexc_web_call_rust_sync_closure(id, args);
+  const callback = isAsync ? async (args) => call(args) : call;
   callback.rexcRelease = () => RexcWebHost.rexc_web_release_rust_sync_closure(id);
   return callback;
 }")]

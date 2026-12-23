@@ -4,7 +4,7 @@ import {
   rexcWebClosureTableSize,
   rexcWebRustSyncClosureTableSize,
 } from "../../src/web/index.ts";
-import { rexcWebCallClosureAsync, rexcWebReleaseClosure } from "../../src/web/closures.ts";
+import { rexcWebCallClosureAsync, rexcWebReleaseClosure, rexcWebRetainClosure } from "../../src/web/closures.ts";
 import { RexcWebHost } from "../../src/web/host.ts";
 import { WebFixture } from "./stubs/typescript/WebFixture.gen.web.ts";
 import { WorkspaceShell } from "./stubs/typescript/WorkspaceShell.gen.web.ts";
@@ -47,6 +47,14 @@ describe("rexc web wasm", () => {
     const rustSyncBefore = rexcWebRustSyncClosureTableSize();
     const jsBeforeRustClosure = rexcWebClosureTableSize();
     expect(WebRust.passClosureToPlatform()).toBe(3);
+    for (const values of [[], [7], [7, 8]]) {
+      const total = values.reduce((sum, value) => sum + value, 0);
+      expect(WebRust.passWideClosuresToPlatform(values)).toBe(40 + total);
+      const sum = (list: number[]) => list.reduce((a, b) => a + b, 0);
+      expect(WebFixture.runWideCallbacks(values, (value, by) => value * by, sum)).toBe(40 + total);
+      const id = rexcWebRetainClosure((list) => sum(list as number[]));
+      expect(WebRust.callListClosure(id, values)).toBe(total);
+    }
     expect(rexcWebRustSyncClosureTableSize()).toBe(rustSyncBefore);
     expect(rexcWebClosureTableSize()).toBe(jsBeforeRustClosure);
     WebFixture.caption = "set-on-web";

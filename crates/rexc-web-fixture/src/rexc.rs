@@ -234,6 +234,34 @@ impl WebRust {
         let _ = open;
     }
 
+    /// The web platform calls a Rust closure of two arguments, then one whose only argument is a list.
+    pub fn pass_wide_closures_to_platform(values: Vec<i32>) -> i32 {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let scale = rexc::Closure::new(|value: i32, by: i32| value * by);
+            let total = rexc::Closure::new(|values: Vec<i32>| values.iter().sum::<i32>());
+            WebFixture::get().run_wide_callbacks(&values, &scale, &total).expect("run_wide_callbacks")
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = values;
+            0
+        }
+    }
+
+    /// Rust calls the JavaScript closure the web host keeps as `id` with a list.
+    pub fn call_list_closure(id: i32, values: Vec<i32>) -> i32 {
+        #[cfg(target_arch = "wasm32")]
+        {
+            rexc::Closure::<(Vec<i32>,), i32>::from_id(id as u64).call((values,)).expect("call")
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (id, values);
+            0
+        }
+    }
+
     /// Rust creates a closure, passes it to the web platform, then drops it.
     pub fn pass_closure_to_platform() -> i32 {
         #[cfg(target_arch = "wasm32")]
@@ -270,6 +298,12 @@ pub trait WebFixture {
     async fn echo_owner(&self, owner: &OwnerUsageRow) -> OwnerUsageRow;
     async fn echo_delayed(&self, text: &str) -> String;
     fn run_callback(&self, f: &rexc::Closure<(i32,), i32>) -> i32;
+    fn run_wide_callbacks(
+        &self,
+        values: &[i32],
+        scale: &rexc::Closure<(i32, i32), i32>,
+        total: &rexc::Closure<(Vec<i32>,), i32>,
+    ) -> i32;
     fn touch_buffer(&self, buffer: &rexc::RexcBuffer) -> i32;
     #[rexc(event)]
     fn tick(count: i32);

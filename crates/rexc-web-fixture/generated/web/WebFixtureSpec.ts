@@ -16,5 +16,6 @@ export interface WebFixtureSpec {
   echoOwner(owner: OwnerUsageRow): Promise<OwnerUsageRow>;
   echoDelayed(text: string): Promise<string>;
   runCallback(f: (arg0: number) => number): number;
+  runWideCallbacks(values: number[], scale: (arg0: number, arg1: number) => number, total: (arg0: number[]) => number): number;
   touchBuffer(buffer: object): number;
 }

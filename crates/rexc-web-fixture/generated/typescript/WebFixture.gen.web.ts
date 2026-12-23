@@ -31,6 +31,14 @@ export const WebFixture: WebFixtureModule & { name: string } = {
     } finally {
       rexcWebReleaseClosure(__rexc_c0);
     } },
+  runWideCallbacks(values: number[], scale: (arg0: number, arg1: number) => number, total: (arg0: number[]) => number) { const __rexc_c1 = rexcWebRetainClosure((__args) => scale(...(__args as Parameters<typeof scale>)));
+    const __rexc_c2 = rexcWebRetainClosure((__arg) => total(__arg as Parameters<typeof total>[0]));
+    try {
+      const __out = rexcWebInvoke("WebFixture", "runWideCallbacks", values, __rexc_c1, __rexc_c2); return (__out as number);
+    } finally {
+      rexcWebReleaseClosure(__rexc_c1);
+    rexcWebReleaseClosure(__rexc_c2);
+    } },
   touchBuffer(buffer: Uint8Array) { const __raw = rexcWebInvoke("WebFixture", "touchBuffer", buffer) as [unknown, ...Uint8Array[]]; const __out = __raw[0]; buffer.set(__raw[1]!.subarray(0, buffer.length)); return (__out as number); },
   /** Listens to one of the module's events (web). */
   addListener<E extends keyof WebFixtureEvents>(event: E, listener: WebFixtureEvents[E]) {

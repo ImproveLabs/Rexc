@@ -161,10 +161,11 @@ export const RexcWebHost = {
   rexc_web_host_retain_closure(
     callback: ((...args: unknown[]) => unknown) & { rexcRelease?: () => void },
   ) {
+    if (callback.rexcRelease) return rexcWebRetainClosure(callback, callback.rexcRelease);
     return rexcWebRetainClosure((packed: unknown) => {
       const args = Array.isArray(packed) ? packed : [packed];
       return callback(...args);
-    }, callback.rexcRelease);
+    });
   },
   rexc_web_host_release_closure(id: number) {
     rexcWebReleaseClosure(id);
