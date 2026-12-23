@@ -488,8 +488,9 @@ let result = rexc::block_on(callbacks.map_async("hi", &later))?;
   (returning one of those or nothing) is called with its values in 64-bit slots: nothing is boxed and nothing is
   allocated, for every such generated interface (`PrimitiveClosureAllocationTest`, `ArtBenchmarkTest`). On an
   emulator a call costs 12 ns and 0 bytes, against 9 ns for a bare `external fun`. A closure with a record or a
-  string still boxes and crosses through the buffer (16 bytes and 138 ns for `(KeyEvent) -> Boolean`) until REXC.md's
-  stage S7.
+  string crosses through the thread's buffer. A record argument allocates nothing either, as the thread keeps the writer
+  it goes through (`PrimitiveClosureAllocationTest`, on a desktop JVM; on an emulator it cost 16 bytes and 138 ns for
+  `(KeyEvent) -> Boolean` before that, not measured since). A returned record costs the record.
 
   On Apple there is nothing to declare: a sync closure parameter whose types are all `Bool`, `Int32`, `Int`, `Int64`,
   `Float` and `Double` (or that returns nothing) is called that way already, with its values in 64-bit slots on the

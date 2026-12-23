@@ -104,7 +104,10 @@ class ArtBenchmarkTest {
         val bytes = all.single { it.name == name }.bytesPerCall
         assertTrue(bytes < 1.0, "$name allocated $bytes bytes per call")
       }
-      assertTrue(all.single { it.name == "kotlin->rust closure (KeyEvent)->Boolean" }.bytesPerCall >= 16.0, "the boxed path allocated nothing: the measure is broken")
+      // A record in allocates nothing either: the thread keeps its record writer. A record out is at least the record.
+      val record = all.single { it.name == "kotlin->rust closure (KeyEvent)->Boolean" }.bytesPerCall
+      assertTrue(record < 1.0, "the record closure path allocated $record bytes per call")
+      assertTrue(all.single { it.name == "kotlin->rust closure (KeyEvent)->KeyEvent" }.bytesPerCall >= 16.0, "a returned record allocated nothing: the measure is broken")
       assertTrue(all.all { it.nanos.size == ROUNDS })
     }
   }

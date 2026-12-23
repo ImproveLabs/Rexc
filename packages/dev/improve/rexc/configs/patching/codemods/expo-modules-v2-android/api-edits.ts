@@ -649,6 +649,83 @@ export const API_EDITS: AnchoredEdits = {
       ],
     },
   ],
+  "api/src/main/kotlin/io/github/expo/modules/v2/binary/BinaryValueCodec.kt": [
+    {
+      replacements: [
+        {
+          from:
+            "import io.github.expo.modules.v2.records.readers.BufferRecordReader\n" +
+            "import io.github.expo.modules.v2.records.writers.BufferRecordWriter\n",
+          to:
+            "import io.github.expo.modules.v2.records.readRecord\n" +
+            "import io.github.expo.modules.v2.records.writeRecord\n",
+        },
+        {
+          from: "        RecordRegistry.typeFor(schemaId).codec.decode(BufferRecordReader(buf))\n",
+          to: "        buf.readRecord { RecordRegistry.typeFor(schemaId).codec.decode(it) }  // Rexc: with the thread's reader\n",
+        },
+        {
+          from:
+            "    val writer = BufferRecordWriter(buf)\n" + "    type.anyCodec.encode(value as Record, writer)\n",
+          to: "    buf.writeRecord { type.anyCodec.encode(value as Record, it) }  // Rexc: with the thread's writer\n",
+        },
+      ],
+    },
+  ],
+  "api/src/main/kotlin/io/github/expo/modules/v2/converters/RecordConverter.kt": [
+    {
+      replacements: [
+        {
+          from:
+            "import io.github.expo.modules.v2.records.readers.BufferRecordReader\n" +
+            "import io.github.expo.modules.v2.records.readers.MapRecordReader\n" +
+            "import io.github.expo.modules.v2.records.writers.BufferRecordWriter\n",
+          to:
+            "import io.github.expo.modules.v2.records.readRecord\n" +
+            "import io.github.expo.modules.v2.records.readers.MapRecordReader\n" +
+            "import io.github.expo.modules.v2.records.writeRecord\n",
+        },
+        {
+          from: "      recordType.anyCodec.encode(record, BufferRecordWriter(buf))\n",
+          to: "      buf.writeRecord { recordType.anyCodec.encode(record, it) }  // Rexc: with the thread's writer, not a new one\n",
+        },
+        {
+          from: "      recordType.anyCodec.decode(BufferRecordReader(buf))\n",
+          to: "      buf.readRecord { recordType.anyCodec.decode(it) }  // Rexc: with the thread's reader, not a new one\n",
+        },
+      ],
+    },
+  ],
+  "api/src/main/kotlin/io/github/expo/modules/v2/records/readers/BufferRecordReader.kt": [
+    {
+      replacements: [
+        {
+          from: "  private val buffer: BinaryBuffer,\n" + ") : RecordReader {\n",
+          to:
+            "  internal var current: BinaryBuffer?,\n" +
+            ") : RecordReader {\n" +
+            "  // Rexc: each thread keeps one reader, over the buffer of the record it reads (RecordBuffers).\n" +
+            "  private val buffer: BinaryBuffer get() = current!!\n" +
+            "\n",
+        },
+      ],
+    },
+  ],
+  "api/src/main/kotlin/io/github/expo/modules/v2/records/writers/BufferRecordWriter.kt": [
+    {
+      replacements: [
+        {
+          from: "  private val buffer: BinaryBuffer,\n" + ") : RecordWriter {\n",
+          to:
+            "  internal var current: BinaryBuffer?,\n" +
+            ") : RecordWriter {\n" +
+            "  // Rexc: each thread keeps one writer, over the buffer of the record it writes (RecordBuffers).\n" +
+            "  private val buffer: BinaryBuffer get() = current!!\n" +
+            "\n",
+        },
+      ],
+    },
+  ],
   "api/src/main/kotlin/io/github/expo/modules/v2/converters/FunctionConverter.kt": [
     {
       kind: "class_declaration",
