@@ -18,7 +18,7 @@ fn field_bounds(name: &Ident, fields: &[(Option<&Ident>, &Field)], traits: Token
     let mut predicates = Vec::new();
     for &(variant, f) in fields {
         let ty = &f.ty;
-        if crate::fields::recursive(ty, name) {
+        if crate::fields::recursive(ty, name) || crate::fields::always_crosses(ty) {
             continue;
         }
         let mut path = name.unraw().to_string();

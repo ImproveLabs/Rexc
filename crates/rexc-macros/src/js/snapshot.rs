@@ -13,7 +13,11 @@ pub fn snapshot(input: &DeriveInput, bounds: &TokenStream) -> TokenStream {
         }
     };
     let arms: Vec<_> = match &input.data {
-        Data::Struct(s) => vec![arm(quote!(Self), &s.fields)],
+        Data::Struct(s) => {
+            let fields = s.fields.iter().map(|f| f.ident.as_ref().unwrap());
+            let copy = quote!(Self{#(#fields: ::rexc::js::Snapshot::snapshot(&self.#fields)),*});
+            return implement(name, bounds, copy);
+        }
         Data::Enum(e) => e
             .variants
             .iter()
@@ -24,9 +28,13 @@ pub fn snapshot(input: &DeriveInput, bounds: &TokenStream) -> TokenStream {
             .collect(),
         _ => unreachable!(),
     };
+    implement(name, bounds, quote!(match self{#(#arms),*}))
+}
+
+fn implement(name: &syn::Ident, bounds: &TokenStream, copy: TokenStream) -> TokenStream {
     quote! {
       impl ::rexc::js::Snapshot for #name #bounds {
-         fn snapshot(&self)->Self{ match self{#(#arms),*} }
+         fn snapshot(&self)->Self{ #copy }
       }
     }
 }

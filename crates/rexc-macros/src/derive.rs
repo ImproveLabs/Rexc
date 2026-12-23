@@ -2,7 +2,7 @@
 //! and Swift read and write for the generated types. A record is its fields in order; an enum its raw value, the
 //! variant's name in camel case, as a string; a union an `i32` case index and then the case's values.
 
-use crate::fields::{fields, recursive};
+use crate::fields::{always_crosses, distinct, fields, recursive};
 use proc_macro2::TokenStream;
 use quote::quote;
 use rexc_decl::names::raw_value;
@@ -13,14 +13,20 @@ pub fn expand(input: &DeriveInput, kind: Derive) -> syn::Result<TokenStream> {
     rexc_decl::read_type(input, kind).map_err(|d| d.to_syn())?;
     let name = &input.ident;
     let codec = |ty: &syn::Type| {
-        if recursive(ty, name) {
+        if recursive(ty, name) || always_crosses(ty) {
             quote!(<() as rexc::fields::Field<#ty>>)
         } else {
             quote!(<__RexcCodec as rexc::fields::Field<#ty>>)
         }
     };
-    let all = fields(input).into_iter().map(|(_, field)| &field.ty).filter(|t| !recursive(t, name));
-    let bounds = quote! {where Self:rexc::fields::Fields<Codec=__RexcCodec>,#(__RexcCodec:rexc::fields::Field<#all>,)*};
+    let types = fields(input).into_iter().map(|(_, field)| &field.ty);
+    let bounded = distinct(types.filter(|ty| !recursive(ty, name) && !always_crosses(ty)));
+    let (generics, bounds) = if bounded.is_empty() {
+        (quote!(), quote!())
+    } else {
+        let codec = quote!(Self: rexc::fields::Fields<Codec = __RexcCodec>);
+        (quote!(<__RexcCodec>), quote!(where #codec, #(__RexcCodec: rexc::fields::Field<#bounded>,)*))
+    };
 
     let label = name.to_string();
     Ok(match (&input.data, kind) {
@@ -31,41 +37,26 @@ pub fn expand(input: &DeriveInput, kind: Derive) -> syn::Result<TokenStream> {
             // What every record does the same way is a function in `rexc::fields`: a program has thousands of records, and
             // the compiler holds all the code written here in memory at once.
             quote! {
-                impl<__RexcCodec> rexc::Encode for #name #bounds {
-                    const WIRE_SIZE: Option<usize> = rexc::fields::wire_size(&[#(#types::WIRE_SIZE),*]);
-                    const IS_CONTIGUOUS_LE_POD: bool = rexc::fields::contiguous(
+                impl #generics rexc::Encode for #name #bounds {
+                    const LAYOUT: rexc::fields::Layout = rexc::fields::Layout::of_record(
                         ::core::mem::size_of::<Self>(),
-                        &[#((::core::mem::offset_of!(Self, #fields), #types::WIRE_SIZE, #types::IS_CONTIGUOUS_LE_POD)),*],
+                        &[#((::core::mem::offset_of!(Self, #fields), #types::LAYOUT)),*],
                     );
 
                     #[inline]
                     fn encode(&self, out: &mut rexc::Writer) {
                         #(#types::encode(&self.#fields, out);)*
                     }
-
-                    #[inline]
-                    fn encode_slice(items: &[Self], out: &mut rexc::Writer)
-                    where
-                        Self: Sized,
-                    {
-                        rexc::fields::encode_slice(items, out)
-                    }
                 }
-                impl<__RexcCodec> rexc::Decode for #name #bounds {
-                    const WIRE_SIZE: Option<usize> = <Self as rexc::Encode>::WIRE_SIZE;
-                    const IS_CONTIGUOUS_LE_POD: bool = <Self as rexc::Encode>::IS_CONTIGUOUS_LE_POD;
+                impl #generics rexc::Decode for #name #bounds {
+                    const LAYOUT: rexc::fields::Layout = <Self as rexc::Encode>::LAYOUT;
 
                     #[inline]
                     fn decode(input: &mut rexc::Reader<'_>) -> rexc::Result<Self> {
                         Ok(#name { #(#fields: #types::decode(input)?,)* })
                     }
-
-                    #[inline]
-                    fn decode_vec(input: &mut rexc::Reader<'_>) -> rexc::Result<Vec<Self>> {
-                        rexc::fields::decode_vec(input)
-                    }
                 }
-                impl<__RexcCodec> rexc::Wire for #name #bounds {
+                impl #generics rexc::Wire for #name #bounds {
                     fn write(text: &mut rexc::wire::Text) {
                         text.record(#label, &[#((#field_names, #types::write)),*]);
                     }
@@ -183,13 +174,13 @@ pub fn expand(input: &DeriveInput, kind: Derive) -> syn::Result<TokenStream> {
             }
             let unknown = format!("is not a {label} case");
             quote! {
-                impl<__RexcCodec> rexc::Encode for #name #bounds {
+                impl #generics rexc::Encode for #name #bounds {
                     #[inline]
                     fn encode(&self, out: &mut rexc::Writer) {
                         match self { #(#encode)* }
                     }
                 }
-                impl<__RexcCodec> rexc::Decode for #name #bounds {
+                impl #generics rexc::Decode for #name #bounds {
                     #[inline]
                     fn decode(input: &mut rexc::Reader<'_>) -> rexc::Result<Self> {
                         match input.i32()? {
@@ -198,7 +189,7 @@ pub fn expand(input: &DeriveInput, kind: Derive) -> syn::Result<TokenStream> {
                         }
                     }
                 }
-                impl<__RexcCodec> rexc::Wire for #name #bounds {
+                impl #generics rexc::Wire for #name #bounds {
                     fn write(text: &mut rexc::wire::Text) {
                         text.union(#label, &[#(#wire),*]);
                     }

@@ -4,6 +4,7 @@
 //! is present), an `i32` count before a list, a map or a byte string, record fields in declaration order, an `i32`
 //! variant index before a union payload.
 
+use crate::fields::{self, Layout};
 use crate::{Error, Result};
 use std::borrow::Cow;
 
@@ -461,10 +462,13 @@ impl<'a> Reader<'a> {
 }
 
 pub trait Encode {
+    /// What a derived record says of itself, for the two constants below.
+    #[doc(hidden)]
+    const LAYOUT: Layout = Layout::UNKNOWN;
     /// Fixed wire size in bytes, if every value of this type encodes to the same length.
-    const WIRE_SIZE: Option<usize> = None;
+    const WIRE_SIZE: Option<usize> = Self::LAYOUT.size;
     /// Whether on little-endian targets a `&[Self]` is byte-for-byte identical to its wire encoding.
-    const IS_CONTIGUOUS_LE_POD: bool = false;
+    const IS_CONTIGUOUS_LE_POD: bool = Self::LAYOUT.whole;
 
     fn encode(&self, out: &mut Writer);
 
@@ -482,19 +486,19 @@ pub trait Encode {
     where
         Self: Sized,
     {
-        out.put_count(items.len());
-        for item in items {
-            item.encode(out)
-        }
+        fields::encode_slice(items, out)
     }
 }
 
 pub trait Decode: Sized {
     const MIN_WIRE_SIZE: usize = 1;
+    /// What a derived record says of itself, for the two constants below.
+    #[doc(hidden)]
+    const LAYOUT: Layout = Layout::UNKNOWN;
     /// Fixed wire size in bytes, if every value of this type encodes to the same length.
-    const WIRE_SIZE: Option<usize> = None;
+    const WIRE_SIZE: Option<usize> = Self::LAYOUT.size;
     /// Whether on little-endian targets any byte slice of length `size_of::<Self>()` is valid to copy into `Self`.
-    const IS_CONTIGUOUS_LE_POD: bool = false;
+    const IS_CONTIGUOUS_LE_POD: bool = Self::LAYOUT.whole;
 
     fn decode(input: &mut Reader<'_>) -> Result<Self>;
 
@@ -507,13 +511,7 @@ pub trait Decode: Sized {
     /// A list of these, after its `i32` count. `u8` reads its bytes at once.
     #[inline]
     fn decode_vec(input: &mut Reader<'_>) -> Result<Vec<Self>> {
-        let count = input.count()?;
-        let cap = count.min(input.remaining() / Self::MIN_WIRE_SIZE.max(1));
-        let mut out = Vec::with_capacity(cap);
-        for _ in 0..count {
-            out.push(Self::decode(input)?);
-        }
-        Ok(out)
+        fields::decode_vec(input)
     }
 }
 
