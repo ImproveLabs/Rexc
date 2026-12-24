@@ -98,7 +98,10 @@ fn main() {
                 })
                 .build()
                 .unwrap_or_else(|e| fail(1, &e.to_string()));
-            pool.install(|| tasks.par_iter().map(run_task).collect())
+            let plans = pool.install(|| tasks.par_iter().map(run_task).collect());
+            // The process ends once the files are written. Ending the threads would first free every crate they read.
+            std::mem::forget(pool);
+            plans
         } else {
             tasks.iter().map(run_task).collect()
         };
