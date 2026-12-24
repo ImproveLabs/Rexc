@@ -29,7 +29,7 @@ export const floorsWorkflow = defineWorkflow("floors", {
     },
     schedule: [{ cron: "0 7 * * *" }],
     push: {
-      branches: ["main"],
+      branches: ["trunk"],
       paths: ["floors/**"],
     },
   },

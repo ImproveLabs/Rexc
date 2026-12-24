@@ -4,7 +4,7 @@ The fastest each operation Rexc exposes can be on each platform, whatever Rexc d
 mechanisms are measured and the cheapest kept. These are the targets Rexc is held to.
 
 **Reference GitHub Actions run:** [`50523311751`](https://github.com/ImproveLabs/Rexc/actions/runs/50523311751)
-(commit `d3459289` on `main`, 2026-12-19, 11/11 jobs green, 3 independent trials per timed suite, 1,358 CI cases /
+(commit `d3459289` on `trunk`, 2026-12-19, 11/11 jobs green, 3 independent trials per timed suite, 1,358 CI cases /
 1,541 total Case IDs in [case-ids.txt](case-ids.txt)).
 
 - `apple/`: Rust ↔ Swift via [Divan](https://github.com/nvzqz/divan) 0.1.21 (`floors/` + `rexc-today/`) plus a
@@ -220,5 +220,5 @@ Workflow sources live in `packages/dev/improve/rexc/configs/github/workflows/flo
 bun --bun wac-fest generate --warn-only
 ```
 
-Triggers: `workflow_dispatch` (with optional `trials` input), nightly `schedule` (`0 6 * * *`), and pushes to `main`
+Triggers: `workflow_dispatch` (with optional `trials` input), nightly `schedule` (`0 6 * * *`), and pushes to `trunk`
 touching `floors/**` or the workflow files.

@@ -16,7 +16,7 @@ name: Floor Benchmarks
     - cron: 0 7 * * *
   push:
     branches:
-      - main
+      - trunk
     paths:
       - floors/**
 concurrency:

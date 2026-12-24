@@ -23,7 +23,7 @@ export const publishJob = {
     checkoutStep({ with: { "fetch-depth": 0 } }),
     setupNodeStep("26"),
     requireNpmTrustedPublishingStep(),
-    requireCommitOnBranchStep("main"),
+    requireCommitOnBranchStep("trunk"),
     downloadArtifactStep("tarballs", { name: "rexc-npm-tarballs" }),
     {
       name: "Publish platform packages and @improvelabs/rexc",

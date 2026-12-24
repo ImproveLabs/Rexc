@@ -10,11 +10,11 @@ Versions already present on each registry are skipped, so bumping one registry d
 
 ## Ship a release
 
-1. On `main`, bump the version(s) you are releasing (`hosts/node/package.json`, `crates/*/Cargo.toml`, and/or `packages/dev/improve/rexc/configs/patching/codemods/expo-modules-v2-android/build-edits.ts` + `expo-modules-core-59.patch` + `DEFAULT_MAVEN_VERSION` in `RexcAutolinkingSettingsPlugin.groovy`) and merge as usual.
+1. On `trunk`, bump the version(s) you are releasing (`hosts/node/package.json`, `crates/*/Cargo.toml`, and/or `packages/dev/improve/rexc/configs/patching/codemods/expo-modules-v2-android/build-edits.ts` + `expo-modules-core-59.patch` + `DEFAULT_MAVEN_VERSION` in `RexcAutolinkingSettingsPlugin.groovy`) and merge as usual.
 2. Push that commit to the release branch:
 
    ```sh
-   git push origin main:production
+   git push origin trunk:production
    ```
 
 The [Release workflow](../.github/workflows/release.yml) runs on `production`, skips anything already published,

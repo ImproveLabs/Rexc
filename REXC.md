@@ -1129,7 +1129,7 @@ One declaration does not pretend the platforms are the same:
 ## 13. Stages
 
 There is no compatibility window. Each stage replaces the class-first mechanism it supersedes and converts Rexc's own
-samples and tests in the same change; `main` may be broken between stages, and nothing is built to keep an old
+samples and tests in the same change; `trunk` may be broken between stages, and nothing is built to keep an old
 module working. S1, S2 and S3 proceed in parallel: the Android and Apple halves are built against Specs written by
 hand in the form of Appendix A, and take the generator's output as soon as S0 emits it.
 

@@ -7,4 +7,4 @@ is the Release workflow (`.github/workflows/release.yml`); each of its jobs is a
 
 `vp install` writes the YAML (the root `postinstall` runs `wac-fest generate`), so edit the `.ts` sources, never
 `.github/workflows/*.yml`, and commit the regenerated YAML with them. Release builds on a push to `production`, and
-`gh workflow run release.yml --ref main` is a dry run, which builds and stages without publishing.
+`gh workflow run release.yml --ref trunk` is a dry run, which builds and stages without publishing.

@@ -2,7 +2,7 @@
 
 Declare modules in Rust and implement the generated Specs in Kotlin and Swift. The package includes
 the `rexc` CLI, Rust crates, Android Gradle plugins and runtime, Apple pods, and the Bun and Node host.
-See [Autolinking](https://github.com/ImproveLabs/Rex/blob/main/docs/AUTOLINKING.md) for app setup.
+See [Autolinking](https://github.com/ImproveLabs/Rexc/blob/trunk/docs/AUTOLINKING.md) for app setup.
 
 ```sh
 rexc new my-module

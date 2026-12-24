@@ -15,7 +15,7 @@ export const publishCratesJob = {
   permissions: { contents: "read", "id-token": "write" },
   steps: [
     checkoutStep({ with: { "fetch-depth": 0 } }),
-    requireCommitOnBranchStep("main"),
+    requireCommitOnBranchStep("trunk"),
     {
       name: "Check which crates are missing on crates.io",
       id: "check",

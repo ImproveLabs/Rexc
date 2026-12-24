@@ -9,7 +9,7 @@ import { stageJob } from "#stage-job";
 
 /**
  * Builds, stages and publishes `@improvelabs/rexc` and its platform packages. Bump `hosts/node/package.json` on
- * `main`, then `git push origin main:production`. `gh workflow run release.yml --ref main` is a dry run: everything
+ * `trunk`, then `git push origin trunk:production`. `gh workflow run release.yml --ref trunk` is a dry run: everything
  * but the publish jobs.
  */
 export const releaseWorkflow = defineWorkflow("release", {

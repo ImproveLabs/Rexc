@@ -26,7 +26,7 @@ export const publishMavenCentralJob = {
   steps: [
     checkoutStep({ with: { submodules: true, "fetch-depth": 0 } }),
     ...workspaceSteps().slice(1),
-    requireCommitOnBranchStep("main"),
+    requireCommitOnBranchStep("trunk"),
     {
       name: "Check which artifacts are missing on Maven Central",
       id: "check",

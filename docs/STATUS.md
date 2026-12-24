@@ -178,7 +178,7 @@ holds it; the floor keeps nothing. A view per call cost 6.6 µs because each sen
 
 ### Android: Spec-first against class-first
 
-Android emulator, API 36, release builds of `rexc-device` (`ArtBenchmarkTest`), class-first (Rexc `main` before S2) and
+Android emulator, API 36, release builds of `rexc-device` (`ArtBenchmarkTest`), class-first (Rexc `trunk` before S2) and
 Spec-first (`android-spec`) installed in turn in one session, two runs each, median of 7 rounds of 500,000 calls, ns
 per call (bytes per call).
 
