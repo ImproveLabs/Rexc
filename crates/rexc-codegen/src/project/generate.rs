@@ -1,9 +1,10 @@
 use crate::coded;
 use rexc_decl::codes::{OUTPUT_COLLISION, STALE};
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use super::read::read_declared;
+use super::read::{read_declared, shared};
 use super::{files, read, Project};
 use crate::native_files::Native;
 
@@ -285,8 +286,23 @@ fn changed_declarations(project: &Project, old: &str, new: &str) -> Vec<String> 
     names
 }
 
+thread_local! {
+    /// Where each directory of the run resolves to ([`destination()`]).
+    static DIRECTORIES: RefCell<HashMap<PathBuf, PathBuf>> = RefCell::default();
+}
+
 /// Resolve aliases even when the output file or its directory has yet to be created.
 pub(super) fn destination(path: &Path) -> PathBuf {
+    // Resolving a path asks the system about each directory above it, so a file that is no link takes its directory's.
+    if let (Some(parent), Some(std::path::Component::Normal(name))) = (path.parent(), path.components().next_back()) {
+        if path.symlink_metadata().is_ok_and(|file| file.is_file()) {
+            return shared(&DIRECTORIES, parent, || resolved(parent)).join(name);
+        }
+    }
+    shared(&DIRECTORIES, path, || resolved(path))
+}
+
+fn resolved(path: &Path) -> PathBuf {
     if let Ok(full) = path.canonicalize() {
         return full;
     }

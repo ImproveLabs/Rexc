@@ -390,6 +390,7 @@ dependencies = [
 name = "rexc-codegen"
 version = "0.17.0"
 dependencies = [
+ "libc",
  "proc-macro2",
  "rayon",
  "rexc-decl",

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::thread::LocalKey;
 
 /// One crate's declarations.
 pub struct Project {
@@ -242,6 +243,23 @@ pub(super) fn canonicalize(path: &Path) -> std::io::Result<PathBuf> {
 /// reads.
 pub fn share_metadata() {
     SHARING.set(true);
+}
+
+/// `make()`, kept for `path` in `cache` on a thread that called [`share_metadata()`], and made each time on another.
+pub(super) fn shared<T: Clone>(
+    cache: &'static LocalKey<RefCell<HashMap<PathBuf, T>>>,
+    path: &Path,
+    make: impl FnOnce() -> T,
+) -> T {
+    if !SHARING.get() {
+        return make();
+    }
+    if let Some(known) = cache.with_borrow(|cache| cache.get(path).cloned()) {
+        return known;
+    }
+    let made = make();
+    cache.with_borrow_mut(|cache| cache.insert(path.to_path_buf(), made.clone()));
+    made
 }
 
 fn metadata(manifest_path: &Path) -> Result<Arc<serde_json::Value>, String> {

@@ -1,10 +1,11 @@
 //! Resolves each type to its declaring crate before pinning its layout or emitting its name.
 
-use super::Project;
+use super::{read::shared, Project};
 use crate::coded;
 use rexc_decl::codes::{DUPLICATE_TYPE, UNKNOWN_TYPE};
 use rexc_decl::{Declarations, RustType, TypeRef};
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 /// The names a member's type uses.
@@ -54,6 +55,14 @@ pub(super) fn projects_in_scope(project: &Project) -> Result<BTreeMap<&Path, &Pr
 /// The Swift output namespace known to the generator. SwiftPM collects the subdirectories of
 /// `Sources/<target>` into one module. For other layouts an explicit shared output directory is known.
 fn swift_type_scope(project: &Project) -> Option<PathBuf> {
+    thread_local! {
+        /// Each crate's, which every crate that depends on it asks for.
+        static SCOPES: RefCell<HashMap<PathBuf, Option<PathBuf>>> = RefCell::default();
+    }
+    shared(&SCOPES, &project.root, || find_swift_type_scope(project))
+}
+
+fn find_swift_type_scope(project: &Project) -> Option<PathBuf> {
     if !project.output_dirs.contains_key("swift")
         && !project.declarations.modules.iter().any(|module| module.swift.is_some())
     {

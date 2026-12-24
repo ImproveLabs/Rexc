@@ -9,6 +9,7 @@
 //! read and rendered in parallel, on every core unless `--jobs` or `REXC_CODEGEN_JOBS` says how many threads, then
 //! written and reported in the order given. Each written file is then named from
 //! the crate's directory, and every crate that fails is reported before the exit.
+//! With `REXC_CODEGEN_INTERACTIVE=1` it runs ahead of other work on a busy Mac, for a run that someone waits for.
 //! `explain` prints what an error code means and how to fix it.
 use rayon::prelude::*;
 use std::collections::BTreeMap;
@@ -35,6 +36,7 @@ fn main() {
         let mut workspace_rexc = Vec::<PathBuf>::new();
         let mut package = None;
         let mut declared_only = false;
+        let interactive = std::env::var_os("REXC_CODEGEN_INTERACTIVE").is_some_and(|value| value == "1");
         let mut jobs: Option<usize> = std::env::var("REXC_CODEGEN_JOBS").ok().and_then(|v| v.parse().ok());
         let mut rest = arguments.iter().skip(1);
         while let Some(argument) = rest.next() {
@@ -53,6 +55,9 @@ fn main() {
         }
         if manifests.is_empty() && declared_manifests.is_empty() && workspace_rexc.is_empty() {
             manifests.push("Cargo.toml".into());
+        }
+        if interactive {
+            become_interactive();
         }
         rexc_codegen::project::share_metadata();
         if let Some(package) = package {
@@ -86,6 +91,11 @@ fn main() {
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(jobs)
                 .stack_size(8 << 20)
+                .start_handler(move |_| {
+                    if interactive {
+                        become_interactive();
+                    }
+                })
                 .build()
                 .unwrap_or_else(|e| fail(1, &e.to_string()));
             pool.install(|| tasks.par_iter().map(run_task).collect())
@@ -124,6 +134,16 @@ fn main() {
         return;
     }
     fail(2, concat!("usage: ", generate_usage!(), " | explain <REXCnnnn>"))
+}
+
+/// Puts the calling thread ahead of those at the default priority, such as a build's. It needs no privileges.
+fn become_interactive() {
+    #[cfg(target_os = "macos")]
+    // SAFETY: it changes nothing but the calling thread's scheduling. It fails only for a thread that opted out of
+    // QoS, which then runs as it did.
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
+    }
 }
 
 fn report(message: &str) {

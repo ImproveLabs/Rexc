@@ -16,3 +16,7 @@ proc-macro2 = "1"
 # Reads and renders the crates of one run in parallel.
 rayon = "1"
 rexc-decl = { version = "0.17.0", path = "../rexc-decl", features = ["codegen"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Raises the thread's priority (`REXC_CODEGEN_INTERACTIVE`).
+libc = "0.2"
