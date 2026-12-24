@@ -173,19 +173,6 @@ func encodeExpected() -> [UInt8] {
   #expect(decodedJson == json)
 }
 
-@Test func invalidUTF8IsRepairedNotKept() throws {
-  // Longer than a small string (15 bytes), and as one.
-  for text in ["ab", "abcdefghijklmnopqrstuvwxyz"] {
-    let encoded = [UInt8(text.utf8.count + 2), 0, 0, 0] + Array(text.utf8) + [0xff, 0xc3]
-    let decoded = try encoded.withUnsafeBytes { raw throws -> String in
-      var reader = RexcReader(raw.baseAddress, raw.count)
-      return try String(rexcFrom: &reader)
-    }
-    #expect(decoded == text + "\u{fffd}\u{fffd}")
-    #expect(String(validating: decoded.utf8, as: UTF8.self) != nil)
-  }
-}
-
 /// SplitMix64, so that a failure's seed makes the same bytes again.
 struct SeededGenerator: RandomNumberGenerator {
   var state: UInt64
@@ -198,27 +185,31 @@ struct SeededGenerator: RandomNumberGenerator {
   }
 }
 
-func randomJson(_ random: inout SeededGenerator, depth: Int = 0) -> JsonValue {
+/// With `ascii`, every byte of the value's encoding is under 0x80 too.
+func randomJson(_ random: inout SeededGenerator, ascii: Bool = false, depth: Int = 0) -> JsonValue {
   func text() -> String {
-    String((0..<Int.random(in: 0...20, using: &random)).map { _ in "aZ0é漢🚀\0\n".randomElement(using: &random)! })
+    String((0..<Int.random(in: 0...20, using: &random)).map { _ in (ascii ? "aZ0 \0\n" : "aZ0é漢🚀\0\n").randomElement(using: &random)! })
   }
   switch Int.random(in: 0...(depth < 4 ? 6 : 4), using: &random) {
   case 0: return .undefined
   case 1: return .null
   case 2: return .bool(Bool.random(using: &random))
-  case 3: return .number(Double.random(in: -1e9...1e9, using: &random))
+  case 3: return .number(ascii ? [0, 2, 3, 4, 8].randomElement(using: &random)! : .random(in: -1e9...1e9, using: &random))
   case 4: return .string(text())
-  case 5: return .array((0..<Int.random(in: 0...4, using: &random)).map { _ in randomJson(&random, depth: depth + 1) })
+  case 5:
+    return .array(
+      (0..<Int.random(in: 0...4, using: &random)).map { _ in randomJson(&random, ascii: ascii, depth: depth + 1) })
   default:
     return .object(
       OrderedMap(
         (0..<Int.random(in: 0...4, using: &random)).map { _ in
-          (key: text(), value: randomJson(&random, depth: depth + 1))
+          (key: text(), value: randomJson(&random, ascii: ascii, depth: depth + 1))
         }))
   }
 }
 
-/// Random values come back as they were, and cut or damaged bytes are an error or another value, never a crash.
+/// Random values come back as they were, and cut or damaged bytes are an error or another value, never a crash. The
+/// damage keeps every byte ASCII, so that whatever is read as text is valid UTF-8: `String`'s decoder trusts it.
 @Test(arguments: UInt64(0)..<300)
 func randomAndDamagedBytesNeverCrashTheReader(seed: UInt64) throws {
   func decode<T: RexcDecodable>(_: T.Type, _ encoded: [UInt8]) throws -> T {
@@ -229,23 +220,28 @@ func randomAndDamagedBytesNeverCrashTheReader(seed: UInt64) throws {
     var reader = RexcReader(copy.baseAddress, copy.count)
     return try T(rexcFrom: &reader)
   }
+  func encode(_ value: JsonValue) -> [UInt8] {
+    var writer = RexcWriter()
+    value.rexcEncode(into: &writer)
+    var buffer = rexc_buf()
+    writer.finish(into: &buffer)
+    defer { free(buffer.ptr) }
+    return Array(UnsafeBufferPointer(start: buffer.ptr, count: buffer.len))
+  }
   var random = SeededGenerator(state: seed)
   let value = randomJson(&random)
-  var writer = RexcWriter()
-  value.rexcEncode(into: &writer)
-  var buffer = rexc_buf()
-  writer.finish(into: &buffer)
-  defer { free(buffer.ptr) }
-  let encoded = Array(UnsafeBufferPointer(start: buffer.ptr, count: buffer.len))
+  let encoded = encode(value)
   #expect(try decode(JsonValue.self, encoded) == value)
 
   for end in 0..<encoded.count {
     #expect(throws: RexcDecodeError.self) { try decode(JsonValue.self, Array(encoded[..<end])) }
   }
+  let ascii = encode(randomJson(&random, ascii: true))
+  #expect(ascii.allSatisfy { $0 < 0x80 })
   for _ in 0..<50 {
-    var damaged = encoded
+    var damaged = ascii
     for _ in 0...Int.random(in: 0...3, using: &random) {
-      damaged[Int.random(in: 0..<damaged.count, using: &random)] = UInt8.random(in: 0...255, using: &random)
+      damaged[Int.random(in: 0..<damaged.count, using: &random)] = UInt8.random(in: 0...127, using: &random)
     }
     _ = try? decode(JsonValue.self, damaged)
     _ = try? decode(String.self, damaged)

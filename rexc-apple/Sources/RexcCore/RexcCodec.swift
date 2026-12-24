@@ -19,7 +19,7 @@ import ExpoModulesCore
 // - Date: seconds since 1970 as a Double.
 // - A @RexcRecord: its stored properties in declaration order. A RexcEnum: its raw value.
 //
-// Bulk text such as terminal output should cross as `Data`, whose bytes aren't checked.
+// Bulk text such as terminal output should cross as `Data`: Rust checks the text it reads.
 
 /// How a reference (a `SharedRef<T>`, a `RexcBuffer`, a Rust closure) crosses in a buffer: arguments and payloads are
 /// lent, results are given (DESIGN.md, "Platform objects"). A lent pointer is +0, valid while the writer's side keeps
@@ -333,6 +333,18 @@ extension Float: RexcCodable {
 
 // MARK: - Strings and bytes
 
+/// The standard library's initializer that skips the UTF-8 check: exported and ABI-stable, but not public, so it is
+/// looked up once. The public one takes 16 to 28 times as long for 1 KiB that isn't ASCII (`floors/apple/results`).
+/// Rust writes every string that is read here from a `str`, which is always valid UTF-8; invalid bytes would make a
+/// broken `String`.
+@usableFromInline
+let _rexcUncheckedFromUTF8: (@convention(thin) (UnsafeBufferPointer<UInt8>) -> String)? = {
+  guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "$sSS18_uncheckedFromUTF8ySSSRys5UInt8VGFZ") else {
+    return nil
+  }
+  return unsafeBitCast(sym, to: (@convention(thin) (UnsafeBufferPointer<UInt8>) -> String).self)
+}()
+
 extension String: RexcCodable {
   /// Native UTF-8: a non-negative Int32 byte length followed by the raw UTF-8 bytes.
   @inlinable
@@ -348,8 +360,11 @@ extension String: RexcCodable {
   public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
     let length = try reader.readCount()
     let bytes = try reader.readBytes(length)
-    // Checks the bytes: a `String` over invalid UTF-8 is undefined behaviour, and the unchecked initializer is private.
-    self = String(decoding: bytes, as: UTF8.self)
+    if let fn = _rexcUncheckedFromUTF8 {
+      self = fn(bytes.bindMemory(to: UInt8.self))
+    } else {
+      self = String(decoding: bytes, as: UTF8.self)
+    }
   }
 }
 

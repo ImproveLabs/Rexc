@@ -109,7 +109,7 @@ that one declaration, so they cannot disagree.
   `fn(A,B)->R`, platform objects `ref`, async members `async (A)->R`. Its fingerprint is pinned in the Spec. It has no
   `throws`, since every Rust call returns a `Result`, and no transport details.
 - **Text** crosses on Android as Expo's format does: ASCII bytes, or UTF-16LE when a string has a non-ASCII character. On
-  Apple it crosses as UTF-8, which the reader checks: Swift repairs invalid bytes, Rust refuses them. Bulk text belongs
+  Apple it crosses as UTF-8, which Rust checks and Swift doesn't, since a Rust `str` is always valid. Bulk text belongs
   in bytes or a `RexcBuffer`.
 
 ### Bun and Node
