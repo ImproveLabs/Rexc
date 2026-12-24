@@ -346,7 +346,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rexc"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "async-executor",
  "futures-lite",
@@ -381,14 +381,14 @@ dependencies = [
 
 [[package]]
 name = "rexc-buffer"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "rexc-decl",
 ]
 
 [[package]]
 name = "rexc-codegen"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "libc",
  "proc-macro2",
@@ -407,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "rexc-decl"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -417,7 +417,7 @@ dependencies = [
 
 [[package]]
 name = "rexc-macros"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "proc-macro2",
  "quote",

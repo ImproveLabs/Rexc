@@ -1,6 +1,6 @@
 [package]
 name = "rexc-decl"
-version = "0.17.0"
+version = "0.18.0"
 description = "Reads Rexc declarations written in Rust (records, enums, unions and module traits) into one model, for the attribute macro and rexc-codegen alike"
 edition = "2021"
 license = "MIT"
