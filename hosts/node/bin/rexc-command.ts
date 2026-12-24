@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { defineCommand } from "citty-universal";
 import {
   appleBuildFromXcode,
@@ -33,7 +33,7 @@ import {
 } from "../src/autolinking/index.ts";
 import { rexcNodeTypesCommand } from "./rexc-node-types-command.ts";
 import { explainAutolinking } from "../src/autolinking/explain.ts";
-import { REXC_CRATES } from "../src/autolinking/crate.ts";
+import { findCrateManifest, REXC_CRATES } from "../src/autolinking/crate.ts";
 
 function findProjectRoot(start: string): string {
   for (let dir = resolve(start); ; dir = dirname(dir)) {
@@ -50,7 +50,7 @@ function resolveCodegenManifests(
   all: boolean,
   projectArg: string | undefined,
 ): { manifests: CodegenTarget[]; resolution?: ReturnType<typeof resolveModules> } {
-  if (all || (!crateArg && !existsSync(join(cwd, "Cargo.toml")) && !readModuleConfig(cwd)?.crate)) {
+  if (all || (!crateArg && !findCrateManifest(cwd) && !readModuleConfig(cwd)?.crate)) {
     const projectRoot = findProjectRoot(projectArg ?? cwd);
     const resolution = resolveModules(projectRoot);
     const crates = codegenCrates(resolution);
@@ -60,14 +60,14 @@ function resolveCodegenManifests(
     return { manifests: crates, resolution };
   }
   const named = (manifest: string): { manifests: CodegenTarget[] } => ({ manifests: [{ manifest, discovered: false }] });
+  const manifestIn = (dir: string) => findCrateManifest(dir) ?? join(dir, "Cargo.toml");
   if (crateArg) {
     const target = resolve(cwd, crateArg);
-    return named(target.endsWith("Cargo.toml") ? target : join(target, "Cargo.toml"));
+    return named(["Cargo.toml", "package.json"].includes(basename(target)) ? target : manifestIn(target));
   }
-  const direct = join(cwd, "Cargo.toml");
-  if (existsSync(direct)) return named(direct);
+  if (findCrateManifest(cwd)) return named(manifestIn(cwd));
   const modConfig = readModuleConfig(cwd);
-  if (modConfig?.crate) return named(join(cwd, modConfig.crate, "Cargo.toml"));
+  if (modConfig?.crate) return named(manifestIn(join(cwd, modConfig.crate)));
   throw new Error("pass a crate path or --all (no Cargo.toml, or expo-module.config.json with a \"rexc\" crate, in current directory)");
 }
 
@@ -78,7 +78,7 @@ function runCodegenCommand(check: boolean, args: { crate?: string; all: boolean;
   const { manifests, resolution: cachedResolution } = resolveCodegenManifests(cwd, args.crate, args.all, args.project);
   if (args.package && manifests.length > 1) throw new Error("--package picks a member of one workspace: give its Cargo.toml, not --all");
   for (const { manifest } of manifests) {
-    if (!existsSync(manifest)) throw new Error(`no Cargo.toml at ${manifest}`);
+    if (!existsSync(manifest)) throw new Error(`no ${basename(manifest)} at ${manifest}`);
   }
   const binary = findCodegen(rexc, codegenTargetDir(rexc, projectRoot));
   const subcommand = check ? "check" : "generate";
@@ -153,7 +153,8 @@ export function runCargo(cargoArgs: string[], cwd = process.cwd()): number {
     const projectRoot = findProjectRoot(cwd);
     const resolution = resolveModules(projectRoot);
     for (const module of resolution.modules) {
-      if (module.crate) configs.push(`patch.crates-io.${module.crate.package}.path=${tomlString(module.crate.dir)}`);
+      // A Flatcap package is taken by path only, as a module of its crate.
+      if (module.crate && !module.crate.use) configs.push(`patch.crates-io.${module.crate.package}.path=${tomlString(module.crate.dir)}`);
     }
   } catch {
     // Running outside an app package is fine: only Rexc itself is patched.
@@ -170,7 +171,7 @@ export function runCargo(cargoArgs: string[], cwd = process.cwd()): number {
 const generateCommand = defineCommand({
   meta: { name: "generate", description: "Generate Kotlin, Swift, TypeScript, and rexc.json from Rust declarations" },
   args: {
-    crate: { type: "positional", required: false, description: "Crate directory or Cargo.toml (defaults to current crate or module)" },
+    crate: { type: "positional", required: false, description: "Crate directory or manifest (defaults to current crate or module)" },
     all: { type: "boolean", default: false, description: "Generate for every local module, link.crates entry and Rexc crate of the app's Cargo workspace" },
     package: { type: "string", alias: "p", description: "Cargo workspace package name" },
     project: { type: "string", description: "App root directory (for --all)" },
@@ -183,7 +184,7 @@ const generateCommand = defineCommand({
 const checkCommand = defineCommand({
   meta: { name: "check", description: "Verify that generated files are up to date with Rust declarations" },
   args: {
-    crate: { type: "positional", required: false, description: "Crate directory or Cargo.toml (defaults to current crate or module)" },
+    crate: { type: "positional", required: false, description: "Crate directory or manifest (defaults to current crate or module)" },
     all: { type: "boolean", default: false, description: "Check every local module, link.crates entry and Rexc crate of the app's Cargo workspace" },
     package: { type: "string", alias: "p", description: "Cargo workspace package name" },
     project: { type: "string", description: "App root directory (for --all)" },

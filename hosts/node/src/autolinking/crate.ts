@@ -1,10 +1,20 @@
-// A module's or app's Rust crate, as autolinking needs it: read from Cargo.toml with smol-toml and from the
-// generated rexc.json manifest.
+// A module's or app's Rust crate, as autolinking needs it: read from Cargo.toml with smol-toml (for a Flatcap package,
+// from its package.json) and from the generated rexc.json manifest.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parse } from "smol-toml";
 import { type Cfg, eitherCfg, targetCfg } from "./cfg.ts";
 import { ConfigError, readJson, type LinkPlatform } from "./config.ts";
+import {
+  clearSharedCrates,
+  missingManifest,
+  packageManifestPath,
+  packagesTaken,
+  type PackageUse,
+  readPackageManifest,
+  type Table,
+  table,
+} from "./flatcap.ts";
 
 /** Rexc's crates, by their crates.io names, which are also their folders under `crates/` (docs/AUTOLINKING.md, "How a
  * module crate depends on Rexc"). A module crate takes them by name (`rexc = { version = "*" }`), and
@@ -24,12 +34,18 @@ export interface RexcDependency {
 
 export interface ResolvedCrate {
   dir: string;
+  /** Its Cargo.toml, or a Flatcap package's package.json. */
+  manifest: string;
   /** `[lib] crate-type` from Cargo.toml when present. */
   crateTypes: string[];
   /** The package name (`[package] name`), the dependency key in the link crate. */
   package: string;
   /** The library name (`[lib] name`, else the package name with `-` as `_`), the name in Rust paths. */
   lib: string;
+  /** What names it in the link crate: `lib`, or `<shared crate>::<lib>` for a Flatcap package. */
+  rustPath: string;
+  /** For a Flatcap package, how the link crate depends on it. */
+  use?: PackageUse;
   /** The library entry file (`[lib] path`, defaulting to `"src/lib.rs"`). */
   libPath: string;
   /** How the crate depends on `rexc`, when it does. */
@@ -89,9 +105,6 @@ export interface ManifestStart {
   source: string;
 }
 
-type Table = Record<string, unknown>;
-const table = (value: unknown): Table => (value && typeof value === "object" ? (value as Table) : {});
-
 interface WorkspaceInfo {
   dir: string;
   dependencies: Table;
@@ -134,13 +147,10 @@ function enclosingWorkspace(dir: string): WorkspaceInfo | undefined {
 export function crateManifestPath(dir: string, crateToml?: Table, workspace = enclosingWorkspace(dir)): string {
   let toml = crateToml;
   if (!toml) {
-    const manifest = join(dir, "Cargo.toml");
-    if (existsSync(manifest)) {
-      try {
-        toml = parse(readFileSync(manifest, "utf8")) as Table;
-      } catch {
-        toml = undefined;
-      }
+    try {
+      toml = readManifest(dir).toml;
+    } catch {
+      toml = undefined;
     }
   }
   const own = table(table(table(toml?.package).metadata).rexc);
@@ -162,6 +172,28 @@ const crateCache = new Map<string, ResolvedCrate>();
 
 export function clearCrateCache(): void {
   crateCache.clear();
+  clearSharedCrates();
+}
+
+/** The manifest of the crate in `dir`: its Cargo.toml, or a Flatcap package's package.json. `undefined` when `dir` is
+ * the folder of neither. */
+export function findCrateManifest(dir: string): string | undefined {
+  const manifest = join(dir, "Cargo.toml");
+  return existsSync(manifest) ? manifest : packageManifestPath(dir);
+}
+
+function readManifest(dir: string): { manifest: string; toml: Table; use?: PackageUse } {
+  const manifest = join(dir, "Cargo.toml");
+  if (!existsSync(manifest)) {
+    const found = readPackageManifest(dir);
+    if (!found) throw new ConfigError(missingManifest(dir));
+    return { manifest: join(dir, "package.json"), ...found };
+  }
+  try {
+    return { manifest, toml: parse(readFileSync(manifest, "utf8")) as Table };
+  } catch (error) {
+    throw new ConfigError(`${manifest}: ${(error as Error).message}`);
+  }
 }
 
 export function readCrate(dir: string): ResolvedCrate {
@@ -174,14 +206,7 @@ export function readCrate(dir: string): ResolvedCrate {
 }
 
 function readCrateUncached(dir: string): ResolvedCrate {
-  const manifest = join(dir, "Cargo.toml");
-  if (!existsSync(manifest)) throw new ConfigError(`${manifest}: no Cargo.toml`);
-  let toml: Table;
-  try {
-    toml = parse(readFileSync(manifest, "utf8")) as Table;
-  } catch (error) {
-    throw new ConfigError(`${manifest}: ${(error as Error).message}`);
-  }
+  const { manifest, toml, use } = readManifest(dir);
   const pkg = table(toml.package);
   if (typeof pkg.name !== "string") throw new ConfigError(`${manifest}: no [package] name`);
   const libTable = table(toml.lib);
@@ -202,7 +227,7 @@ function readCrateUncached(dir: string): ResolvedCrate {
     dependencies.push({ group: table(table(target).dependencies), cfg, normal: true });
     dependencies.push({ group: table(table(target)["build-dependencies"]), cfg, normal: false });
   }
-  const enabled = defaultEnabledDependencies(table(toml.features));
+  const { enabled, features: addedFeatures } = defaultEnabledDependencies(table(toml.features));
   const linked: ResolvedCrate["linked"] = { paths: [], named: [], cfg: new Map() };
   // Each linked dependency's condition, null when some table names it for every target.
   const conditions = new Map<string, Cfg | null>();
@@ -219,35 +244,44 @@ function readCrateUncached(dir: string): ResolvedCrate {
   for (const { key, value, cfg, normal: isNormal } of entries) {
     let spec = typeof value === "string" ? { version: value } : table(value);
     let base = dir;
+    const features = [...strings(spec.features), ...(addedFeatures.get(key) ?? [])];
     if (spec.workspace === true && workspace) {
       const inherited = workspace.dependencies[key];
       spec = { ...(typeof inherited === "string" ? { version: inherited } : table(inherited)), ...spec };
+      features.push(...strings(table(inherited).features));
       base = workspace.dir;
     }
     const name = typeof spec.package === "string" ? spec.package : key;
     const byName = typeof spec.path !== "string" && spec.git === undefined && spec.registry === undefined;
+    // Flatcap packages are taken as features of one crate: each is a crate taken by path here.
+    const path = typeof spec.path === "string" ? resolve(base, spec.path) : undefined;
+    const paths = path === undefined ? [] : packagesTaken(path, features) ?? [path];
     if (isNormal && name !== REXC_PACKAGE && (spec.optional !== true || enabled.has(key))) {
       if (byName) link(linked.named, name, cfg);
-      if (typeof spec.path === "string") link(linked.paths, resolve(base, spec.path), cfg);
+      for (const taken of paths) link(linked.paths, taken, cfg);
     }
     if (name === REXC_PACKAGE) {
       rexc = {
         named: byName,
         path: typeof spec.path === "string" ? resolve(dir, spec.path) : undefined,
-        features: Array.isArray(spec.features) ? spec.features.filter((f): f is string => typeof f === "string") : [],
+        features: strings(spec.features),
       };
     } else if (byName) {
       namedDependencies.push(name);
-    } else if (typeof spec.path === "string") {
-      pathDependencies.push(resolve(base, spec.path));
+    } else {
+      pathDependencies.push(...paths);
     }
   }
   for (const [id, cfg] of conditions) if (cfg !== null) linked.cfg.set(id, cfg);
+  const lib = typeof libName === "string" ? libName : pkg.name.replaceAll("-", "_");
   return {
     dir,
+    manifest,
     crateTypes,
     package: pkg.name,
-    lib: typeof libName === "string" ? libName : pkg.name.replaceAll("-", "_"),
+    lib,
+    rustPath: use ? `${use.name.replaceAll("-", "_")}::${lib}` : lib,
+    use,
     libPath,
     rexc,
     namedDependencies,
@@ -262,9 +296,13 @@ export function crateSourceDir(crate: Pick<ResolvedCrate, "dir" | "libPath">): s
   return dirname(join(crate.dir, crate.libPath));
 }
 
-/** The optional dependencies the `default` feature turns on, directly or through other features. */
-function defaultEnabledDependencies(features: Table): Set<string> {
+const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
+
+/** The optional dependencies the `default` feature turns on, directly or through other features, and the features it
+ * adds to dependencies. */
+function defaultEnabledDependencies(features: Table): { enabled: Set<string>; features: Map<string, string[]> } {
   const enabled = new Set<string>();
+  const added = new Map<string, string[]>();
   const seen = new Set<string>();
   const visit = (feature: string) => {
     if (seen.has(feature)) return;
@@ -279,14 +317,16 @@ function defaultEnabledDependencies(features: Table): Set<string> {
       if (typeof entry !== "string") continue;
       if (entry.startsWith("dep:")) enabled.add(entry.slice(4));
       else if (entry.includes("/")) {
-        const [dependency] = entry.split("/");
+        const [dependency = "", on = ""] = entry.split("/");
+        const name = dependency.replace(/\?$/, "");
+        added.set(name, [...(added.get(name) ?? []), on]);
         // `name?/feature` only adds a feature when something else turns the dependency on.
         if (dependency && !dependency.endsWith("?")) enabled.add(dependency);
       } else visit(entry);
     }
   };
   visit("default");
-  return enabled;
+  return { enabled, features: added };
 }
 
 interface ManifestModule {

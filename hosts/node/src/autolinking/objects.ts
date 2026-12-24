@@ -3,7 +3,8 @@
 // object at the crate that defines it, so no crate has to re-export another's type.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { crateSourceDir, readCrate, type ResolvedCrate } from "./crate.ts";
+import { crateSourceDir, findCrateManifest, readCrate, type ResolvedCrate } from "./crate.ts";
+import { moduleName } from "./flatcap.ts";
 
 const NOT_CRATES = new Set(["crate", "self", "super", "std", "core", "alloc"]);
 const ROOT_SKIP_DIRS = new Set([
@@ -28,7 +29,7 @@ function sources(dir: string, rootDir?: string): string[] {
     const path = join(dir, entry);
     if (statSync(path).isDirectory()) {
       if (atRoot && ROOT_SKIP_DIRS.has(entry)) return [];
-      if (rootDir !== undefined && existsSync(join(path, "Cargo.toml"))) return [];
+      if (rootDir !== undefined && findCrateManifest(path) !== undefined) return [];
       return sources(path, rootDir);
     }
     if (atRoot && entry === "build.rs") return [];
@@ -84,6 +85,14 @@ function cachedSources(srcDir: string, rootDir?: string): string[] {
   return cached;
 }
 
+/** What a `use` path in `declaring` calls the crate it starts from, in the terms of `dependency`. A Flatcap package is
+ * named after what leads to it: `super` or `crate` in another package, and the shared crate's name elsewhere. */
+function crateNamed(path: string[], declaring: ResolvedCrate, dependency: ResolvedCrate): string | undefined {
+  if (!dependency.use) return NOT_CRATES.has(path[0] ?? "") ? undefined : path[0];
+  const leads = declaring.use ? ["crate", "self", "super"] : [dependency.rustPath.split("::")[0]];
+  return moduleName(path.find((segment) => !leads.includes(segment)) ?? "");
+}
+
 /** The crate that defines `name`, when `declaring` imports it from another path dependency; otherwise `undefined`
  * (the declaring crate defines it, and names it at its root). */
 export function definingCrate(declaring: ResolvedCrate, name: string): ResolvedCrate | undefined {
@@ -94,11 +103,11 @@ export function definingCrate(declaring: ResolvedCrate, name: string): ResolvedC
   for (const text of files) {
     for (const match of text.matchAll(/\buse\s+([^;]+);/g)) {
       for (const path of flatten(match[1] ?? "")) {
-        if (path.length < 2 || path[path.length - 1] !== name || NOT_CRATES.has(path[0] ?? "")) continue;
+        if (path.length < 2 || path[path.length - 1] !== name) continue;
         for (const dir of declaring.pathDependencies) {
-          if (!existsSync(join(dir, "Cargo.toml"))) continue;
+          if (findCrateManifest(dir) === undefined) continue;
           const dependency = readCrate(dir);
-          if (dependency.lib === path[0]) return dependency;
+          if (dependency.lib === crateNamed(path, declaring, dependency)) return dependency;
         }
       }
     }

@@ -916,7 +916,9 @@ rexc-codegen explain  REXC0210                                                  
   module tree from the root file, following Rust's path rules for inline modules, module files and `#[path]`. It skips `#[cfg(test)]` modules and collects every
   `#[rexc::module]` trait and impl, every `#[rexc::object]` impl and `#[rexc::listener]`, every type with a Rexc derive
   (`ErrorCodes` included), every constant, service, provider and start hook, and every buffer layout. It reads
-  source text with `syn`; it does not compile the crate, so it works on a crate that does not build yet.
+  source text with `syn`; it does not compile the crate, so it works on a crate that does not build yet. Flatcap's
+  packages, the modules of one generated crate, are read as a crate each, with their `package.json` for a manifest
+  (docs/AUTOLINKING.md, "Flatcap packages").
 - **One reader.** The macros and the generator parse a declaration with the same crate (`rexc-decl`: the parser, the
   model, the checks and the canonical text). A declaration cannot mean one thing to `rustc` and another to the
   generator.

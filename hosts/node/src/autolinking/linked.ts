@@ -3,11 +3,11 @@
 // the linked ones and every crate in their dependency closure that declares or provides a service or has a start
 // hook, so a crate nothing lists by name still has its provider installed and its hooks run. A service with no
 // provider, or with two, is an error here, when `rexc` writes the link crate, naming the service and the crates.
-import { existsSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { bothCfg, type Cfg, cfgMayHold, eitherCfg, formatCfg } from "./cfg.ts";
 import { workspaceRexcCrates } from "./codegen-crates.ts";
 import {
+  findCrateManifest,
   type LinkedPlatform,
   type ManifestProvider,
   type ManifestService,
@@ -31,7 +31,7 @@ export const LINKED_PLATFORMS: readonly LinkedPlatform[] = ["android", "apple", 
 
 interface Service extends ManifestService {
   crate: ResolvedCrate;
-  /** `<lib>::<Trait>`, as the link crate names it. */
+  /** `<lib>::<Trait>`, as providers name it. */
   path: string;
 }
 
@@ -149,8 +149,8 @@ export function linked(roots: ResolvedCrate[], byPackage: Map<string, ResolvedCr
       );
       if (platforms.length === 0) continue;
       const cfg = bothCfg(graph.cfg.get(service.crate.dir), graph.cfg.get(provider.crate.dir));
-      const line = `ok &= ::rexc::services::install::<dyn ${service.path}>(::std::boxed::Box::leak(
-        ::std::boxed::Box::<${provider.crate.lib}::${provider.type}>::default(),
+      const line = `ok &= ::rexc::services::install::<dyn ${service.crate.rustPath}::${service.name}>(::std::boxed::Box::leak(
+        ::std::boxed::Box::<${provider.crate.rustPath}::${provider.type}>::default(),
     ));`;
       installs.push(`    // ${service.path} <- ${provider.crate.lib}::${provider.type}\n${gate(platforms, line, cfg)}`);
     }
@@ -164,7 +164,7 @@ export function linked(roots: ResolvedCrate[], byPackage: Map<string, ResolvedCr
   );
   const anyHost = starts.some(({ start }) => start.host);
   const hooks = starts.map(({ crate, start }) => {
-    const call = `${crate.lib}::${start.name}();`;
+    const call = `${crate.rustPath}::${start.name}();`;
     const line = gate(
       LINKED_PLATFORMS.filter((p) => start.platforms.includes(p)),
       start.host ? `if host { ${call} }` : call,
@@ -206,7 +206,7 @@ function missingProviderHelp(service: Service, projectRoot: string, linked: Map<
     return fallback;
   }
   for (const manifest of manifests) {
-    const dir = manifest.replace(/[/\\]Cargo\.toml$/, "");
+    const dir = dirname(manifest);
     if (linked.has(dir)) continue;
     const crate = readCrate(dir);
     const provider = crate.providers.map((p) => resolveProvider(crate, p)).find((p) => p.servicePath === service.path);
@@ -235,7 +235,7 @@ function dependencyGraph(roots: ResolvedCrate[], byPackage: Map<string, Resolved
   const direct = (crate: ResolvedCrate): ResolvedCrate[] => {
     const list = [
       ...crate.linked.paths
-        .filter((dir) => existsSync(join(dir, "Cargo.toml")))
+        .filter((dir) => findCrateManifest(dir) !== undefined)
         .map((dir) => ({ crate: crates.get(dir) ?? readCrate(dir), cfg: crate.linked.cfg.get(dir) })),
       ...crate.linked.named
         .filter((name) => !isRexcCrate(name))

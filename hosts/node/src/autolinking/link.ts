@@ -3,10 +3,11 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { stringify } from "smol-toml";
+import { parse, stringify } from "smol-toml";
 import { formatCfg } from "./cfg.ts";
 import { readAppConfig, type LinkPlatform } from "./config.ts";
-import { isRexcCrate, readCrate, REXC_PACKAGE, type LinkedPlatform, type ResolvedCrate } from "./crate.ts";
+import { clearCrateCache, findCrateManifest, isRexcCrate, readCrate, REXC_PACKAGE, type LinkedPlatform, type ResolvedCrate } from "./crate.ts";
+import { clearSharedCrates, givesPackages, isPackageUseStale } from "./flatcap.ts";
 import { linked } from "./linked.ts";
 import { definingCrate } from "./objects.ts";
 import { APP_LINK_RLIB, linkOwnership } from "./link-mode.ts";
@@ -79,19 +80,19 @@ export function linkCrate(resolution: Resolution, options: LinkOptions = {}): Li
     byPackage.set(crate.package, crate);
   }
   const unique = [...new Map(crates.map((c) => [c.package, c])).values()];
-  const javascriptModules = unique.flatMap((c) => c.rustModules.map((name) => `${c.lib}::${name}`));
+  const javascriptModules = unique.flatMap((c) => c.rustModules.map((name) => `${c.rustPath}::${name}`));
   // An object is named at the crate that defines it, which the link then depends on.
   const objectCrates = new Map<string, ResolvedCrate>();
   const webBufferModules = [
     ...new Set(
       unique.flatMap((c) =>
         c.rustWebModules.map((name) => {
-          if (c.rustModules.includes(name)) return `${c.lib}::${name}`;
+          if (c.rustModules.includes(name)) return `${c.rustPath}::${name}`;
           const defining = definingCrate(c, name);
           if (defining && !unique.some((other) => other.package === defining.package)) {
             objectCrates.set(defining.package, defining);
           }
-          return `${(defining ?? c).lib}::${name}`;
+          return `${(defining ?? c).rustPath}::${name}`;
         }),
       ),
     ),
@@ -116,15 +117,24 @@ export function linkCrate(resolution: Resolution, options: LinkOptions = {}): Li
   } else if (items.needsRexc) {
     dependencies.rexc = { package: REXC_PACKAGE, version: "*" };
   }
-  for (const crate of unique) dependencies[crate.package] = { path: path(crate.dir) };
+  const depend = (on: Record<string, unknown>, crate: ResolvedCrate) => {
+    if (!crate.use) {
+      on[crate.package] = { path: path(crate.dir) };
+      return;
+    }
+    // Flatcap packages are features of one crate, which the link crate depends on once.
+    const { name, package: pkg, dir, features } = crate.use;
+    const others = (on[name] as { features: string[] } | undefined)?.features ?? [];
+    on[name] = { package: pkg, path: path(dir), features: [...new Set([...others, ...features])].sort() };
+  };
+  for (const crate of unique) depend(dependencies, crate);
   // A crate the linked ones take only under a target cfg is the link crate's dependency under that cfg too.
   const target: Record<string, { dependencies: Record<string, unknown> }> = {};
   for (const { crate, cfg } of items.extra) {
-    if (cfg === undefined) dependencies[crate.package] = { path: path(crate.dir) };
-    else (target[`cfg(${formatCfg(cfg)})`] ??= { dependencies: {} }).dependencies[crate.package] = { path: path(crate.dir) };
+    depend(cfg === undefined ? dependencies : (target[`cfg(${formatCfg(cfg)})`] ??= { dependencies: {} }).dependencies, crate);
   }
   // Each crate that defines an object a linked crate's module returns.
-  for (const crate of objectCrates.values()) dependencies[crate.package] = { path: path(crate.dir) };
+  for (const crate of objectCrates.values()) depend(dependencies, crate);
 
   // Every Rexc crate and module crate taken by name is patched to its path ([patch.crates-io]). A name that is neither
   // is an ordinary crates.io dependency.
@@ -146,7 +156,7 @@ export function linkCrate(resolution: Resolution, options: LinkOptions = {}): Li
       }
     }
     for (const dir of crate.pathDependencies) {
-      if (!visited.has(dir) && existsSync(join(dir, "Cargo.toml"))) visit(readCrate(dir));
+      if (!visited.has(dir) && findCrateManifest(dir) !== undefined) visit(readCrate(dir));
     }
   };
   unique.forEach(visit);
@@ -195,7 +205,7 @@ function libRs(
   web: boolean,
   node = false,
 ): string {
-  const uses = crates.map((c) => `pub use ${c.lib};`).join("\n");
+  const uses = crates.map((c) => `pub use ${c.rustPath};`).join("\n");
   const registerJs = javascriptModules.length
     ? `    if let Err(error) = ::rexc::js::register(&[${javascriptModules.map((m) => `&${m}::REXC_JS`).join(", ")}]) {
         eprintln!("rexc: registering the Rust modules failed: {error:?}");
@@ -374,10 +384,11 @@ function defaultLinkDirs(projectRoot: string, platforms: LinkTarget[] = ["native
 
 /**
  * Returns true when any link crate manifest is missing, older than the root `package.json` / `Cargo.toml`,
- * or references a `path = "..."` crate that no longer exists on disk.
+ * or references a `path = "..."` crate that no longer exists on disk, or a Flatcap package that is no longer one.
  */
 export function isLinkCrateStale(projectRoot: string, options: LinkStaleOptions = {}): boolean {
   const root = resolve(projectRoot);
+  clearSharedCrates();
   const linkDirs = options.linkDirs ?? defaultLinkDirs(root);
   const inputs = options.inputs ?? ["package.json", "Cargo.toml"];
   let inputsMtime = 0;
@@ -391,6 +402,7 @@ export function isLinkCrateStale(projectRoot: string, options: LinkStaleOptions 
     if (statSync(manifest).mtimeMs < inputsMtime) return true;
     const manifestDir = dirname(manifest);
     const text = readFileSync(manifest, "utf8");
+    let takesPackages = false;
     for (const [, rel] of text.matchAll(/^\s*path\s*=\s*"([^"]+)"/gm)) {
       if (!rel) continue;
       const target = resolve(manifestDir, rel);
@@ -398,9 +410,19 @@ export function isLinkCrateStale(projectRoot: string, options: LinkStaleOptions 
       if (statSync(target).isDirectory() && !existsSync(join(target, "Cargo.toml"))) {
         return true;
       }
+      takesPackages ||= givesPackages(target);
     }
+    if (takesPackages && dependenciesByPath(text).some((d) => isPackageUseStale(resolve(manifestDir, d.path), d.features))) return true;
   }
   return false;
+}
+
+/** The dependencies a link crate's manifest takes by path, for any target. */
+function dependenciesByPath(manifest: string): { path: string; features: string[] }[] {
+  type Tables = { dependencies?: Record<string, { path?: string; features?: string[] }> };
+  const toml = parse(manifest) as Tables & { target?: Record<string, Tables> };
+  const tables = [toml, ...Object.values(toml.target ?? {})].flatMap((table) => Object.values(table.dependencies ?? {}));
+  return tables.flatMap(({ path, features = [] }) => (path === undefined ? [] : [{ path, features }]));
 }
 
 /**
@@ -465,6 +487,8 @@ export function ensureLinkCrates(
   if (!isLinkCrateStale(root, { linkDirs, inputs })) {
     return { updated: false, dirs: [], warnings: [], locks: [] };
   }
+  // The crates may have changed since this process last read them.
+  clearCrateCache();
   const resolution = resolveModules(root);
   const dirs: string[] = [];
   const warnings: string[] = [];

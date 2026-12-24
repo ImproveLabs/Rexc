@@ -4,6 +4,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { type AppConfig, type ModuleConfig, readAppConfig, readJson, readModuleConfig } from "./config.ts";
 import { clearCrateCache, type ResolvedCrate, readCrate } from "./crate.ts";
+import { notAnOwnCrate } from "./flatcap.ts";
 import { nodeModulePaths, realpath, type RexcPaths, rexcPathsFor } from "./paths.ts";
 
 export type Platform = "android" | "apple" | "web";
@@ -175,12 +176,18 @@ export function resolveModules(projectRoot: string, options: ResolveOptions = {}
     .filter((m) => others.has(m.name))
     .map((m) => ({ name: m.name, roots: [m.root, ...[...others.get(m.name)!].sort()] }));
 
-  const ownerCrate = config.link.owner ? readCrate(resolve(root, config.link.owner)) : undefined;
+  // Cargo builds these libraries themselves, which it does not for a package.
+  const ownCrate = (dir: string, key: string): ResolvedCrate => {
+    const crate = readCrate(dir);
+    if (crate.use) throw notAnOwnCrate(key, dir, root);
+    return crate;
+  };
+  const ownerCrate = config.link.owner ? ownCrate(resolve(root, config.link.owner), "link.owner") : undefined;
   const androidExtraLibraries: AndroidExtraLibrary[] = [];
   if (options.platform !== "apple") {
     for (const module of kept) {
       for (const entry of module.config.android?.libraries ?? []) {
-        const crate = readCrate(resolve(module.root, entry.crate));
+        const crate = ownCrate(resolve(module.root, entry.crate), `${module.name} android.libraries`);
         androidExtraLibraries.push({
           module: module.name,
           dir: crate.dir,

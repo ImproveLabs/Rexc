@@ -10,7 +10,7 @@
 //! written and reported in the order given. Each written file is then named from
 //! the crate's directory, and every crate that fails is reported before the exit.
 //! With `REXC_CODEGEN_INTERACTIVE=1` it runs ahead of other work on a busy Mac, for a run that someone waits for.
-//! A Flatcap package is a crate here, whose manifest is its `package.json` and whose name is its module's.
+//! A Flatcap package is a crate here: its manifest is its `package.json`, and its name is its module's.
 //! `explain` prints what an error code means and how to fix it.
 use rayon::prelude::*;
 use std::collections::BTreeMap;
