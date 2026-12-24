@@ -1,3 +1,4 @@
+use super::flatcap;
 use super::walk::walk;
 use crate::coded;
 use crate::native_files::Native;
@@ -44,9 +45,19 @@ pub struct Project {
     pub kotlin_file: String,
     /// The template of the Swift files' names (`swift-file`).
     pub swift_file: String,
+    /// For code that uses Flatcap packages, or is one: how it names them.
+    pub(super) names: Option<flatcap::Names>,
 }
 
 impl Project {
+    /// Whether `owner`, the crate a generated file says it is from, is this one. A package that became a module of a
+    /// shared crate has files from when it was a crate, whose name could have two underscores in a row.
+    pub(super) fn wrote(&self, owner: &str) -> bool {
+        owner == self.name
+            || self.names.as_ref().is_some_and(|names| names.are_of_a_package())
+                && flatcap::module_name(owner) == self.name
+    }
+
     /// The template of `native`'s files' names.
     pub(super) fn template(&self, native: Native) -> &str {
         match native {
@@ -269,21 +280,24 @@ fn metadata(manifest_path: &Path) -> Result<Arc<serde_json::Value>, String> {
     if let Some(metadata) = shared.as_ref().and_then(|cache| cache.get(manifest_path)) {
         return Ok(metadata.clone());
     }
-    let place = manifest_path.display().to_string();
+    let cargo_toml = &flatcap::cargo_manifest(manifest_path)?;
+    let place = cargo_toml.display().to_string();
     let failed =
         |message: String| coded(PACKAGE, &place, message, "fix the manifest so that `cargo metadata` reads it");
     let mut command = std::process::Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
-    command.args(["metadata", "--no-deps", "--format-version", "1", "--offline", "--manifest-path"]).arg(manifest_path);
+    command.args(["metadata", "--no-deps", "--format-version", "1", "--offline", "--manifest-path"]).arg(cargo_toml);
     // Cargo reads the crate's workspace and its `[patch]` from where it runs.
-    if let Some(directory) = manifest_path.parent().filter(|d| !d.as_os_str().is_empty()) {
+    if let Some(directory) = cargo_toml.parent().filter(|d| !d.as_os_str().is_empty()) {
         command.current_dir(directory);
     }
     let output = command.output().map_err(|e| failed(format!("`cargo metadata` did not run: {e}")))?;
     if !output.status.success() {
         return Err(failed(format!("`cargo metadata` failed: {}", String::from_utf8_lossy(&output.stderr).trim())));
     }
-    let metadata: Arc<serde_json::Value> =
-        Arc::new(serde_json::from_slice(&output.stdout).map_err(|e| failed(format!("`cargo metadata`: {e}")))?);
+    let mut metadata: serde_json::Value =
+        serde_json::from_slice(&output.stdout).map_err(|e| failed(format!("`cargo metadata`: {e}")))?;
+    flatcap::expand(&mut metadata)?;
+    let metadata = Arc::new(metadata);
     if let Some(cache) = shared.as_mut() {
         for package in metadata["packages"].as_array().into_iter().flatten() {
             if let Some(path) = package["manifest_path"].as_str() {
@@ -337,7 +351,8 @@ pub fn workspace_rexc_manifests(manifest_path: &Path) -> Result<Vec<PathBuf>, St
         .collect())
 }
 
-/// Reads the crate of `manifest_path` (a `Cargo.toml`) and the Rexc crates it depends on by path.
+/// Reads the crate of `manifest_path` (a `Cargo.toml`, or the `package.json` of a Flatcap package) and the Rexc crates
+/// it depends on by path.
 pub fn read(manifest_path: &Path) -> Result<Rc<Project>, String> {
     read_with(manifest_path, &mut Vec::new(), true)
 }
@@ -397,6 +412,9 @@ fn read_uncached(
             packages.iter().find(|p| p["manifest_path"].as_str().map(Path::new) == Some(manifest_path.as_path()))
         })
         .ok_or_else(|| {
+            if flatcap::is_package(&manifest_path) {
+                return flatcap::missing(&manifest_path);
+            }
             coded(
                 PACKAGE,
                 &manifest_path.display().to_string(),
@@ -456,6 +474,7 @@ fn read_uncached(
             (lib_file, source_dir)
         },
     );
+    let dependencies = flatcap::dependencies(package, &metadata, self::metadata)?;
     let mut project = Project {
         name: package["name"].as_str().unwrap_or_default().replace('-', "_"),
         root: root.clone(),
@@ -477,11 +496,11 @@ fn read_uncached(
         typescript_file: typescript_file.to_string(),
         kotlin_file,
         swift_file,
+        names: flatcap::Names::of(package, &dependencies),
     };
     // A Rex crate depends on `rexc` (as `rex`), whose macros are the declarations: a dependency that does not is not
     // read, as Nitrogen reads only `.nitro.ts` files. A crate generated for is read either way.
-    let declares = root_project
-        || package["dependencies"].as_array().into_iter().flatten().any(|d| d["name"] == "rexc" && d["kind"].is_null());
+    let declares = root_project || dependencies.iter().any(|d| d["name"] == "rexc" && d["kind"].is_null());
     let has_lib = lib.is_some();
     match lib {
         Some(_) if !declares => return Ok((project, has_lib, false)),
@@ -504,7 +523,7 @@ fn read_uncached(
     if root_project || project.has_declarations() {
         ancestors.push(manifest_path);
         let mut seen = std::collections::BTreeSet::new();
-        for dependency in package["dependencies"].as_array().into_iter().flatten() {
+        for dependency in &dependencies {
             if !dependency["kind"].is_null() {
                 continue;
             }
@@ -523,7 +542,7 @@ fn read_uncached(
             if !seen.insert(path.clone()) {
                 continue;
             }
-            let read = read_with(&path.join("Cargo.toml"), ancestors, false)?;
+            let read = read_with(&flatcap::manifest_in(&path), ancestors, false)?;
             if read.has_declarations() {
                 project.dependencies.push(read);
             }

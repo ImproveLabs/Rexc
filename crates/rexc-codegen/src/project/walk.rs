@@ -18,7 +18,10 @@ pub(super) fn walk(
     let Some(stripped) = preprocess_rust_source(&source) else {
         return Ok(());
     };
-    let parsed = syn::parse_file(&stripped).map_err(|e| rexc_decl::Diagnostic::from(e).in_file(&relative))?;
+    let mut parsed = syn::parse_file(&stripped).map_err(|e| rexc_decl::Diagnostic::from(e).in_file(&relative))?;
+    if let Some(names) = &project.names {
+        names.as_crates(&mut parsed, namespace.matches("::").count());
+    }
     if rexc_decl::test_only(&parsed.attrs) {
         return Ok(());
     }

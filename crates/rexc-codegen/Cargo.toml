@@ -11,7 +11,7 @@ homepage = "https://github.com/ImproveLabs/Rex"
 # Reads `cargo metadata`.
 serde_json = "1"
 # Reads a crate's source files, to find its declarations.
-syn = { version = "3", features = ["full"] }
+syn = { version = "3", features = ["full", "visit-mut"] }
 proc-macro2 = "1"
 # Reads and renders the crates of one run in parallel.
 rayon = "1"

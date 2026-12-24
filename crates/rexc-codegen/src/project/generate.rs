@@ -135,7 +135,7 @@ fn plan_project(project: &Project, manifest_path: &Path, check: bool) -> Result<
                 help,
             ));
         }
-        if let Some(owner) = old.as_deref().and_then(generated_owner).filter(|owner| *owner != project.name) {
+        if let Some(owner) = old.as_deref().and_then(generated_owner).filter(|owner| !project.wrote(owner)) {
             return Err(coded(
                 OUTPUT_COLLISION,
                 &target.display().to_string(),
@@ -210,7 +210,7 @@ fn plan_project(project: &Project, manifest_path: &Path, check: bool) -> Result<
                 }
             }
             let Ok(old) = std::fs::read_to_string(&stale) else { continue };
-            if generated_owner(&old) != Some(project.name.as_str()) {
+            if !generated_owner(&old).is_some_and(|owner| project.wrote(owner)) {
                 continue;
             }
             changed.push(relative(&stale));
