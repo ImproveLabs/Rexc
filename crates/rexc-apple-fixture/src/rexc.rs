@@ -252,6 +252,8 @@ pub trait Inventory {
     fn apply(&self, change: &Change) -> Stock;
     fn condition(&self, id: i64) -> Option<Condition>;
     fn echo(&self, stock: &Stock) -> Stock;
+    fn echo_json(&self, value: &rexc::JsonValue) -> rexc::JsonValue;
+    fn echo_limits(&self, limits: &rexc::JsOption<rexc::OrderedMap<i32>>) -> rexc::JsOption<rexc::OrderedMap<i32>>;
     #[rexc(event)]
     fn changed(payload: Change);
 }

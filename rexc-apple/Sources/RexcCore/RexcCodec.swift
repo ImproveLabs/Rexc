@@ -11,16 +11,15 @@ import ExpoModulesCore
 //
 // - Bool, Int8, UInt8: 1 byte. Int16/UInt16, Int32/UInt32, Float: 2/4 bytes. Int, Int64, UInt, UInt64, Double:
 //   8 bytes. All little-endian.
-// - String: an Int32 prefix; >= 0 is that many ASCII bytes, < 0 is that many UTF-16LE code units. URL crosses as its
-//   absolute string.
+// - String: an Int32 count, then that many UTF-8 bytes (Android's format has UTF-16LE for text that isn't ASCII). URL
+//   crosses as its absolute string.
 // - Data: an Int32 count, then the raw bytes (Kotlin's `ByteArray` inside a buffered value).
 // - Optional: 1 presence byte (0 = none, anything else = some), then the value.
 // - Array, Set: an Int32 count, then the elements. Dictionary<String, V>: an Int32 count, then key and value pairs.
 // - Date: seconds since 1970 as a Double.
 // - A @RexcRecord: its stored properties in declaration order. A RexcEnum: its raw value.
 //
-// Non-ASCII text costs a UTF-8 to UTF-16 transcoding each way (DESIGN.md, "The manifest"); bulk text such as
-// terminal output should cross as `Data`.
+// Bulk text such as terminal output should cross as `Data`, whose bytes aren't checked.
 
 /// How a reference (a `SharedRef<T>`, a `RexcBuffer`, a Rust closure) crosses in a buffer: arguments and payloads are
 /// lent, results are given (DESIGN.md, "Platform objects"). A lent pointer is +0, valid while the writer's side keeps
@@ -334,14 +333,6 @@ extension Float: RexcCodable {
 
 // MARK: - Strings and bytes
 
-@usableFromInline
-let _rexcUncheckedFromUTF8: (@convention(thin) (UnsafeBufferPointer<UInt8>) -> String)? = {
-  guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "$sSS18_uncheckedFromUTF8ySSSRys5UInt8VGFZ") else {
-    return nil
-  }
-  return unsafeBitCast(sym, to: (@convention(thin) (UnsafeBufferPointer<UInt8>) -> String).self)
-}()
-
 extension String: RexcCodable {
   /// Native UTF-8: a non-negative Int32 byte length followed by the raw UTF-8 bytes.
   @inlinable
@@ -357,11 +348,8 @@ extension String: RexcCodable {
   public init(rexcFrom reader: inout RexcReader) throws(RexcDecodeError) {
     let length = try reader.readCount()
     let bytes = try reader.readBytes(length)
-    if let fn = _rexcUncheckedFromUTF8 {
-      self = fn(bytes.bindMemory(to: UInt8.self))
-    } else {
-      self = String(decoding: bytes, as: UTF8.self)
-    }
+    // Checks the bytes: a `String` over invalid UTF-8 is undefined behaviour, and the unchecked initializer is private.
+    self = String(decoding: bytes, as: UTF8.self)
   }
 }
 

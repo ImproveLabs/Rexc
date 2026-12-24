@@ -2048,6 +2048,46 @@
         },
         {
           "async": false,
+          "fingerprint": "396b4375957954ad",
+          "javascriptName": "echoJson",
+          "js": false,
+          "kind": "function",
+          "name": "echo_json",
+          "parameters": [
+            {
+              "name": "value",
+              "swiftType": "JsonValue"
+            }
+          ],
+          "platforms": [
+            "apple"
+          ],
+          "rs": true,
+          "swiftReturnType": "JsonValue",
+          "text": "(json)->json"
+        },
+        {
+          "async": false,
+          "fingerprint": "4f2af02eeccdca09",
+          "javascriptName": "echoLimits",
+          "js": false,
+          "kind": "function",
+          "name": "echo_limits",
+          "parameters": [
+            {
+              "name": "limits",
+              "swiftType": "JsOption<OrderedMap<Int32>>"
+            }
+          ],
+          "platforms": [
+            "apple"
+          ],
+          "rs": true,
+          "swiftReturnType": "JsOption<OrderedMap<Int32>>",
+          "text": "(jsOption<{ordered:i32}>)->jsOption<{ordered:i32}>"
+        },
+        {
+          "async": false,
           "fingerprint": "670e0f9a50167ec9",
           "javascriptName": "changed",
           "js": false,

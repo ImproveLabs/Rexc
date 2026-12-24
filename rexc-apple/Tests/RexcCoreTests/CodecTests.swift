@@ -172,3 +172,86 @@ func encodeExpected() -> [UInt8] {
   let (decodedJson, _) = try roundTrip(json)
   #expect(decodedJson == json)
 }
+
+@Test func invalidUTF8IsRepairedNotKept() throws {
+  // Longer than a small string (15 bytes), and as one.
+  for text in ["ab", "abcdefghijklmnopqrstuvwxyz"] {
+    let encoded = [UInt8(text.utf8.count + 2), 0, 0, 0] + Array(text.utf8) + [0xff, 0xc3]
+    let decoded = try encoded.withUnsafeBytes { raw throws -> String in
+      var reader = RexcReader(raw.baseAddress, raw.count)
+      return try String(rexcFrom: &reader)
+    }
+    #expect(decoded == text + "\u{fffd}\u{fffd}")
+    #expect(String(validating: decoded.utf8, as: UTF8.self) != nil)
+  }
+}
+
+/// SplitMix64, so that a failure's seed makes the same bytes again.
+struct SeededGenerator: RandomNumberGenerator {
+  var state: UInt64
+  mutating func next() -> UInt64 {
+    state &+= 0x9e37_79b9_7f4a_7c15
+    var z = state
+    z = (z ^ (z >> 30)) &* 0xbf58_476d_1ce4_e5b9
+    z = (z ^ (z >> 27)) &* 0x94d0_49bb_1331_11eb
+    return z ^ (z >> 31)
+  }
+}
+
+func randomJson(_ random: inout SeededGenerator, depth: Int = 0) -> JsonValue {
+  func text() -> String {
+    String((0..<Int.random(in: 0...20, using: &random)).map { _ in "aZ0é漢🚀\0\n".randomElement(using: &random)! })
+  }
+  switch Int.random(in: 0...(depth < 4 ? 6 : 4), using: &random) {
+  case 0: return .undefined
+  case 1: return .null
+  case 2: return .bool(Bool.random(using: &random))
+  case 3: return .number(Double.random(in: -1e9...1e9, using: &random))
+  case 4: return .string(text())
+  case 5: return .array((0..<Int.random(in: 0...4, using: &random)).map { _ in randomJson(&random, depth: depth + 1) })
+  default:
+    return .object(
+      OrderedMap(
+        (0..<Int.random(in: 0...4, using: &random)).map { _ in
+          (key: text(), value: randomJson(&random, depth: depth + 1))
+        }))
+  }
+}
+
+/// Random values come back as they were, and cut or damaged bytes are an error or another value, never a crash.
+@Test(arguments: UInt64(0)..<300)
+func randomAndDamagedBytesNeverCrashTheReader(seed: UInt64) throws {
+  func decode<T: RexcDecodable>(_: T.Type, _ encoded: [UInt8]) throws -> T {
+    // An exact allocation, so that a sanitizer sees a read past the end.
+    let copy = UnsafeMutableRawBufferPointer.allocate(byteCount: encoded.count, alignment: 1)
+    defer { copy.deallocate() }
+    copy.copyBytes(from: encoded)
+    var reader = RexcReader(copy.baseAddress, copy.count)
+    return try T(rexcFrom: &reader)
+  }
+  var random = SeededGenerator(state: seed)
+  let value = randomJson(&random)
+  var writer = RexcWriter()
+  value.rexcEncode(into: &writer)
+  var buffer = rexc_buf()
+  writer.finish(into: &buffer)
+  defer { free(buffer.ptr) }
+  let encoded = Array(UnsafeBufferPointer(start: buffer.ptr, count: buffer.len))
+  #expect(try decode(JsonValue.self, encoded) == value)
+
+  for end in 0..<encoded.count {
+    #expect(throws: RexcDecodeError.self) { try decode(JsonValue.self, Array(encoded[..<end])) }
+  }
+  for _ in 0..<50 {
+    var damaged = encoded
+    for _ in 0...Int.random(in: 0...3, using: &random) {
+      damaged[Int.random(in: 0..<damaged.count, using: &random)] = UInt8.random(in: 0...255, using: &random)
+    }
+    _ = try? decode(JsonValue.self, damaged)
+    _ = try? decode(String.self, damaged)
+    _ = try? decode([Double].self, damaged)
+    _ = try? decode([String: [Int32]?].self, damaged)
+    _ = try? decode(OrderedMap<Data>.self, damaged)
+    _ = try? decode(Set<String>.self, damaged)
+  }
+}

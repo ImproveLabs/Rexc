@@ -51,6 +51,14 @@ public final class Inventory: InventorySpec {
     stock
   }
 
+  public func echoJson(value: JsonValue) -> JsonValue {
+    value
+  }
+
+  public func echoLimits(limits: JsOption<OrderedMap<Int32>>) -> JsOption<OrderedMap<Int32>> {
+    limits
+  }
+
   private static func stock(of state: State) -> Stock {
     var byAisle: [String: [Int]] = [:]
     for item in state.items {

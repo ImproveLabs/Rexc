@@ -1,8 +1,8 @@
 //! Expo Modules 2.0's binary format, the one its Kotlin `Trampoline` reads and writes, and Rexc's Swift codec
 //! (`RexcCore/RexcCodec.swift`) too: little-endian scalars, `bool` as one byte, strings with an `i32` prefix (>= 0:
-//! that many ASCII bytes; < 0: that many UTF-16LE units), a presence byte before a nullable value (any nonzero byte
-//! is present), an `i32` count before a list, a map or a byte string, record fields in declaration order, an `i32`
-//! variant index before a union payload.
+//! that many ASCII bytes; < 0: that many UTF-16LE units; on Apple always a count of UTF-8 bytes),
+//! a presence byte before a nullable value (any nonzero byte is present), an `i32` count before a list, a map or a
+//! byte string, record fields in declaration order, an `i32` variant index before a union payload.
 
 use crate::fields::{self, Layout};
 use crate::{Error, Result};

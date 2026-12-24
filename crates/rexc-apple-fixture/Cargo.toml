@@ -16,6 +16,7 @@ swift-dir = "../../rexc-apple/Sources/RexcAppleFixture/rexc-apple-fixture"
 [dev-dependencies]
 rexc-apple-fixture-expo = { path = "crates/rexc-apple-fixture-expo" }
 futures-executor = "0.3"
+proptest = { version = "1", default-features = false, features = ["std"] }
 rexc-counter = { path = "../rexc-counter" }
 
 [[bench]]

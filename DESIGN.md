@@ -92,7 +92,7 @@ for the process (Android: until the `RexcHost` is closed).
   `RexcBuffer`.
 - **One codec**: Expo's binary format as Android's trampolines read it (`i32` string prefix, ASCII or UTF-16LE;
   `i32` counts; a presence byte for optionals; records in field order; enums by raw value; unions by member index).
-  Apple's thunks write the same bytes, so one Rust codec serves both platforms.
+  Apple's thunks write the same bytes but for text (below), so one Rust codec serves both platforms.
 - **`#[rexc::module]`** (`crates/rexc-macros`) expands a declaration into the module's struct, with one method per member
   whose body is chosen by the target, and its mock (REXC.md 6.1). Nothing is generated for Rust or checked in.
 - **`crates/rexc-codegen`** reads a crate's declarations with the same reader as the macros (`crates/rexc-decl`) and writes
@@ -108,8 +108,9 @@ that one declaration, so they cannot disagree.
   `Name{field:T,...}` with their layout inlined, enums `Name{raw|raw}`, unions `Name(Member:T|Tag:tag)`, closures
   `fn(A,B)->R`, platform objects `ref`, async members `async (A)->R`. Its fingerprint is pinned in the Spec. It has no
   `throws`, since every Rust call returns a `Result`, and no transport details.
-- **Text** crosses as Expo's format does: ASCII bytes, or UTF-16LE when a string has a non-ASCII character. Non-ASCII
-  text therefore costs a transcoding each way on Apple; bulk text belongs in bytes or a `RexcBuffer`.
+- **Text** crosses on Android as Expo's format does: ASCII bytes, or UTF-16LE when a string has a non-ASCII character. On
+  Apple it crosses as UTF-8, which the reader checks: Swift repairs invalid bytes, Rust refuses them. Bulk text belongs
+  in bytes or a `RexcBuffer`.
 
 ### Bun and Node
 

@@ -8,7 +8,7 @@ import RexcNodeAPI
 @RexcSpec(
   name: "Inventory",
   implementation: Inventory.self,
-  fingerprints: ["apply": "3f57fedb88f6d8d7", "condition": "670d0a6a36cd8525", "echo": "377567e46dd6068d", "changed": "670e0f9a50167ec9"],
+  fingerprints: ["apply": "3f57fedb88f6d8d7", "condition": "670d0a6a36cd8525", "echo": "377567e46dd6068d", "echoJson": "396b4375957954ad", "echoLimits": "4f2af02eeccdca09", "changed": "670e0f9a50167ec9"],
   events: ["changed"],
   observed: [],
   rs: [],
@@ -19,5 +19,7 @@ nonisolated public protocol InventorySpec: RexcModuleSpec {
   func apply(change: Change) throws -> Stock
   func condition(id: Int) throws -> Condition?
   func echo(stock: Stock) throws -> Stock
+  func echoJson(value: JsonValue) throws -> JsonValue
+  func echoLimits(limits: JsOption<OrderedMap<Int32>>) throws -> JsOption<OrderedMap<Int32>>
   func changed(_ payload: Change)
 }
