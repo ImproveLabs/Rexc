@@ -205,7 +205,8 @@ function libRs(
   web: boolean,
   node = false,
 ): string {
-  const uses = crates.map((c) => `pub use ${c.rustPath};`).join("\n");
+  // In rustfmt's order, for a link crate that is a member of the app's workspace.
+  const uses = crates.map((c) => `pub use ${c.rustPath};`).sort().join("\n");
   const registerJs = javascriptModules.length
     ? `    if let Err(error) = ::rexc::js::register(&[${javascriptModules.map((m) => `&${m}::REXC_JS`).join(", ")}]) {
         eprintln!("rexc: registering the Rust modules failed: {error:?}");

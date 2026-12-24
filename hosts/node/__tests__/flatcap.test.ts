@@ -300,7 +300,7 @@ describe("Flatcap packages", () => {
       },
     });
     const libRs = link.files["src/lib.rs"]!;
-    expect(libRs).toContain("pub use acme::acme_scene;\npub use acme::acme_frame;\npub use app_shell;\n");
+    expect(libRs).toContain("pub use acme::acme_frame;\npub use acme::acme_scene;\npub use app_shell;\n");
     expect(libRs).toContain("::rexc::js::register(&[&acme::acme_scene::Scene::REXC_JS, &app_shell::Shell::REXC_JS])");
     expect(libRs).toContain("&acme::acme_scene_lib_watch::Watch::REXC_WEB");
     expect(libRs).toContain(`install::<dyn acme::acme_scene::Stage>(::std::boxed::Box::leak(
