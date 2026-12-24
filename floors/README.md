@@ -220,5 +220,5 @@ Workflow sources live in `packages/dev/improve/rexc/configs/github/workflows/flo
 bun --bun wac-fest generate --warn-only
 ```
 
-Triggers: `workflow_dispatch` (with optional `trials` input), nightly `schedule` (`0 6 * * *`), and pushes to `trunk`
-touching `floors/**` or the workflow files.
+Triggers: `workflow_dispatch` (with optional `trials` input), and nightly `schedule` (`0 7 * * *`).
+Pushes to `trunk` never run it, because they never run a heavy build.

@@ -14,11 +14,6 @@ name: Floor Benchmarks
         type: string
   schedule:
     - cron: 0 7 * * *
-  push:
-    branches:
-      - trunk
-    paths:
-      - floors/**
 concurrency:
   group: floors-${{ github.ref }}
   cancel-in-progress: false

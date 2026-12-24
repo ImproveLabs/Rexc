@@ -27,11 +27,8 @@ export const floorsWorkflow = defineWorkflow("floors", {
         },
       },
     },
+    // Not on pushes to trunk: they never run a heavy build.
     schedule: [{ cron: "0 7 * * *" }],
-    push: {
-      branches: ["trunk"],
-      paths: ["floors/**"],
-    },
   },
   concurrency: { group: "floors-${{ github.ref }}", "cancel-in-progress": false },
   jobs: {
