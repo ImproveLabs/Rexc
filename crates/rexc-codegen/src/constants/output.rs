@@ -5,8 +5,9 @@ use rexc_decl::{codes, ConstantLanguage as Language, Declarations};
 use syn::{ext::IdentExt, spanned::Spanned};
 
 use crate::coded;
+use crate::rust_types::{lower_camel_ident, screaming_snake, swift_identifier};
 
-use super::evaluate::{key, kind, Evaluator, Kind, Value};
+use super::evaluate::{enums, key, kind, Evaluator, Kind, Value};
 use super::number::{Number, Numeric};
 
 pub(crate) fn files(
@@ -15,7 +16,14 @@ pub(crate) fn files(
     kotlin_package: &str,
     header: &str,
     typescript_file: &str,
+    placed: &BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>, String> {
+    let package = if kotlin_package.is_empty() { krate } else { kotlin_package };
+    // An enum that only a module of another package uses is in that package.
+    let kotlin_enum = |name: &str| match placed.get(name) {
+        Some(placed) if placed != package => format!("{placed}.{name}"),
+        _ => name.to_string(),
+    };
     let mut evaluator = Evaluator::new(declarations);
     let mut bodies: BTreeMap<Language, String> = BTreeMap::new();
     let mut names = BTreeMap::new();
@@ -53,7 +61,7 @@ pub(crate) fn files(
                 .help("choose a representable value or remove that language from the attribute")
                 .in_file(&constant.file)
             };
-            let literal = render(&value, language).map_err(failure)?;
+            let literal = render(&value, language, &kotlin_enum).map_err(failure)?;
             let body = bodies.entry(language).or_default();
             let indent = if language == Language::TypeScript { "" } else { "  " };
             if let Some(doc) = rexc_decl::doc_text(&constant.item.attrs) {
@@ -92,7 +100,11 @@ pub(crate) fn files(
                     writeln!(body, "export const {name}{annotation} = {literal}{narrow};").unwrap();
                 }
                 Language::Kotlin => {
-                    let modifier = if matches!(value, Value::List(..) | Value::Record(_)) { "" } else { "const " };
+                    let modifier = if matches!(value, Value::List(..) | Value::Record(_) | Value::Case(..)) {
+                        ""
+                    } else {
+                        "const "
+                    };
                     let name = native_name(name, rexc_decl::names::KOTLIN_KEYWORDS);
                     let annotation = match &value {
                         Value::Number(ty, _) => format!(": {}", numeric_type(*ty, language)),
@@ -108,7 +120,6 @@ pub(crate) fn files(
         }
     }
     let object = format!("{}Constants", rexc_decl::names::upper_camel(krate));
-    let package = if kotlin_package.is_empty() { krate } else { kotlin_package };
     Ok(bodies
         .into_iter()
         .map(|(language, body)| match language {
@@ -159,25 +170,33 @@ fn quoted(text: &str, language: Language) -> String {
     result
 }
 
-fn render(value: &Value, language: Language) -> Result<String, &'static str> {
+/// `value` as a literal; `kotlin_enum` gives an enum's name in the Kotlin file.
+fn render(value: &Value, language: Language, kotlin_enum: &dyn Fn(&str) -> String) -> Result<String, &'static str> {
     match value {
         Value::Bool(value) => Ok(value.to_string()),
         Value::Text(value) => Ok(quoted(value, language)),
+        Value::Case(name, case) => Ok(match language {
+            Language::TypeScript => quoted(&lower_camel_ident(case), language),
+            Language::Kotlin => format!("{}.{}", kotlin_enum(name), screaming_snake(case)),
+            Language::Swift => format!("{name}.{}", swift_identifier(&lower_camel_ident(case))),
+        }),
         Value::Number(ty, value) => number(*ty, *value, language),
         Value::Tuple(items) if language == Language::TypeScript => {
-            let values = items.iter().map(|item| render(item, language)).collect::<Result<Vec<_>, _>>()?.join(", ");
+            let values =
+                items.iter().map(|item| render(item, language, kotlin_enum)).collect::<Result<Vec<_>, _>>()?.join(", ");
             Ok(format!("[{values}]"))
         }
         Value::Optional(value) if language == Language::TypeScript => {
-            value.as_deref().map_or_else(|| Ok("null".into()), |value| render(value, language))
+            value.as_deref().map_or_else(|| Ok("null".into()), |value| render(value, language, kotlin_enum))
         }
         Value::Tuple(_) | Value::Optional(_) => Err("tuples and Option are supported for TypeScript exports"),
         Value::List(element, items) => {
-            let values = items.iter().map(|item| render(item, language)).collect::<Result<Vec<_>, _>>()?.join(", ");
+            let values =
+                items.iter().map(|item| render(item, language, kotlin_enum)).collect::<Result<Vec<_>, _>>()?.join(", ");
             if language == Language::TypeScript {
                 return Ok(format!("[{values}]"));
             }
-            let element = element_type(element, language)?;
+            let element = element_type(element, language, kotlin_enum)?;
             Ok(match language {
                 Language::Kotlin if items.is_empty() => format!("emptyList<{element}>()"),
                 Language::Kotlin => format!("listOf<{element}>({values})"),
@@ -190,7 +209,7 @@ fn render(value: &Value, language: Language) -> Result<String, &'static str> {
             let mut values = Vec::new();
             for (name, value) in fields {
                 let name = quoted(name, language);
-                let value = render(value, language)?;
+                let value = render(value, language, kotlin_enum)?;
                 values.push(if language == Language::Kotlin {
                     format!("{name} to {value}")
                 } else {
@@ -241,11 +260,18 @@ fn typescript_type(kind: &Kind, declarations: &Declarations) -> Result<(String, 
                 }
                 (format!("readonly [{}]", types.join(", ")), nullable)
             }
-            Kind::Record(name) => {
+            Kind::Record(name) | Kind::Enum(name) if enums(declarations).contains_key(name.as_str()) => {
+                let cases = enums(declarations)[name.as_str()];
+                let cases: Vec<_> =
+                    cases.iter().map(|case| quoted(&lower_camel_ident(case), Language::TypeScript)).collect();
+                (cases.join(" | "), false)
+            }
+            Kind::Record(name) | Kind::Enum(name) => {
                 if !active.insert(name.clone()) {
                     return Err("recursive record types cannot describe a constant");
                 }
-                let record = declarations.record_fields.get(name).ok_or("a constant record must derive rexc::Record")?;
+                let record =
+                    declarations.record_fields.get(name).ok_or("a constant record must derive rexc::Record")?;
                 let mut fields = Vec::new();
                 let mut nullable = false;
                 for field in record {
@@ -267,16 +293,18 @@ fn typescript_type(kind: &Kind, declarations: &Declarations) -> Result<(String, 
     describe(kind, declarations, &mut BTreeSet::new())
 }
 
-fn element_type(kind: &Kind, language: Language) -> Result<String, &'static str> {
+fn element_type(kind: &Kind, language: Language, kotlin_enum: &dyn Fn(&str) -> String) -> Result<String, &'static str> {
     Ok(match (kind, language) {
         (Kind::Numeric(ty), _) => numeric_type(*ty, language),
         (Kind::Bool, Language::Kotlin) => "Boolean".into(),
         (Kind::Bool, _) => "Bool".into(),
         (Kind::Text, _) => "String".into(),
+        (Kind::Enum(name), Language::Kotlin) => kotlin_enum(name),
+        (Kind::Enum(name), _) => name.clone(),
         (Kind::Record(_), Language::Kotlin) => "Map<String, Any>".into(),
         (Kind::Record(_), _) => "[String: Any]".into(),
-        (Kind::List(element), Language::Kotlin) => format!("List<{}>", element_type(element, language)?),
-        (Kind::List(element), _) => format!("[{}]", element_type(element, language)?),
+        (Kind::List(element), Language::Kotlin) => format!("List<{}>", element_type(element, language, kotlin_enum)?),
+        (Kind::List(element), _) => format!("[{}]", element_type(element, language, kotlin_enum)?),
         (Kind::Tuple(_) | Kind::Optional(_), _) => {
             return Err("tuples and Option are supported for TypeScript exports")
         }
@@ -319,7 +347,8 @@ fn number(ty: Numeric, value: Number, language: Language) -> Result<String, &'st
         _ => unreachable!(),
     };
     if language == Language::TypeScript {
-        if magnitude > rexc_decl::MAX_SAFE_INTEGER as u128 && matches!(ty, Numeric::Signed(64) | Numeric::Unsigned(64)) {
+        if magnitude > rexc_decl::MAX_SAFE_INTEGER as u128 && matches!(ty, Numeric::Signed(64) | Numeric::Unsigned(64))
+        {
             return Err("the integer exceeds Number.MAX_SAFE_INTEGER in magnitude");
         }
         let wide = magnitude > 1_u128 << 53;

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rexc_decl::{codes, Constant, Diagnostic};
-use syn::{spanned::Spanned, BinOp, Expr, Lit, Member, Type, UnOp};
+use syn::{ext::IdentExt, spanned::Spanned, BinOp, Expr, Lit, Member, Type, UnOp};
 
 use super::number::{Number, Numeric};
 
@@ -14,6 +14,8 @@ pub(super) enum Kind {
     Tuple(Vec<Kind>),
     Optional(Box<Kind>),
     Record(String),
+    /// A declared `rexc::Enum`. [`kind`] reads any type name as a record; [`Evaluator::declared`] tells the two apart.
+    Enum(String),
 }
 
 #[derive(Clone)]
@@ -25,12 +27,15 @@ pub(super) enum Value {
     Tuple(Vec<Value>),
     Optional(Option<Box<Value>>),
     Record(Vec<(String, Value)>),
+    /// An enum and its case.
+    Case(String, String),
 }
 
 pub(super) struct Evaluator<'a> {
     constants: BTreeMap<String, &'a Constant>,
     imports: BTreeMap<&'a str, &'a BTreeMap<String, String>>,
     records: &'a BTreeMap<String, Vec<syn::Field>>,
+    enums: BTreeMap<&'a str, &'a [String]>,
     active: BTreeSet<String>,
     cache: BTreeMap<String, Value>,
 }
@@ -41,6 +46,7 @@ impl<'a> Evaluator<'a> {
             constants: declarations.constants.iter().map(|item| (key(item), item)).collect(),
             imports: declarations.constants.iter().map(|item| (item.module.as_str(), &item.imports)).collect(),
             records: &declarations.record_fields,
+            enums: enums(declarations),
             active: BTreeSet::new(),
             cache: BTreeMap::new(),
         }
@@ -91,6 +97,26 @@ impl<'a> Evaluator<'a> {
         }
         scope.extend(segments);
         self.constants.get(&scope.join("::")).copied()
+    }
+
+    /// `kind` with the names of declared enums told from records'.
+    fn declared(&self, kind: Kind) -> Kind {
+        match kind {
+            Kind::Record(name) if self.enums.contains_key(name.as_str()) => Kind::Enum(name),
+            Kind::List(element) => Kind::List(Box::new(self.declared(*element))),
+            Kind::Optional(inner) => Kind::Optional(Box::new(self.declared(*inner))),
+            Kind::Tuple(items) => Kind::Tuple(items.into_iter().map(|item| self.declared(item)).collect()),
+            kind => kind,
+        }
+    }
+
+    /// The case `path` (`Color::Red`, also behind a module path) names of the enum `kind`.
+    fn case(&self, kind: Option<&Kind>, path: &syn::Path) -> Option<Value> {
+        let Some(Kind::Record(name)) = kind else { return None };
+        let cases = self.enums.get(name.as_str())?;
+        let mut names = path.segments.iter().rev().map(|part| part.ident.unraw().to_string());
+        let case = names.next()?;
+        (names.next()? == *name && cases.contains(&case)).then(|| Value::Case(name.clone(), case))
     }
 
     fn hint(&self, expr: &Expr, scope: &str) -> Option<Numeric> {
@@ -146,6 +172,8 @@ impl<'a> Evaluator<'a> {
                     })
                 } else if matches!(kind, Some(Kind::Optional(_))) && option_variant(&path.path, "None") {
                     Ok(Value::Optional(None))
+                } else if let Some(case) = self.case(kind.as_ref(), &path.path) {
+                    Ok(case)
                 } else if let Some((numeric, number)) = integer_limit(&path.path) {
                     if kind.is_some() && kind != Some(Kind::Numeric(numeric)) {
                         return Err(expression(path.span(), "numeric types differ; write an explicit cast"));
@@ -196,7 +224,7 @@ impl<'a> Evaluator<'a> {
                     .iter()
                     .map(|expr| self.eval(expr, Some(element_ty), scope))
                     .collect::<Result<_, _>>()?;
-                Ok(Value::List(element, items))
+                Ok(Value::List(Box::new(self.declared(*element)), items))
             }
             Expr::Struct(record) => {
                 let Some(Kind::Record(name)) = kind else { return Err(bad()) };
@@ -218,8 +246,9 @@ impl<'a> Evaluator<'a> {
                         .next()
                         .filter(|_| matches.next().is_none())
                         .ok_or_else(|| expression(record.span(), format!("expected one value for field {id}")))?;
-                    let name = syn::ext::IdentExt::unraw(id).to_string();
-                    values.push((rexc_decl::names::lower_camel(&name), self.eval(&value.expr, Some(&field.ty), scope)?));
+                    let name = id.unraw().to_string();
+                    values
+                        .push((rexc_decl::names::lower_camel(&name), self.eval(&value.expr, Some(&field.ty), scope)?));
                 }
                 Ok(Value::Record(values))
             }
@@ -309,6 +338,18 @@ impl<'a> Evaluator<'a> {
         let Value::Number(_, number) = self.numeric(expr, expected, scope)? else { unreachable!() };
         Ok(number)
     }
+}
+
+/// Each declared enum's cases.
+pub(super) fn enums(declarations: &rexc_decl::Declarations) -> BTreeMap<&str, &[String]> {
+    declarations
+        .types
+        .iter()
+        .filter_map(|ty| match ty {
+            rexc_decl::RustType::Enum { name, cases } => Some((name.as_str(), cases.as_slice())),
+            _ => None,
+        })
+        .collect()
 }
 
 pub(super) fn key(entry: &Constant) -> String {
@@ -415,5 +456,5 @@ fn integer_limit(path: &syn::Path) -> Option<(Numeric, Number)> {
 
 fn expression(span: proc_macro2::Span, message: impl Into<String>) -> Diagnostic {
     Diagnostic::new(codes::CONSTANT_EXPRESSION, span, message)
-        .help("use literals, arrays, tuples, Some, None, named Rexc record literals, + - * / %, shifts, parentheses, unary minus, crate constants or numeric casts")
+        .help("use literals, arrays, tuples, Some, None, named Rexc record literals, Rexc enum cases (Enum::Case), + - * / %, shifts, parentheses, unary minus, crate constants or numeric casts")
 }

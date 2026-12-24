@@ -410,7 +410,8 @@ pub const NAME_LENGTH: u32 = 48;
 ```
 
 Rexc writes `constants.gen.ts`, or a `<Crate>Constants` object in Kotlin and enum in Swift. Values can
-be numbers, booleans, strings, arrays, slices and named Rexc record literals. The generator evaluates
+be numbers, booleans, strings, arrays, slices, named Rexc record literals and cases of a `rexc::Enum`
+(`Slot::Focus`), which read as the generated enum's case in Kotlin and Swift and its string in TypeScript. The generator evaluates
 literals, crate constant references, arithmetic, shifts, parentheses, unary minus and numeric casts.
 It reports unsupported expressions, invalid arithmetic, and values the destination cannot represent
 exactly. Constants are checked for output drift independently of module fingerprints.

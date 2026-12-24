@@ -340,7 +340,7 @@ pub fn files(project: &Project) -> Result<BTreeMap<String, String>, String> {
     }
     write_native_errors(project, &krate, &types, &header, &mut out)?;
     for (path, text) in
-        crate::constants::files(&own, &project.name, &kotlin_package, &header, &project.typescript_file)?
+        crate::constants::files(&own, &project.name, &kotlin_package, &header, &project.typescript_file, &placed)?
     {
         if out.insert(path.clone(), text).is_some() {
             return Err(coded(

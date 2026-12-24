@@ -119,6 +119,11 @@ fn reports_attribute_expression_overflow_and_representation_errors() {
             "struct Other { x: u32 } #[rexc::constant(typescript)] pub const BAD: Other = Other { x: 1 };",
             "REXC0216",
         ),
+        (
+            "unknown-case",
+            "#[derive(rexc::Enum)] pub enum Slot { Focus } #[rexc::constant(typescript)] pub const BAD: Slot = Slot::Gone;",
+            "REXC0216",
+        ),
         ("overflow", "#[rexc::constant(typescript)] pub const BAD: u8 = 255 + 1 - 1;", "REXC0217"),
         ("div-zero", "#[rexc::constant(typescript)] pub const BAD: u32 = 1 / 0;", "REXC0217"),
         ("shift", "#[rexc::constant(typescript)] pub const BAD: u8 = 1 << 8;", "REXC0217"),
@@ -133,6 +138,44 @@ fn reports_attribute_expression_overflow_and_representation_errors() {
         assert!(!manifest.parent().unwrap().join("generated").exists());
         std::fs::remove_dir_all(manifest.parent().unwrap()).unwrap();
     }
+}
+
+#[test]
+fn enum_cases_read_as_the_generated_enum() {
+    let manifest = fixture(
+        "enums",
+        r#"
+        pub mod slots {
+            #[derive(rexc::Enum)]
+            pub enum Slot { Focus, HandInput, Default }
+        }
+        use slots::Slot;
+        #[rexc::constant(typescript, kotlin, swift)]
+        pub const FIRST: Slot = Slot::HandInput;
+        #[rexc::constant(typescript, kotlin, swift)]
+        pub const TICKED: &[Slot] = &[FIRST, slots::Slot::Default];
+        #[rexc::constant(typescript)]
+        pub const MAYBE: Option<Slot> = None;
+        #[rexc::constant(typescript, kotlin, swift)]
+        pub const NONE: [Slot; 0] = [];
+        #[rexc::module(kotlin = "sample.modules.Ticks", swift = "Ticks")]
+        pub trait Ticks { fn slot(&self) -> Slot; }
+    "#,
+    );
+    let files = project::files(&project::read(&manifest).unwrap()).unwrap();
+    for (path, expected) in [
+        ("typescript/constants.gen.ts", "export const FIRST = \"handInput\";"),
+        ("typescript/constants.gen.ts", "export const TICKED = [\"handInput\", \"default\"] as const;"),
+        ("typescript/constants.gen.ts", "export const MAYBE: \"focus\" | \"handInput\" | \"default\" | null = null;"),
+        ("kotlin/sample_crate/SampleCrateConstants.kt", "Slot.HAND_INPUT\n"),
+        ("kotlin/sample_crate/SampleCrateConstants.kt", "Slot.HAND_INPUT, "),
+        ("kotlin/sample_crate/SampleCrateConstants.kt", "Slot>()"),
+        ("swift/SampleCrateConstants.swift", "public static let TICKED = [Slot.handInput, Slot.`default`]"),
+        ("swift/SampleCrateConstants.swift", "public static let NONE = [] as [Slot]"),
+    ] {
+        assert!(files[path].contains(expected), "missing {expected}: {}", files[path]);
+    }
+    std::fs::remove_dir_all(manifest.parent().unwrap()).unwrap();
 }
 
 #[test]

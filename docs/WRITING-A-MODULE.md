@@ -880,7 +880,7 @@ Import `LICENSES` from `generated/typescript/constants.gen.ts` in a browser, tes
 read the same value from `<Crate>Constants.LICENSES`. Omit a language from the attribute if it does not need
 the value. Doc comments follow the constant into the generated file.
 
-Use literals, arrays, named Rexc record literals, references to crate constants or numeric expressions
+Use literals, arrays, named Rexc record literals, `rexc::Enum` cases (`Slot::Focus`), references to crate constants or numeric expressions
 with arithmetic, shifts, parentheses, unary minus and casts. Regenerate after editing a constant or one of
 its inputs. `rexc-codegen check` reports stale values.
 

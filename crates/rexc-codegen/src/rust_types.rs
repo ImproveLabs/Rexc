@@ -614,7 +614,7 @@ pub(crate) fn kotlin_identifier(name: &str) -> String {
 }
 
 /// A Rust variant (`OpenConnection`) as a Kotlin enum entry (`OPEN_CONNECTION`).
-fn screaming_snake(name: &str) -> String {
+pub(crate) fn screaming_snake(name: &str) -> String {
     let mut out = String::new();
     for (index, character) in name.chars().enumerate() {
         if character.is_uppercase() && index > 0 {
