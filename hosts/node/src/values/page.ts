@@ -53,7 +53,7 @@ export interface PageOptions {
 interface Kept {
   readonly fn: Function;
   readonly receiver: object | undefined;
-  /** How many of Rust's listeners it serves. */
+  /** How many of Rust's listeners it serves, and one while the page retains it. */
   holds: number;
 }
 
@@ -127,6 +127,21 @@ export class RexcPage {
     if (objects.length > 0) this.#ask(JSON.stringify({ op: "return", objects }));
   }
 
+  /**
+   * Keeps a listener of a generated web binding, as `rexcWebRetainClosure` does, until `releaseClosure` and until Rust
+   * lets go of it too. A call takes the number in the listener's place, where objects are numbers.
+   */
+  retainClosure(fn: (args: unknown) => unknown): number {
+    const id = this.#next++;
+    this.#kept.set(id, { fn, receiver: undefined, holds: 1 });
+    return id;
+  }
+
+  /** Ends the page's own hold on the listener. */
+  releaseClosure(id: number): void {
+    this.#let(id);
+  }
+
   /** Takes what Rust has for the page: the text of `rexc::js::values::Page::take`. */
   receive(events: string): void {
     for (const event of JSON.parse(events) as Event[]) {
@@ -143,7 +158,7 @@ export class RexcPage {
     }
   }
 
-  /** How many functions of the page Rust keeps. */
+  /** How many functions of the page are kept for Rust. */
   get held(): number {
     return this.#kept.size;
   }

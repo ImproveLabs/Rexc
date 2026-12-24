@@ -1418,10 +1418,12 @@ const numbered = new RexcPage((request) => prompt(request)!); // or, for generat
 - A page may call every module of its `Page`, and only those. Let only pages of the app's own bundle reach `answer`.
 - Values travel as JSON; `undefined`, NaN, the infinities, -0, bigints, dates, bytes, functions and Rust objects are
   tagged (`crates/rexc/src/js/values/wire.rs` lists the forms). Bytes are copied.
+- A generated web binding passes a listener as a number: answer its `rexcWebRetainClosure` and `rexcWebReleaseClosure` with
+  `numbered.retainClosure` and `numbered.releaseClosure`. Rust then calls it with `[member, arguments]`.
 - Opening the page again (a reload) or `close` cancels its calls, drops its listeners and releases its objects. Numbers
   of objects are never used twice: a stale one fails with `ERR_REXC_DISPOSED`.
 - `crates/rexc-values-tests` runs the Hermes harness's scripts on it under Bun, with cases for unknown names, unusual
-  values, numbered objects and a page that goes away: `bun crates/rexc-values-tests/test.ts`.
+  values, numbered objects and listeners, and a page that goes away: `bun crates/rexc-values-tests/test.ts`.
 
 ## 17. Services and start hooks
 

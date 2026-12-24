@@ -20,7 +20,7 @@ const cases = [
   ["runner.ts", library, "../rexc-js-tests/drift.js"],
   ["runner.ts", library, "../rexc-js-tests/gate.js", "--async"],
   ["runner.ts", library, "../rexc-js-tests/lifetimes.js", "--async"],
-  ...["unknown", "values", "numbered", "signal", "uncaught", "gone", "reload"].map((name) => ["lifecycle.ts", library, name]),
+  ...["unknown", "values", "numbered", "retained", "signal", "uncaught", "gone", "reload"].map((name) => ["lifecycle.ts", library, name]),
 ];
 const results = await Promise.all(cases.map((args) => run(["bun", ...args])));
 let failures = 0;

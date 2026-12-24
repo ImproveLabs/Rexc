@@ -105,6 +105,44 @@ const cases: Record<string, () => unknown> = {
     equal(host.holds(), none, "holds");
   },
 
+  // A generated web binding passes a listener as the number it was retained under, and hears each member by its name.
+  async retained() {
+    const page = host.loadNumbered();
+    const heard: unknown[] = [];
+    const observe = page.retainClosure((call) => heard.push(call));
+    const events = page.retainClosure((call) => heard.push(call));
+    page.invoke("Life", "emit", [observe, events]);
+    page.releaseClosure(observe);
+    page.releaseClosure(events);
+    await until(() => heard.length === 4, "the listeners are not called after the page let go of them");
+    equal(
+      heard,
+      [
+        ["changed", [1]],
+        ["started", ["start", { done: 1, total: 2 }, Uint8Array.of(5, 6)]],
+        ["changed", [2]],
+        ["stopped", [3]],
+      ],
+      "calls",
+    );
+    await until(() => page.held === 0, "Rust dropped the listeners");
+    equal(host.holds(), none, "holds");
+
+    // Two of Rust's listeners may share one of the page's.
+    let changed = 0;
+    const both = page.retainClosure(() => changed++);
+    const item = page.invoke("Life", "item", [4]) as number;
+    equal(await page.invokeAsync("Life", "answer", [item, both]), 5, "an async member");
+    const subscription = page.invoke("Life", "subscribe", [both, 0]) as number;
+    page.releaseClosure(both);
+    const before = changed;
+    await until(() => changed > before, "the subscription is silent");
+    page.returnObjects([subscription, item]);
+    await until(() => page.held === 0, "the subscription still holds the listener");
+    equal(codeOf(() => page.invoke("Life", "subscribe", [0, 0])), "ERR_REXC_ARGUMENT", "a number that is no listener");
+    equal(reported, [], "errors");
+  },
+
   // An abort rejects at once and cancels the Rust future.
   async signal() {
     const Life = host.load().modules.Life as Any;

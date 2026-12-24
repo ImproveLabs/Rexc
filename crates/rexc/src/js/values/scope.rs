@@ -24,11 +24,27 @@ pub(super) struct Raised {
     pub fields: Vec<(String, usize)>,
 }
 
+/// The page's side of a listener Rust holds.
+pub(super) enum Listening {
+    /// A function for each member.
+    Functions(Vec<u64>),
+    /// One function for all, which takes the member's name and its arguments: a generated web binding's.
+    Named(u64, Vec<String>),
+}
+
+impl Listening {
+    fn functions(&self) -> &[u64] {
+        match self {
+            Self::Functions(functions) => functions,
+            Self::Named(function, _) => std::slice::from_ref(function),
+        }
+    }
+}
+
 pub(super) struct Scope {
     pub queue: Arc<Queue>,
     next: Cell<u64>,
-    /// The page's functions behind each listener Rust holds.
-    pub listeners: RefCell<HashMap<u64, Vec<u64>>>,
+    pub listeners: RefCell<HashMap<u64, Listening>>,
     /// Pending calls by the page's own numbers. Dropping one's value cancels its Rust future.
     pub promises: RefCell<HashMap<u64, Option<Guard>>>,
     pub objects: RefCell<HashMap<u64, Kept>>,
@@ -88,8 +104,8 @@ impl Scope {
     /// What the page has to do for `event`, as JSON.
     pub fn deliver(&self, event: &mut Event) -> Option<String> {
         let Some(job) = event.job.take() else {
-            let functions = self.listeners.borrow_mut().remove(&event.id)?;
-            return write(&Released { release: &functions });
+            let listening = self.listeners.borrow_mut().remove(&event.id)?;
+            return write(&Released { release: listening.functions() });
         };
         if !event.listener && !self.promises.borrow().contains_key(&event.id) {
             event.job = Some(job);
@@ -249,21 +265,27 @@ pub(super) unsafe extern "C" fn listen(raw: Raw, h: Handle, names: *const Span, 
         Node::Function(id) => Some(*id),
         _ => None,
     };
-    let functions: Option<Vec<u64>> = match c.nodes.get(h) {
-        node if count == 1 => function(node).map(|id| vec![id]),
+    let listening = match c.nodes.get(h) {
+        // What the page answered as `rexcWebRetainClosure`.
+        Node::Number(id) if c.numbered && *id >= 1.0 && id.fract() == 0.0 => {
+            let member = |index| String::from_utf8_lossy(span_bytes(*names.add(index))).into_owned();
+            Some(Listening::Named(*id as u64, (0..count).map(member).collect()))
+        }
+        node if count == 1 => function(node).map(|id| Listening::Functions(vec![id])),
         Node::Object(fields) => (0..count)
             .map(|index| {
                 let name = span_bytes(*names.add(index));
                 let (_, value) = fields.iter().find(|(key, _)| key.as_bytes() == name)?;
                 function(c.nodes.at(*value))
             })
-            .collect(),
+            .collect::<Option<_>>()
+            .map(Listening::Functions),
         _ => None,
     };
-    let Some(functions) = functions else { return std::ptr::null_mut() };
-    c.held.extend(&functions);
+    let Some(listening) = listening else { return std::ptr::null_mut() };
+    c.held.extend(listening.functions());
     let id = c.scope.next_id();
-    c.scope.listeners.borrow_mut().insert(id, functions);
+    c.scope.listeners.borrow_mut().insert(id, listening);
     ticket(c, id, true)
 }
 
@@ -271,10 +293,18 @@ pub(super) unsafe extern "C" fn listen(raw: Raw, h: Handle, names: *const Span, 
 /// `raw` must be a delivery to a held listener, and `handles` must point to `count` values of this call.
 pub(super) unsafe extern "C" fn notify(raw: Raw, handles: *const Handle, count: usize) -> bool {
     let c = ValueCall::from(raw);
-    let function = c.scope.listeners.borrow().get(&c.target).and_then(|held| held.get(c.method as usize).copied());
-    let Some(function) = function else { return false };
     let args: Option<Vec<usize>> = (0..count).map(|at| index(*handles.add(at))).collect();
-    c.notified = args.map(|args| (function, args));
+    let Some(args) = args else { return false };
+    let method = c.method as usize;
+    c.notified = match c.scope.listeners.borrow().get(&c.target) {
+        Some(Listening::Functions(functions)) => functions.get(method).map(|function| (*function, args)),
+        Some(Listening::Named(function, members)) => members.get(method).map(|member| {
+            let member = c.nodes.add(Node::Text(member.clone()));
+            let args = c.nodes.add(Node::List(args));
+            (*function, vec![c.nodes.add(Node::List(vec![member, args]))])
+        }),
+        None => None,
+    };
     c.notified.is_some()
 }
 
