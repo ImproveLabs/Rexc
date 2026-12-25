@@ -56,6 +56,17 @@ pub fn union(input: TokenStream) -> TokenStream {
     entry::derive(input, rexc_decl::Derive::Union)
 }
 
+/// A type of constants alone: a struct with named fields, or an enum whose cases may have fields. It crosses in no call,
+/// so its fields may borrow (`&'static str`, `&'static [T]`).
+#[proc_macro_derive(Constant, attributes(rexc))]
+pub fn constant_type(input: TokenStream) -> TokenStream {
+    let input = syn::parse_macro_input!(input as syn::DeriveInput);
+    match rexc_decl::constant_type(&input, "") {
+        Ok(_) => TokenStream::new(),
+        Err(error) => error.to_syn().to_compile_error().into(),
+    }
+}
+
 /// Declared codes and messages for a Rust module's fallible functions.
 #[proc_macro_derive(ErrorCodes, attributes(rexc))]
 pub fn error_codes(input: TokenStream) -> TokenStream {

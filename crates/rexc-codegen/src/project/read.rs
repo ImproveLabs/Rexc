@@ -31,7 +31,7 @@ pub struct Project {
     pub kotlin_package_declared: bool,
     /// The Rexc crates this one depends on (by path), shared with every other crate of the run that depends on them.
     pub dependencies: Vec<Rc<Project>>,
-    pub(super) dependency_imports: BTreeMap<String, Option<PathBuf>>,
+    pub(crate) dependency_imports: BTreeMap<String, Option<PathBuf>>,
     /// Output directories by language (`kotlin`, `swift`, `typescript`), from `[package.metadata.rexc]` or
     /// `[workspace.metadata.rexc]`.
     pub output_dirs: BTreeMap<String, String>,

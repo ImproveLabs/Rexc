@@ -24,7 +24,10 @@ mod types;
 
 pub(crate) use conditional::conditional_contains;
 pub use conditional::{conditional, conditional_attribute, test_only};
-pub use constants::{constant_export, option_inner, Constant, ConstantExport, ConstantLanguage, MAX_SAFE_INTEGER};
+pub use constants::{
+    constant_export, constant_type, option_inner, Constant, ConstantExport, ConstantImports, ConstantLanguage,
+    ConstantType, MAX_SAFE_INTEGER,
+};
 pub use declarations::{ConditionalType, Declarations, TypeImports};
 pub use diagnostic::{Diagnostic, Result};
 pub use error_codes::{read_error_codes, ErrorCode, ErrorCodesDecl, MessagePart};

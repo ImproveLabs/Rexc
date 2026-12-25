@@ -13,6 +13,10 @@ pub struct Declarations {
     pub docs: BTreeMap<String, String>,
     pub modules: Vec<ModuleDecl>,
     pub constants: Vec<crate::Constant>,
+    /// The types of constants, by name: those with a Rexc derive.
+    pub constant_types: BTreeMap<String, crate::ConstantType>,
+    /// What each module imports, by its path as [`Constant::module`](crate::Constant::module) is written.
+    pub constant_imports: BTreeMap<String, crate::ConstantImports>,
     /// The structs of `rexc_buffer::layout!`, with or without a generated view.
     pub layouts: Vec<crate::LayoutDecl>,
     pub record_fields: BTreeMap<String, Vec<syn::Field>>,
@@ -48,6 +52,8 @@ impl Declarations {
         self.docs.extend(other.docs);
         self.modules.extend(other.modules);
         self.constants.extend(other.constants);
+        self.constant_types.extend(other.constant_types);
+        self.constant_imports.extend(other.constant_imports);
         self.layouts.extend(other.layouts);
         self.record_fields.extend(other.record_fields);
         self.union_fields.extend(other.union_fields);

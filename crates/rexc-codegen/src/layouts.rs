@@ -114,7 +114,7 @@ impl<'a> Reader<'a> {
                     let help = "nest a layout that holds the inner array";
                     return Err(failed(layout, ty.span(), "a view has no arrays of arrays", help));
                 }
-                let count = length(&owner.declarations, &array.len, &layout.module)
+                let count = length(owner, &array.len, &layout.module)
                     .map_err(|error| error.within(layout.name.to_string()).in_file(&layout.file))?;
                 Ok(Kind::Array(Box::leak(Box::new(element)), count))
             }

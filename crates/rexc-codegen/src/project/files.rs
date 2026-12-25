@@ -178,7 +178,8 @@ pub fn files(project: &Project) -> Result<BTreeMap<String, String>, String> {
             spec::kotlin_modules(&header, &project.name, package, &modules),
         );
     }
-    let apple: Vec<&rexc_decl::ModuleDecl> = project.declarations.modules.iter().filter(|m| m.swift.is_some()).collect();
+    let apple: Vec<&rexc_decl::ModuleDecl> =
+        project.declarations.modules.iter().filter(|m| m.swift.is_some()).collect();
     if !apple.is_empty() {
         out.insert(format!("swift/{object}.swift"), spec::swift_modules(&header, &project.name, &apple));
     }
@@ -286,7 +287,9 @@ pub fn files(project: &Project) -> Result<BTreeMap<String, String>, String> {
     if wants_kotlin && !kotlin_package.is_empty() {
         let more = rest(&android, &|name| {
             let placed = own.find(name).is_some()
-                || dependencies.iter().any(|(_, packages)| packages.get(name).is_some_and(|package| !package.is_empty()));
+                || dependencies
+                    .iter()
+                    .any(|(_, packages)| packages.get(name).is_some_and(|package| !package.is_empty()));
             placed
                 && every_type.kotlin_in(&kotlin_package, &kotlin_package, &BTreeSet::from([name.to_string()])).is_ok()
         });
@@ -340,7 +343,7 @@ pub fn files(project: &Project) -> Result<BTreeMap<String, String>, String> {
     }
     write_native_errors(project, &krate, &types, &header, &mut out)?;
     for (path, text) in
-        crate::constants::files(&own, &project.name, &kotlin_package, &header, &project.typescript_file, &placed)?
+        crate::constants::files(&own, project, &kotlin_package, &header, &project.typescript_file, &placed)?
     {
         if out.insert(path.clone(), text).is_some() {
             return Err(coded(

@@ -326,3 +326,174 @@ fn typescript_rejects_unsafe_integers_and_reports_both_paths_for_collisions() {
         std::fs::remove_dir_all(manifest.parent().unwrap()).unwrap();
     }
 }
+
+#[test]
+fn tables_of_other_crates_and_cases_with_fields_reach_typescript_with_their_types() {
+    let dir = std::env::temp_dir().join(format!("rexc-constants-tables-{}", std::process::id()));
+    let krate = |name: &str, dependencies: &str, files: &[(&str, &str)]| {
+        let root = dir.join(name);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let rexc = concat!(env!("CARGO_MANIFEST_DIR"), "/../rexc");
+        std::fs::write(
+            root.join("Cargo.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nrexc = {{ path = {rexc:?} }}\n{dependencies}\n[workspace]\n"),
+        )
+        .unwrap();
+        for (file, source) in files {
+            std::fs::write(root.join("src").join(file), source).unwrap();
+        }
+        root.join("Cargo.toml")
+    };
+    krate(
+        "sample-themes",
+        "",
+        &[
+            (
+                "lib.rs",
+                "mod colors;\nmod kinds;\npub use colors::{BACKGROUNDS, NAMES as THEME_NAMES};\npub use kinds::*;",
+            ),
+            (
+                "colors.rs",
+                r#"
+                #[rexc::constant(typescript)]
+                pub const BACKGROUNDS: [i64; 2] = [0xFF1E_1E1E, 0xFFFD_F6E3];
+                pub const NAMES: &[&str] = &["dark", "light"];
+                "#,
+            ),
+            (
+                "kinds.rs",
+                r#"
+                /// How a choice shows.
+                #[derive(rexc::Constant)]
+                pub enum Shown { InList, Gallery }
+                #[derive(rexc::Constant)]
+                pub struct Choice {
+                    /// What is stored.
+                    pub value: &'static str,
+                    pub color: Option<u32>,
+                    pub shown: Shown,
+                }
+                pub const PLAIN: Choice = Choice { value: "", color: None, shown: Shown::InList };
+                "#,
+            ),
+        ],
+    );
+    let manifest = krate(
+        "sample-settings",
+        "sample-themes = { path = \"../sample-themes\" }",
+        &[
+            ("lib.rs", "mod choices;\nmod schema;\nmod settings;\npub use settings::*;"),
+            (
+                "schema.rs",
+                r#"
+                use sample_themes::Choice;
+                #[derive(rexc::Constant)]
+                #[rexc(tag = "kind")]
+                pub enum Control {
+                    Heading,
+                    Toggle { default: bool },
+                    PickOne { options: &'static [Choice], max_length: Option<u32> },
+                    Slider(Range),
+                }
+                #[derive(rexc::Record)]
+                pub struct Range { pub min: f64, pub max: f64 }
+                "#,
+            ),
+            (
+                "choices.rs",
+                r#"
+                use sample_themes::{Choice, Shown, BACKGROUNDS, PLAIN, THEME_NAMES};
+                pub const THEMES: &[Choice] = &[
+                    Choice { value: THEME_NAMES[0], color: Some(BACKGROUNDS[0] as u32), ..PLAIN },
+                    Choice { shown: Shown::Gallery, value: THEME_NAMES[1], ..PLAIN },
+                ];
+                "#,
+            ),
+            (
+                "settings.rs",
+                r#"
+                use crate::choices::*;
+                use crate::schema::*;
+                #[rexc::constant(typescript)]
+                pub const CONTROLS: &[Control] = &[
+                    Control::Heading,
+                    Control::Toggle { default: true },
+                    Control::PickOne { options: THEMES, max_length: None },
+                    Control::Slider(Range { min: 0.5, max: 2.0 }),
+                ];
+                #[rexc::constant(typescript)]
+                pub const SHOWN: sample_themes::Shown = sample_themes::Shown::Gallery;
+                "#,
+            ),
+        ],
+    );
+    project::generate(&manifest, false).unwrap();
+    let root = manifest.parent().unwrap();
+    let ts = std::fs::read_to_string(root.join("generated/typescript/constants.gen.ts")).unwrap();
+    for expected in [
+        "export interface Choice {\n  /** What is stored. */\n  readonly value: string;\n  readonly color: number | null;\n  readonly shown: Shown;\n}\n",
+        "/** How a choice shows. */\nexport type Shown =\n  | \"inList\"\n  | \"gallery\";\n",
+        "  | { readonly kind: \"pickOne\"; readonly options: ReadonlyArray<Choice>; readonly maxLength: number | null }\n",
+        "  | { readonly kind: \"slider\" } & { readonly \"min\": number; readonly \"max\": number };\n",
+        "export const CONTROLS: ReadonlyArray<Control> = [\n  { \"kind\": \"heading\" },\n  { \"kind\": \"toggle\", \"default\": true },\n",
+        "{ \"value\": \"dark\", \"color\": 4280163870, \"shown\": \"inList\" }, { \"value\": \"light\", \"color\": null, \"shown\": \"gallery\" }",
+        "  { \"kind\": \"slider\", \"min\": 0.5, \"max\": 2.0 },\n] as const;\n",
+        "export const SHOWN: Shown = \"gallery\" as const;",
+    ] {
+        assert!(ts.contains(expected), "missing {expected}: {ts}");
+    }
+    std::fs::write(
+        root.join("usage.ts"),
+        r#"
+        import { CONTROLS, SHOWN, type Choice } from "./generated/typescript/constants.gen";
+        const shown: "inList" | "gallery" = SHOWN;
+        const values = CONTROLS.flatMap((control): readonly Choice[] => (control.kind === "pickOne" ? control.options : []));
+        const widths = CONTROLS.map((control) => (control.kind === "slider" ? control.max - control.min : 0));
+        void [shown, values, widths];
+        "#,
+    )
+    .unwrap();
+    let output = std::process::Command::new(std::env::var_os("TSC").unwrap_or_else(|| "tsc".into()))
+        .current_dir(root)
+        .args(["--strict", "--noEmit", "--target", "ES2022", "usage.ts"])
+        .output()
+        .expect("run tsc (set TSC to its path)");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    // A change in the other crate makes this one's file stale.
+    let colors = dir.join("sample-themes/src/colors.rs");
+    let changed = std::fs::read_to_string(&colors).unwrap().replace("0xFF1E_1E1E", "0xFF00_0000");
+    std::fs::write(colors, changed).unwrap();
+    assert!(project::generate(&manifest, true).unwrap_err().contains("REXC0402"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn says_what_is_wrong_with_a_table() {
+    let types = r#"
+        #[derive(rexc::Constant)] pub struct Item { pub name: &'static str, pub size: u32 }
+        #[derive(rexc::Constant)] pub enum Shape { Dot, Line { length: u32 }, Named(Item), Raw(u32) }
+        #[derive(rexc::Constant)] pub enum Side { Left, Right }
+        const SIZES: [u32; 2] = [1, 2];
+    "#;
+    for (name, constant, code) in [
+        ("missing", "#[rexc::constant(typescript)] pub const BAD: Item = Item { name: \"a\" };", "REXC0216"),
+        (
+            "extra",
+            "#[rexc::constant(typescript)] pub const BAD: Shape = Shape::Line { length: 1, width: 2 };",
+            "REXC0216",
+        ),
+        ("no-fields", "#[rexc::constant(typescript)] pub const BAD: Shape = Shape::Line;", "REXC0216"),
+        ("scalar-case", "#[rexc::constant(typescript)] pub const BAD: Shape = Shape::Raw(1);", "REXC0216"),
+        ("past-end", "#[rexc::constant(typescript)] pub const BAD: u32 = SIZES[2];", "REXC0216"),
+        ("index-type", "#[rexc::constant(typescript)] pub const BAD: u8 = SIZES[0];", "REXC0216"),
+        ("native-case", "#[rexc::constant(kotlin)] pub const BAD: Shape = Shape::Dot;", "REXC0218"),
+        ("native-enum", "#[rexc::constant(swift)] pub const BAD: Side = Side::Left;", "REXC0218"),
+        ("tag", "#[derive(rexc::Constant)] pub enum BAD { A { r#type: u32 } }", "REXC0109"),
+        ("generic", "#[derive(rexc::Constant)] pub struct BAD<'a> { name: &'a str }", "REXC0109"),
+    ] {
+        let manifest = fixture(&format!("table-{name}"), &format!("{types}{constant}"));
+        let error = project::generate(&manifest, false).unwrap_err();
+        assert!(error.contains(code) && error.contains("BAD") && error.contains("help:"), "{name}: {error}");
+        std::fs::remove_dir_all(manifest.parent().unwrap()).unwrap();
+    }
+}

@@ -98,7 +98,18 @@ fn read_items(
             out.conditional_types.insert(name, ConditionalType { diagnostic, file: None });
             continue;
         }
+        if let Some(ty) =
+            parent.is_none().then(|| crate::constants::derived_constant_type(&input, prefix)).transpose()?.flatten()
+        {
+            out.constant_types.insert(input.ident.to_string(), ty);
+        }
         if let Some(ty) = read_type_input(&input)? {
+            out.constant_types.entry(ty.name().to_string()).or_insert_with(|| crate::ConstantType {
+                module: prefix.to_string(),
+                item: input.clone(),
+                tag: read_union_tag(&input).map_or_else(|_| "type".into(), |tag| tag.name),
+                named: false,
+            });
             if let syn::Data::Struct(data) = &input.data {
                 out.record_fields.insert(ty.name().to_string(), data.fields.iter().cloned().collect());
             }
@@ -167,7 +178,6 @@ fn read_items(
                     export,
                     module: prefix.to_string(),
                     file: String::new(),
-                    imports: constant_imports.clone(),
                 });
             }
             syn::Item::Trait(item) => {
@@ -271,7 +281,7 @@ fn read_items(
                 }
             }
             syn::Item::Macro(item) => {
-                out.layouts.extend(crate::layouts::read_layouts(item, &constant_imports, parent, prefix)?);
+                out.layouts.extend(crate::layouts::read_layouts(item, &constant_imports.names, parent, prefix)?);
             }
             syn::Item::Mod(module) => {
                 if crate::test_only(&module.attrs) {
@@ -288,6 +298,9 @@ fn read_items(
             }
             _ => {}
         }
+    }
+    if !constant_imports.is_empty() {
+        out.constant_imports.insert(prefix.to_string(), constant_imports);
     }
     Ok(())
 }

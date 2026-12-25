@@ -57,6 +57,13 @@ pub(super) fn walk(
         entry.module.insert_str(0, namespace);
         entry.file = relative.clone();
     }
+    for ty in declarations.constant_types.values_mut() {
+        ty.module.insert_str(0, namespace);
+    }
+    declarations.constant_imports = std::mem::take(&mut declarations.constant_imports)
+        .into_iter()
+        .map(|(module, imports)| (format!("{namespace}{module}"), imports))
+        .collect();
     for layout in &mut declarations.layouts {
         layout.module.insert_str(0, namespace);
         layout.file = relative.clone();

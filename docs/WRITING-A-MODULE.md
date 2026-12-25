@@ -880,8 +880,37 @@ Import `LICENSES` from `generated/typescript/constants.gen.ts` in a browser, tes
 read the same value from `<Crate>Constants.LICENSES`. Omit a language from the attribute if it does not need
 the value. Doc comments follow the constant into the generated file.
 
-Use literals, arrays, named Rexc record literals, `rexc::Enum` cases (`Slot::Focus`), references to crate constants or numeric expressions
-with arithmetic, shifts, parentheses, unary minus and casts. Regenerate after editing a constant or one of
+Use literals, arrays, tuples, `Some`, `None`, structs, enum cases, an item of a list (`COLORS[2]`), or numeric expressions with
+arithmetic, shifts, parentheses, unary minus and casts. A constant can name others of its crate, and those of a Rexc
+crate it depends on, also behind `use` and `pub use`. Rexc calls no function.
+
+A struct or enum that only constants use derives `rexc::Constant`. Its fields may borrow, and an enum's cases may have
+fields, which only TypeScript can export. TypeScript gets the type by its name:
+
+```rust
+#[derive(rexc::Constant)]
+#[rexc(tag = "kind")]
+pub enum Control {
+    Toggle { default: bool },
+    Choice { options: &'static [Choice] },
+}
+
+#[derive(rexc::Constant)]
+pub struct Choice {
+    pub value: &'static str,
+    pub detail: Option<&'static str>,
+}
+const PLAIN: Choice = Choice { value: "", detail: None };
+
+#[rexc::constant(typescript)]
+pub const CONTROLS: &[Control] = &[
+    Control::Toggle { default: true },
+    Control::Choice { options: &[Choice { value: "dark", ..PLAIN }] },
+];
+```
+
+A case is an object with its name in the tag (`type` unless `#[rexc(tag = "...")]` says otherwise) beside its fields, or
+beside those of the one record it carries. An enum whose cases have no fields is its cases' names. Regenerate after editing a constant or one of
 its inputs. `rexc-codegen check` reports stale values.
 
 ### Running the generator

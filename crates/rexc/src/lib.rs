@@ -74,6 +74,20 @@ pub use services::{service, try_service, Service};
 /// pub const PACKS: &[(&str, Option<i64>)] = &[("wide", Some(i64::MAX))];
 /// ```
 pub use rexc_macros::constant;
+/// Derive on a struct or an enum that only constants use, whose fields may borrow, so that `#[rexc::constant]` can
+/// export its values. TypeScript gets the type by its name.
+///
+/// ```
+/// #[derive(rexc::Constant)]
+/// #[rexc(tag = "kind")]
+/// pub enum Control {
+///     Toggle { default: bool },
+///     Choice { values: &'static [&'static str] },
+/// }
+/// #[rexc::constant(typescript)]
+/// pub const CONTROLS: &[Control] = &[Control::Toggle { default: true }, Control::Choice { values: &["a", "b"] }];
+/// ```
+pub use rexc_macros::Constant;
 pub use wire::Wire;
 
 #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]
