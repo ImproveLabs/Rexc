@@ -101,9 +101,9 @@ unsafe fn find_api() -> Option<&'static rexc_api> {
         fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
     }
     // RTLD_NOLOAD: only a library already loaded (by System.loadLibrary, in the app's namespace) is found.
-    #[cfg(target_os = "android")]
+    #[cfg(not(target_vendor = "apple"))]
     const FLAGS: i32 = 0x0002 | 0x0004; // RTLD_NOW | RTLD_NOLOAD
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_vendor = "apple")]
     const FLAGS: i32 = 0x0002 | 0x0010; // RTLD_NOW | RTLD_NOLOAD (Darwin)
     let names: [&[u8]; 2] = [b"librexc-core.so\0", b"librexc-core.dylib\0"];
     for name in names {

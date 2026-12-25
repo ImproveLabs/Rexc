@@ -257,6 +257,11 @@ pub fn share_metadata() {
     SHARING.set(true);
 }
 
+/// Whether this thread called [`share_metadata()`].
+pub(super) fn is_sharing() -> bool {
+    SHARING.get()
+}
+
 /// `make()`, kept for `path` in `cache` on a thread that called [`share_metadata()`], and made each time on another.
 pub(super) fn shared<T: Clone>(
     cache: &'static LocalKey<RefCell<HashMap<PathBuf, T>>>,

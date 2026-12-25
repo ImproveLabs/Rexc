@@ -1,4 +1,6 @@
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use syn::ext::IdentExt;
 
 use super::Project;
@@ -13,12 +15,12 @@ pub(super) fn walk(
     conditional: Option<(&syn::Attribute, &str)>,
     namespace: &str,
 ) -> Result<(), String> {
-    let source = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let relative = file.strip_prefix(root).unwrap_or(file).display().to_string();
-    let Some(stripped) = preprocess_rust_source(&source) else {
+    let source = stripped_source(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let Some(stripped) = source.get().and_then(Option::as_deref) else {
         return Ok(());
     };
-    let mut parsed = syn::parse_file(&stripped).map_err(|e| rexc_decl::Diagnostic::from(e).in_file(&relative))?;
+    let mut parsed = syn::parse_file(stripped).map_err(|e| rexc_decl::Diagnostic::from(e).in_file(&relative))?;
     if let Some(names) = &project.names {
         names.as_crates(&mut parsed, namespace.matches("::").count());
     }
@@ -128,10 +130,31 @@ fn walk_items(
     Ok(())
 }
 
+/// What [`preprocess_rust_source()`] leaves of each file, for the threads that called [`super::read::share_metadata()`].
+/// Each of them parses the crates it reads for itself, since `syn`'s values cannot be sent, but a file's text can.
+static SOURCES: Mutex<BTreeMap<PathBuf, Arc<OnceLock<Option<String>>>>> = Mutex::new(BTreeMap::new());
+
+/// `file` as [`preprocess_rust_source()`] leaves it, read once per process where nothing changes while it runs.
+fn stripped_source(file: &Path) -> std::io::Result<Arc<OnceLock<Option<String>>>> {
+    let source = if super::read::is_sharing() {
+        let mut sources = SOURCES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        sources.entry(file.to_path_buf()).or_default().clone()
+    } else {
+        Arc::default()
+    };
+    if source.get().is_none() {
+        let text = std::fs::read_to_string(file)?;
+        // Another thread can have been first, with the same text.
+        let _ = source.set(preprocess_rust_source(&text));
+    }
+    Ok(source)
+}
+
 /// Scans `source` lexically to:
 /// 1. Return `None` immediately if the file has no `#` attributes, no `const` items, no `layout!` and no `mod` items.
 /// 2. Otherwise, replace the interior of `fn <ident> ... { ... }` bodies with spaces (preserving all `\n`
-///    newlines so line/column spans stay identical) so `syn::parse_file` skips parsing function bodies.
+///    newlines so line/column spans stay identical) so `syn::parse_file` skips parsing function bodies. The same for
+///    the body of an `impl` with no attribute: it declares nothing to Rexc, which looks at an `impl` for its attributes.
 fn preprocess_rust_source(source: &str) -> Option<String> {
     let bytes = source.as_bytes();
     let mut out = bytes.to_vec();
@@ -143,6 +166,9 @@ fn preprocess_rust_source(source: &str) -> Option<String> {
     let mut fn_saw_ident = false;
     let mut sig_paren_depth: usize = 0;
     let mut sig_bracket_depth: usize = 0;
+    // The last byte of code before the current token: an item starts after `{`, `}`, `;` or nothing, and one with an
+    // attribute after its `]`.
+    let mut before = b';';
 
     while i < bytes.len() {
         if let Some(next) = skip_non_code(bytes, i) {
@@ -150,6 +176,9 @@ fn preprocess_rust_source(source: &str) -> Option<String> {
             continue;
         }
         let b = bytes[i];
+        if !b.is_ascii_whitespace() && !is_ident_start(b) {
+            before = b;
+        }
         if b == b'#' {
             has_relevant = true;
             i += 1;
@@ -162,6 +191,14 @@ fn preprocess_rust_source(source: &str) -> Option<String> {
                 i += 1;
             }
             let word = &bytes[start..i];
+            let starts_item = matches!(std::mem::replace(&mut before, bytes[i - 1]), b'{' | b'}' | b';');
+            if word == b"impl" && starts_item && !in_fn_sig {
+                if let Some(open) = body_of_impl(bytes, i) {
+                    i = blank_balanced_braces(bytes, &mut out, open);
+                    before = b'}';
+                }
+                continue;
+            }
             if word == b"mod" || word == b"const" || (word == b"layout" && bytes.get(i) == Some(&b'!')) {
                 has_relevant = true;
             }
@@ -187,6 +224,7 @@ fn preprocess_rust_source(source: &str) -> Option<String> {
                 b'{' if fn_saw_ident && sig_paren_depth == 0 && sig_bracket_depth == 0 => {
                     in_fn_sig = false;
                     i = blank_balanced_braces(bytes, &mut out, i);
+                    before = b'}';
                     continue;
                 }
                 b'{' if !fn_saw_ident && sig_paren_depth == 0 && sig_bracket_depth == 0 => {
@@ -204,6 +242,30 @@ fn preprocess_rust_source(source: &str) -> Option<String> {
     }
     // `out` only replaced ASCII non-newline bytes inside `{ ... }` with ASCII `b' '`, so UTF-8 validity is preserved.
     Some(unsafe { String::from_utf8_unchecked(out) })
+}
+
+/// The `{` that opens the body of the `impl` whose header starts at `i`. `None` for a header this does not follow, such as
+/// one with a braced const argument (`A<{ N }>`), whose body is then kept.
+fn body_of_impl(bytes: &[u8], mut i: usize) -> Option<usize> {
+    let (mut angles, mut others) = (0usize, 0usize);
+    while i < bytes.len() {
+        if let Some(next) = skip_non_code(bytes, i) {
+            i = next;
+            continue;
+        }
+        match bytes[i] {
+            b'<' => angles += 1,
+            // Not the end of an arrow, as in `Fn() -> T`.
+            b'>' if bytes[i - 1] != b'-' => angles = angles.checked_sub(1)?,
+            b'(' | b'[' => others += 1,
+            b')' | b']' => others = others.checked_sub(1)?,
+            b'{' if angles == 0 && others == 0 => return Some(i),
+            b'{' | b'}' | b';' if others == 0 => return None,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 fn blank_balanced_braces(bytes: &[u8], out: &mut [u8], open_brace: usize) -> usize {
@@ -348,4 +410,45 @@ fn is_ident_start(b: u8) -> bool {
 #[inline]
 fn is_ident_continue(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preprocess_rust_source;
+
+    fn stripped(source: &str) -> String {
+        let out = preprocess_rust_source(source).expect("something relevant");
+        assert_eq!(out.len(), source.len());
+        assert_eq!(out.matches('\n').count(), source.matches('\n').count());
+        syn::parse_file(&out).expect("still Rust");
+        out
+    }
+
+    #[test]
+    fn an_impl_without_attributes_loses_its_body() {
+        let out = stripped("mod a;\n/// Docs.\nimpl<T: Fn() -> u8> A<T> {\n    const HIDDEN: u8 = 1;\n    fn f() {}\n}\nconst KEPT: u8 = 2;");
+        assert!(!out.contains("HIDDEN") && out.contains("KEPT") && out.contains("mod a;"));
+        assert!(!stripped("fn f() {}\nunsafe impl Send for A {}\nimpl A { const HIDDEN: u8 = 1; }\nmod a;")
+            .contains("HIDDEN"));
+    }
+
+    #[test]
+    fn an_impl_with_an_attribute_keeps_what_it_declares() {
+        for attribute in ["#[rexc::module]", "#[rexc::object]\n/// Docs.", "#[cfg(unix)] // why"] {
+            assert!(stripped(&format!("{attribute}\nimpl A {{ fn kept(&self) -> u8 {{ 1 }} }}")).contains("fn kept"));
+        }
+    }
+
+    #[test]
+    fn an_impl_that_is_a_type_is_left_alone() {
+        let source = "mod a { pub fn f(x: impl Fn(u8) -> u8) -> impl Copy { x(1) } pub const KEPT: u8 = 1; }";
+        assert!(stripped(source).contains("-> impl Copy {") && stripped(source).contains("KEPT"));
+    }
+
+    #[test]
+    fn a_header_with_const_arguments_is_followed_or_its_body_kept() {
+        let out = stripped("mod a;\nimpl A<{ 1 + 1 }> { const X: u8 = 1; }\nconst KEPT: u8 = 2;");
+        assert!(out.contains("KEPT"));
+        assert!(!stripped("mod a;\nimpl A for [u8; { 2 }] { const HIDDEN: u8 = 1; }").contains("HIDDEN"));
+    }
 }
