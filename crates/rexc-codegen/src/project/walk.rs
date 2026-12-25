@@ -111,7 +111,8 @@ fn walk_items(
                 } else {
                     let flat = directory.join(format!("{name}.rs"));
                     let nested = directory.join(&name).join("mod.rs");
-                    match (flat.is_file(), nested.is_file()) {
+                    let there = module_file(directory, &name)?;
+                    match there {
                         (true, true) => {
                             return Err(format!(
                                 "{relative}: module `{name}` has two files, `{}` and `{}`",
@@ -129,12 +130,52 @@ fn walk_items(
     Ok(())
 }
 
+/// Whether a module has a `<name>.rs` and a `<name>/mod.rs`, by the path without either ending.
+static MODULES: PerPath<(bool, bool)> = LazyLock::new(Mutex::default);
+
+/// Whether the module `name` of a file whose submodules are in `directory` has a `<name>.rs` and a `<name>/mod.rs`.
+pub(super) fn module_file(directory: &Path, name: &str) -> Result<(bool, bool), String> {
+    let path = directory.join(name);
+    once(&MODULES, &path, || Ok((directory.join(format!("{name}.rs")).is_file(), path.join("mod.rs").is_file())))
+}
+
+/// The modules that `source` has in files of their own, going by its text: not those with an attribute that can put them
+/// elsewhere (`path`) or leave them out (`cfg(test)`).
+pub(super) fn modules_named(source: &str) -> Vec<&str> {
+    let bytes = source.as_bytes();
+    let (mut names, mut item, mut i) = (Vec::new(), 0, 0);
+    while i < bytes.len() {
+        if let Some(next) = skip_non_code(bytes, i) {
+            i = next;
+        } else if is_ident_start(bytes[i]) {
+            let start = i;
+            while i < bytes.len() && is_ident_continue(bytes[i]) {
+                i += 1;
+            }
+            if &bytes[start..i] == b"mod" && !["path", "test"].iter().any(|word| source[item..start].contains(word)) {
+                if let Some((name, _)) = source[i..].split_once(';') {
+                    let name = name.trim();
+                    if !name.is_empty() && name.bytes().all(is_ident_continue) {
+                        names.push(name);
+                    }
+                }
+            }
+        } else {
+            if matches!(bytes[i], b';' | b'{' | b'}') {
+                item = i + 1;
+            }
+            i += 1;
+        }
+    }
+    names
+}
+
 /// What [`preprocess_rust_source()`] leaves of each file, for the threads that called [`super::read::share_metadata()`].
 /// Each of them parses the crates it reads for itself, since `syn`'s values cannot be sent, but a file's text can.
 static SOURCES: PerPath<Option<Arc<str>>> = LazyLock::new(Mutex::default);
 
 /// `file` as [`preprocess_rust_source()`] leaves it.
-fn stripped_source(file: &Path) -> Result<Option<Arc<str>>, String> {
+pub(super) fn stripped_source(file: &Path) -> Result<Option<Arc<str>>, String> {
     once(&SOURCES, file, || {
         let source = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
         Ok(preprocess_rust_source(&source).map(Arc::from))
@@ -146,6 +187,7 @@ fn stripped_source(file: &Path) -> Result<Option<Arc<str>>, String> {
 /// 2. Otherwise, replace the interior of `fn <ident> ... { ... }` bodies with spaces (preserving all `\n`
 ///    newlines so line/column spans stay identical) so `syn::parse_file` skips parsing function bodies. The same for
 ///    the body of an `impl` with no attribute: it declares nothing to Rexc, which looks at an `impl` for its attributes.
+/// 3. Leave out what else declares nothing ([`super::undeclared`]).
 fn preprocess_rust_source(source: &str) -> Option<String> {
     let bytes = source.as_bytes();
     let mut out = bytes.to_vec();
@@ -231,7 +273,8 @@ fn preprocess_rust_source(source: &str) -> Option<String> {
     if !has_relevant {
         return None;
     }
-    // `out` only replaced ASCII non-newline bytes inside `{ ... }` with ASCII `b' '`, so UTF-8 validity is preserved.
+    super::undeclared::blank_undeclared(&mut out);
+    // Both only replaced whole characters between ASCII ones with ASCII `b' '`, so UTF-8 validity is preserved.
     Some(unsafe { String::from_utf8_unchecked(out) })
 }
 
@@ -293,7 +336,7 @@ fn blank_balanced_braces(bytes: &[u8], out: &mut [u8], open_brace: usize) -> usi
 
 /// If `bytes[i..]` starts a comment, string literal, raw string literal, or char literal,
 /// returns `Some(end_index)` past the token.
-fn skip_non_code(bytes: &[u8], i: usize) -> Option<usize> {
+pub(super) fn skip_non_code(bytes: &[u8], i: usize) -> Option<usize> {
     let b = bytes[i];
     // Line comment `//`
     if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
@@ -394,18 +437,24 @@ fn skip_non_code(bytes: &[u8], i: usize) -> Option<usize> {
 }
 
 #[inline]
-fn is_ident_start(b: u8) -> bool {
+pub(super) fn is_ident_start(b: u8) -> bool {
     b.is_ascii_alphabetic() || b == b'_'
 }
 
 #[inline]
-fn is_ident_continue(b: u8) -> bool {
+pub(super) fn is_ident_continue(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
 #[cfg(test)]
 mod tests {
-    use super::preprocess_rust_source;
+    use super::{modules_named, preprocess_rust_source};
+
+    #[test]
+    fn modules_in_files_of_their_own_are_named() {
+        let source = "//! mod no;\nmod a;\npub(crate) mod b;\n#[cfg(test)]\n#[path = \"t.rs\"]\nmod c;\nmod d { mod e; }\nconst F: &str = \"mod g;\";";
+        assert_eq!(modules_named(source), ["a", "b", "e"]);
+    }
 
     fn stripped(source: &str) -> String {
         let out = preprocess_rust_source(source).expect("something relevant");
@@ -425,14 +474,14 @@ mod tests {
 
     #[test]
     fn an_impl_with_an_attribute_keeps_what_it_declares() {
-        for attribute in ["#[rexc::module]", "#[rexc::object]\n/// Docs.", "#[cfg(unix)] // why"] {
+        for attribute in ["#[rexc::module]", "#[rexc::object]\n/// Docs.", "#[cfg(unix)] // why\n#[module]"] {
             assert!(stripped(&format!("{attribute}\nimpl A {{ fn kept(&self) -> u8 {{ 1 }} }}")).contains("fn kept"));
         }
     }
 
     #[test]
     fn an_impl_that_is_a_type_is_left_alone() {
-        let source = "mod a { pub fn f(x: impl Fn(u8) -> u8) -> impl Copy { x(1) } pub const KEPT: u8 = 1; }";
+        let source = "mod a { #[rexc::start] pub fn f(x: impl Fn(u8) -> u8) -> impl Copy { x(1) } pub const KEPT: u8 = 1; }";
         assert!(stripped(source).contains("-> impl Copy {") && stripped(source).contains("KEPT"));
     }
 

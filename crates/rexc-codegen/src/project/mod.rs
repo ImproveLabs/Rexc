@@ -3,6 +3,7 @@
 //! that are Rex crates (they depend on `rexc`) are read the same way for the types they own. Nothing is compiled. [`generate()`] writes
 //! the crate's `generated/` folder from them, and with `check` compares instead.
 
+mod ahead;
 mod files;
 mod flatcap;
 mod generate;
@@ -11,8 +12,10 @@ mod lifetimes;
 mod read;
 mod rust_exports;
 mod types;
+mod undeclared;
 mod walk;
 
+pub use ahead::read_ahead;
 pub use files::files;
 pub use flatcap::manifest_in;
 pub use generate::{generate, generate_declared, plan, plan_declared, Plan};

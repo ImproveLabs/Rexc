@@ -65,10 +65,8 @@ fn main() {
             let [manifest] = manifests.as_mut_slice() else { fail(2, "--package picks a member of one workspace") };
             *manifest = rexc_codegen::project::manifest_of(manifest, package).unwrap_or_else(|error| fail(1, &error));
         }
-        let mut tasks: Vec<ManifestTask> = manifests
-            .into_iter()
-            .map(|path| ManifestTask { path, declared_only })
-            .collect();
+        let mut tasks: Vec<ManifestTask> =
+            manifests.into_iter().map(|path| ManifestTask { path, declared_only }).collect();
         for path in declared_manifests {
             tasks.push(ManifestTask { path, declared_only: true });
         }
@@ -81,6 +79,11 @@ fn main() {
         let (check, several) = (command == "check", tasks.len() > 1);
         let cores = || std::thread::available_parallelism().map_or(1, |cores| cores.get());
         let jobs = jobs.unwrap_or_else(cores).min(tasks.len());
+        if several {
+            let manifests = tasks.iter().map(|task| task.path.clone()).collect();
+            let prepare = if interactive { become_interactive } else { || {} };
+            rexc_codegen::project::read_ahead(manifests, jobs, prepare);
+        }
         let run_task = |task: &ManifestTask| {
             rexc_codegen::project::share_metadata();
             match task.declared_only {

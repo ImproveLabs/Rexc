@@ -381,6 +381,41 @@ fn uses_rexc(package: &serde_json::Value) -> bool {
         && dependencies.any(|d| (d["name"] == "rexc" || d["name"] == "rexc-buffer") && d["kind"].is_null())
 }
 
+/// The entry files of the crates `manifests` name and of those below them that can declare something, as far as the first
+/// one's workspace lists them. What it leaves out is for [`super::ahead`] to do without.
+pub(super) fn declaring_crates(manifests: &[PathBuf]) -> Vec<PathBuf> {
+    let Some(Ok(metadata)) = manifests.first().map(|manifest| metadata(manifest)) else { return Vec::new() };
+    let packages: HashMap<&Path, &serde_json::Value> = metadata["packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|package| Some((Path::new(package["manifest_path"].as_str()?).parent()?, package)))
+        .collect();
+    let mut found: Vec<&Path> = manifests.iter().filter_map(|manifest| manifest.parent()).collect();
+    let mut seen: std::collections::HashSet<&Path> = found.iter().copied().collect();
+    let (mut entries, mut at) = (Vec::new(), 0);
+    while let Some(directory) = found.get(at).copied() {
+        at += 1;
+        let Some(package) = packages.get(directory).filter(|package| uses_rexc(package)) else { continue };
+        let targets = package["targets"].as_array().into_iter().flatten();
+        entries.extend(
+            targets
+                .filter(|t| t["kind"][0] == "lib" || t["kind"][0] == "rlib")
+                .filter_map(|t| t["src_path"].as_str())
+                .map(PathBuf::from),
+        );
+        for dependency in package["dependencies"].as_array().into_iter().flatten() {
+            let Some(path) = dependency["path"].as_str().map(Path::new).filter(|_| dependency["kind"].is_null()) else {
+                continue;
+            };
+            if seen.insert(path) {
+                found.push(path);
+            }
+        }
+    }
+    entries
+}
+
 /// Manifests of all workspace members in `manifest_path`'s workspace that depend on `rexc` or `rexc-buffer`.
 pub fn workspace_rexc_manifests(manifest_path: &Path) -> Result<Vec<PathBuf>, String> {
     let metadata = metadata(manifest_path)?;
