@@ -281,6 +281,8 @@ fn changed_declarations(project: &Project, old: &str, new: &str) -> Vec<String> 
                 })
                 .filter(|name| words.contains(name.as_str())),
         );
+        let layouts = declarations.layouts.iter().filter(|layout| words.contains(layout.view.as_str()));
+        names.extend(layouts.map(|layout| layout.name.to_string()));
     }
     names.dedup();
     names

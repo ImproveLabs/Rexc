@@ -352,6 +352,16 @@ pub(super) fn enums(declarations: &rexc_decl::Declarations) -> BTreeMap<&str, &[
         .collect()
 }
 
+/// An array's length: a literal, or an expression of the constants of `declarations`, as `module` names them.
+pub(crate) fn length(declarations: &rexc_decl::Declarations, expr: &Expr, module: &str) -> Result<usize, Diagnostic> {
+    let usize = syn::parse_quote!(usize);
+    match Evaluator::new(declarations).eval(expr, Some(&usize), module)? {
+        Value::Number(_, Number::Unsigned(count)) => usize::try_from(count).ok(),
+        _ => None,
+    }
+    .ok_or_else(|| expression(expr.span(), "an array's length is a usize"))
+}
+
 pub(super) fn key(entry: &Constant) -> String {
     format!("{}{}", entry.module, entry.item.ident)
 }

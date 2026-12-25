@@ -128,10 +128,27 @@ fn kotlin_put(kind: &Kind, at: &str, value: &str) -> String {
     }
 }
 
+/// The members of every Kotlin view, which a field can't be named after.
+pub const KOTLIN_MEMBERS: &[&str] = &["buffer", "base", "io", "snapshot", "origin", "load", "commit"];
+/// The members of every Swift view, which a field can't be named after.
+pub const SWIFT_MEMBERS: &[&str] = &["buffer", "base", "snapshot", "origin", "load", "commit"];
+
 /// The Kotlin views of `roots` (and of the layouts nested in them), in `package`.
 pub fn kotlin(package: &str, roots: &[&'static LayoutDesc]) -> String {
+    kotlin_file(HEADER, package, &[], roots, &|_| true)
+}
+
+/// [`kotlin()`] under another first line, without the layouts `write` refuses: another file has their views, which
+/// `imports` names when it is in another package.
+pub fn kotlin_file(
+    header: &str,
+    package: &str,
+    imports: &[String],
+    roots: &[&'static LayoutDesc],
+    write: &dyn Fn(&LayoutDesc) -> bool,
+) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "// {HEADER}");
+    let _ = writeln!(out, "// {header}");
     let _ =
         writeln!(out, "@file:Suppress(\"unused\", \"MemberVisibilityCanBePrivate\", \"RedundantVisibilityModifier\")");
     let _ = writeln!(out);
@@ -140,7 +157,10 @@ pub fn kotlin(package: &str, roots: &[&'static LayoutDesc]) -> String {
     let _ = writeln!(out, "import dev.improve.rexc.RexcBuffer");
     let _ = writeln!(out, "import dev.improve.rexc.RexcSnapshot");
     let _ = writeln!(out, "import dev.improve.rexc.RexcView");
-    for desc in ordered(roots) {
+    for import in imports {
+        let _ = writeln!(out, "import {import}");
+    }
+    for desc in ordered(roots).into_iter().filter(|desc| write(desc)) {
         let _ = writeln!(out);
         kotlin_view(&mut out, desc);
     }
@@ -150,7 +170,7 @@ pub fn kotlin(package: &str, roots: &[&'static LayoutDesc]) -> String {
 fn kotlin_view(out: &mut String, desc: &'static LayoutDesc) {
     for field in desc.fields {
         assert!(
-            !["buffer", "base", "io", "snapshot", "origin", "load", "commit"].contains(&field.name),
+            !KOTLIN_MEMBERS.contains(&field.name),
             "rexc-buffer codegen: field {}.{} would hide a member of RexcView or its Snapshot; rename it",
             desc.name,
             field.name
@@ -356,12 +376,17 @@ fn swift_put(kind: &Kind, at: &str, value: &str, order: &str) -> String {
 /// The Swift views of `roots` (and of the layouts nested in them). They use RexcCore's `RexcBuffer` and
 /// the C atomics in `rexc_apple.h`.
 pub fn swift(roots: &[&'static LayoutDesc]) -> String {
+    swift_file(HEADER, roots, &|_| true)
+}
+
+/// [`swift()`] under another first line, without the layouts `write` refuses, whose views another file has.
+pub fn swift_file(header: &str, roots: &[&'static LayoutDesc], write: &dyn Fn(&LayoutDesc) -> bool) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "// {HEADER}");
+    let _ = writeln!(out, "// {header}");
     let _ = writeln!(out);
     let _ = writeln!(out, "import RexcCore");
     let _ = writeln!(out, "import RexcCoreC");
-    for desc in ordered(roots) {
+    for desc in ordered(roots).into_iter().filter(|desc| write(desc)) {
         let _ = writeln!(out);
         swift_view(&mut out, desc);
     }
@@ -371,7 +396,7 @@ pub fn swift(roots: &[&'static LayoutDesc]) -> String {
 fn swift_view(out: &mut String, desc: &'static LayoutDesc) {
     for field in desc.fields {
         assert!(
-            !["buffer", "base", "snapshot", "origin", "load", "commit"].contains(&field.name),
+            !SWIFT_MEMBERS.contains(&field.name),
             "rexc-buffer codegen: field {}.{} would hide a member of the Swift view or its Snapshot; rename it",
             desc.name,
             field.name

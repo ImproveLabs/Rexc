@@ -13,6 +13,8 @@ pub struct Declarations {
     pub docs: BTreeMap<String, String>,
     pub modules: Vec<ModuleDecl>,
     pub constants: Vec<crate::Constant>,
+    /// The structs of `rexc_buffer::layout!`, with or without a generated view.
+    pub layouts: Vec<crate::LayoutDecl>,
     pub record_fields: BTreeMap<String, Vec<syn::Field>>,
     pub union_fields: BTreeMap<String, Vec<syn::Field>>,
     pub rust_objects: Vec<RustModuleDecl>,
@@ -46,6 +48,7 @@ impl Declarations {
         self.docs.extend(other.docs);
         self.modules.extend(other.modules);
         self.constants.extend(other.constants);
+        self.layouts.extend(other.layouts);
         self.record_fields.extend(other.record_fields);
         self.union_fields.extend(other.union_fields);
         self.rust_objects.extend(other.rust_objects);

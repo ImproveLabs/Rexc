@@ -54,6 +54,10 @@ pub(super) fn walk(
         entry.module.insert_str(0, namespace);
         entry.file = relative.clone();
     }
+    for layout in &mut declarations.layouts {
+        layout.module.insert_str(0, namespace);
+        layout.file = relative.clone();
+    }
     project.type_files.extend(declarations.types.iter().map(|_| relative.clone()));
     project.declarations.extend(declarations);
     walk_items(&parsed.items, &directory, parent, root, &relative, project, conditional, namespace)
@@ -115,7 +119,7 @@ fn walk_items(
 }
 
 /// Scans `source` lexically to:
-/// 1. Return `None` immediately if the file has no `#` attributes, no `const` items, and no `mod` items.
+/// 1. Return `None` immediately if the file has no `#` attributes, no `const` items, no `layout!` and no `mod` items.
 /// 2. Otherwise, replace the interior of `fn <ident> ... { ... }` bodies with spaces (preserving all `\n`
 ///    newlines so line/column spans stay identical) so `syn::parse_file` skips parsing function bodies.
 fn preprocess_rust_source(source: &str) -> Option<String> {
@@ -148,7 +152,7 @@ fn preprocess_rust_source(source: &str) -> Option<String> {
                 i += 1;
             }
             let word = &bytes[start..i];
-            if word == b"mod" || word == b"const" {
+            if word == b"mod" || word == b"const" || (word == b"layout" && bytes.get(i) == Some(&b'!')) {
                 has_relevant = true;
             }
             if word == b"fn" && !in_fn_sig {

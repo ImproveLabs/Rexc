@@ -431,6 +431,13 @@ The generated file contains `export const PACK_MANIFEST = [["core", 2], ["extras
 Use `name = "…"` to choose a TypeScript export name. If two constants export the same name, Rexc
 reports both Rust paths. The rename applies to TypeScript, and Rust code still uses `MANIFEST`.
 
+#### Buffer layouts
+
+A layout of `rexc_buffer::layout!` marked `#[rexc_buffer(kotlin)]`, `#[rexc_buffer(swift)]` or
+`#[rexc_buffer(kotlin, swift)]` has its views generated too, in `<Crate>Layouts.kt` and `<Crate>Layouts.swift`, with those
+of the layouts it nests. A nested layout of another crate is generated there: mark it in that crate. A crate needs only
+`rexc-buffer` for this, not `rexc`.
+
 ### 5.5 Closures
 
 ```rust
@@ -992,6 +999,7 @@ error[REXC0203]: `Counter::greet`: a parameter takes `String` borrowed
 | `REXC0116` | macro, generator | a `#[rexc::provide]` impl's shape: a plain, non-generic impl of a service trait for a named type |
 | `REXC0117` | macro, generator | a `#[rexc::start]` function's shape: public, no parameters, no result, not generic, `async`, `unsafe` or `extern` |
 | `REXC0118` | macro | a `#[rexc(installed)]` member's shape: no receiver, no result, synchronous, 1 to 8 owned `rexc::Closure` or `rexc::AsyncClosure` parameters, not `js` |
+| `REXC0119` | generator | a `rexc_buffer::layout!` with a generated view is unconditional and nests only layouts whose crate generates their view |
 | `REXC0201` | macro | a type with no Kotlin, Swift or JavaScript form |
 | `REXC0202` | macro, generator | an unknown type: a path Rexc does not know, or a name no Rexc crate declares |
 | `REXC0203` | macro | borrowing: a parameter is borrowed (`&str`, `&[T]`, `&T`), anything else owned |

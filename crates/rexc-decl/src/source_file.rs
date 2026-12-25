@@ -270,6 +270,9 @@ fn read_items(
                     out.starts.push(crate::linked::read_start(item, &args)?);
                 }
             }
+            syn::Item::Macro(item) => {
+                out.layouts.extend(crate::layouts::read_layouts(item, &constant_imports, parent, prefix)?);
+            }
             syn::Item::Mod(module) => {
                 if crate::test_only(&module.attrs) {
                     continue;

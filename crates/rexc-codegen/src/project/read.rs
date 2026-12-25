@@ -132,6 +132,7 @@ impl Project {
             || !self.declarations.providers.is_empty()
             || !self.declarations.starts.is_empty()
             || self.declarations.constants.iter().any(|c| !c.export.languages.is_empty())
+            || self.declarations.layouts.iter().any(|layout| !layout.languages.is_empty())
     }
 }
 
@@ -317,7 +318,15 @@ pub fn manifest_of(manifest_path: &Path, package: &str) -> Result<PathBuf, Strin
         })
 }
 
-/// Manifests of all workspace members in `manifest_path`'s workspace that depend on `rexc`.
+/// Whether a package of `cargo metadata` depends on `rexc`, or on `rexc-buffer`, whose layouts have generated views too.
+/// `rexc` itself, which depends on `rexc-buffer`, declares none.
+fn uses_rexc(package: &serde_json::Value) -> bool {
+    let mut dependencies = package["dependencies"].as_array().into_iter().flatten();
+    package["name"] != "rexc"
+        && dependencies.any(|d| (d["name"] == "rexc" || d["name"] == "rexc-buffer") && d["kind"].is_null())
+}
+
+/// Manifests of all workspace members in `manifest_path`'s workspace that depend on `rexc` or `rexc-buffer`.
 pub fn workspace_rexc_manifests(manifest_path: &Path) -> Result<Vec<PathBuf>, String> {
     let metadata = metadata(manifest_path)?;
     let members: Vec<&serde_json::Value> = metadata["workspace_members"].as_array().into_iter().flatten().collect();
@@ -326,13 +335,7 @@ pub fn workspace_rexc_manifests(manifest_path: &Path) -> Result<Vec<PathBuf>, St
         .into_iter()
         .flatten()
         .filter(|p| members.contains(&&p["id"]))
-        .filter(|p| {
-            p["dependencies"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|d| d["name"] == "rexc" && d["kind"].is_null())
-        })
+        .filter(|p| uses_rexc(p))
         .filter_map(|p| p["manifest_path"].as_str().map(PathBuf::from))
         .collect())
 }
@@ -478,10 +481,9 @@ fn read_uncached(
         kotlin_file,
         swift_file,
     };
-    // A Rex crate depends on `rexc` (as `rex`), whose macros are the declarations: a dependency that does not is not
-    // read, as Nitrogen reads only `.nitro.ts` files. A crate generated for is read either way.
-    let declares = root_project
-        || package["dependencies"].as_array().into_iter().flatten().any(|d| d["name"] == "rexc" && d["kind"].is_null());
+    // A Rexc crate depends on `rexc` or `rexc-buffer`, whose macros are the declarations: a dependency that does not is
+    // not read, as Nitrogen reads only `.nitro.ts` files. A crate generated for is read either way.
+    let declares = root_project || uses_rexc(package);
     let has_lib = lib.is_some();
     match lib {
         Some(_) if !declares => return Ok((project, has_lib, false)),

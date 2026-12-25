@@ -393,6 +393,7 @@ dependencies = [
  "libc",
  "proc-macro2",
  "rayon",
+ "rexc-buffer",
  "rexc-decl",
  "serde_json",
  "syn",

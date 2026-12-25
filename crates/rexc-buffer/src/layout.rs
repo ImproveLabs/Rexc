@@ -252,31 +252,39 @@ pub const fn expect_field_offset(desc: &LayoutDesc, name: &str) -> usize {
 /// Compile-time checks of a declared layout; [`layout!`](crate::layout) evaluates this in a
 /// `const`, so a bad declaration fails to build.
 pub const fn validate(desc: &LayoutDesc) {
+    if let Some(problem) = problem(desc) {
+        panic!("{}", problem);
+    }
+}
+
+/// What is wrong with a layout, for [`validate`] and for the generator, which reads layouts from source.
+pub const fn problem(desc: &LayoutDesc) -> Option<&'static str> {
     let fields = desc.fields;
     let mut i = 0;
     while i < fields.len() {
         let field = &fields[i];
         let size = field.kind.size();
         if field.offset % field.kind.align() != 0 {
-            panic!("rexc_buffer::layout!: a field is not aligned to its own width");
+            return Some("rexc_buffer::layout!: a field is not aligned to its own width");
         }
         if field.offset + size > desc.size {
-            panic!("rexc_buffer::layout!: a field ends past the layout's size");
+            return Some("rexc_buffer::layout!: a field ends past the layout's size");
         }
         if field.sync && !field.kind.is_sync_word() {
-            panic!("rexc_buffer::layout!: only a u32, i32, u64 or i64 field can be sync");
+            return Some("rexc_buffer::layout!: only a u32, i32, u64 or i64 field can be sync");
         }
         let mut j = i + 1;
         while j < fields.len() {
             let other = &fields[j];
             let other_end = other.offset + other.kind.size();
             if field.offset < other_end && other.offset < field.offset + size {
-                panic!("rexc_buffer::layout!: two fields overlap");
+                return Some("rexc_buffer::layout!: two fields overlap");
             }
             j += 1;
         }
         i += 1;
     }
+    None
 }
 
 /// A type a layout field can have: a scalar, a layout, or a fixed array of either.
@@ -548,7 +556,8 @@ unsafe impl<T: Field, const N: usize> Field for [T; N] {
 ///
 /// Layouts may specify explicit byte size and field offsets, or omit them to compute sequential
 /// `#[repr(C)]` offsets and total size at compile time. Prefix a declaration with `open` (or
-/// `#[rexc_buffer(open)]`) to emit `public open class` in Kotlin codegen.
+/// `#[rexc_buffer(open)]`) to emit `public open class` in Kotlin codegen. `#[rexc_buffer(kotlin)]`, `#[rexc_buffer(swift)]`
+/// or `#[rexc_buffer(kotlin, swift)]` has `rexc generate` write the view, and those of the layouts it nests.
 ///
 /// ```
 /// rexc_buffer::layout! {
@@ -578,6 +587,17 @@ macro_rules! layout {
     };
     (@munch [$($doc:literal)*] $open:ident #[rexc_buffer(open)] $($rest:tt)*) => {
         $crate::layout!(@munch [$($doc)*] true $($rest)*);
+    };
+
+    // For the generator, which reads the source: `rexc generate` writes the view.
+    (@munch [$($doc:literal)*] $open:ident #[rexc_buffer(kotlin)] $($rest:tt)*) => {
+        $crate::layout!(@munch [$($doc)*] $open $($rest)*);
+    };
+    (@munch [$($doc:literal)*] $open:ident #[rexc_buffer(swift)] $($rest:tt)*) => {
+        $crate::layout!(@munch [$($doc)*] $open $($rest)*);
+    };
+    (@munch [$($doc:literal)*] $open:ident #[rexc_buffer(kotlin, swift)] $($rest:tt)*) => {
+        $crate::layout!(@munch [$($doc)*] $open $($rest)*);
     };
 
     (@munch [$($doc:literal)*] $open:ident $vis:vis open struct $name:ident($view:ident) = $size:literal {

@@ -351,6 +351,7 @@ pub fn files(project: &Project) -> Result<BTreeMap<String, String>, String> {
             ));
         }
     }
+    out.extend(crate::layouts::files(project, &header)?);
     // Every Kotlin and Swift file goes through the file templates (`kotlin-file`, `swift-file`).
     Ok(out
         .into_iter()

@@ -668,6 +668,7 @@ rexc::rexc_buffer::layout! {
         qx: f32 = 12, qy: f32 = 16, qz: f32 = 20, qw: f32 = 24,
     }
 
+    #[rexc_buffer(kotlin, swift)]
     pub struct Frame(FrameView) = 64 {
         seq: u32 = 0 sync,
         input: Pose = 4,
@@ -676,14 +677,13 @@ rexc::rexc_buffer::layout! {
 }
 ```
 
-- Offsets are explicit. The macro checks at compile time that every field is aligned to its width, inside the
+- Offsets are explicit, or all left out (with the size) for `#[repr(C)]`'s. The macro checks at compile time that every field is aligned to its width, inside the
   layout, and overlaps no other field. Kinds: `u8 i8 u16 i16 u32 i32 u64 i64 f32 f64 bool`, a nested layout, or an
   array `[T; N]`.
 - `out`: only Rust writes the field (no Kotlin or Swift setter). `sync`: a `u32`/`i32`/`u64`/`i64` word written with
   Release and read with Acquire, for handing over without a call.
-- Generate the Kotlin and Swift views from the same declaration with `rexc_buffer::codegen::kotlin(package, roots)`
-  and `rexc_buffer::codegen::swift(roots)`, written with `rexc_buffer::codegen::sync_file(path, text, check)` and
-  checked in.
+- `#[rexc_buffer(kotlin)]`, `(swift)` or `(kotlin, swift)` has `rexc generate` write the views, as `<Crate>Layouts`,
+  with those of the layouts it nests. A nested layout of another crate is generated there: mark it in that crate.
 
 ```swift
 public func frame() -> RexcBuffer { buffer }     // `fn frame(&self) -> rexc::RexcBuffer;` in the trait

@@ -11,6 +11,7 @@ mod constants;
 mod declarations;
 mod diagnostic;
 mod error_codes;
+mod layouts;
 pub mod linked;
 mod module;
 pub mod names;
@@ -27,6 +28,7 @@ pub use constants::{constant_export, option_inner, Constant, ConstantExport, Con
 pub use declarations::{ConditionalType, Declarations, TypeImports};
 pub use diagnostic::{Diagnostic, Result};
 pub use error_codes::{read_error_codes, ErrorCode, ErrorCodesDecl, MessagePart};
+pub use layouts::{LayoutDecl, LayoutField};
 pub use module::{
     read_args, read_module, Arg, Audience, Classes, Member, MemberKind, ModuleDecl, Only, Parameter, TypeRef,
     MAX_ARGUMENTS,

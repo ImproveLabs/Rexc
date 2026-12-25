@@ -50,6 +50,7 @@ pub const SERVICE_SHAPE: &str = "REXC0115";
 pub const PROVIDER_SHAPE: &str = "REXC0116";
 pub const START_SHAPE: &str = "REXC0117";
 pub const INSTALLED_SHAPE: &str = "REXC0118";
+pub const LAYOUT: &str = "REXC0119";
 
 /// Every code with its description.
 pub const ALL: &[(&str, &str)] = &[
@@ -93,6 +94,7 @@ pub const ALL: &[(&str, &str)] = &[
         MACRO_EXPANSION,
         "A declaration another macro produced: the generator reads source files, so write the declaration out.",
     ),
+    (LAYOUT, "A `rexc_buffer::layout!` with a generated view (`#[rexc_buffer(kotlin)]`, `#[rexc_buffer(swift)]`) is unconditional, and the crate of each layout it nests generates that one's view."),
     (ARITY, "A member takes at most 8 parameters and a closure at most 8 arguments: past that, declare a record."),
     (PROPERTY_SHAPE, "A property (`#[rexc(get)]`) takes no parameters, returns its value, and is not async."),
     (TYPE_SHAPE, "A record has named fields, an enum unit variants, and neither is generic."),
