@@ -5,13 +5,16 @@
 //! tree (`<source_dir>`, the parent directory of `[lib].path`, defaulting to `src/lib.rs`) must live in
 //! `<source_dir>/<module-file>`. A span with no file (rust-analyzer) is accepted, and so is any file outside the
 //! library's source tree (`tests/`, `__tests__/`, `examples/`, `benches/`, `build.rs`, `target/`, `generated/`, and
-//! `OUT_DIR`).
+//! `OUT_DIR`). A Flatcap package counts as a crate, though it is a module of one: see [`package_of`].
 
 use std::path::{Component, Path, PathBuf};
 
 use proc_macro::TokenStream;
 
 const DEFAULT_LIB_PATH: &str = "src/lib.rs";
+/// Where a Flatcap crate lists the packages that are its modules, and the entry file each has.
+const FLATCAP_PACKAGES: &str = "package.metadata.flatcap";
+const FLATCAP_LIB_PATH: &str = "+.rs";
 const ROOT_EXEMPT_DIRS: &[&str] = &["tests", "__tests__", "examples", "benches", "target", "generated"];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -24,9 +27,17 @@ pub(crate) struct Expected {
 /// exempt), and `path` is not the expected module file.
 pub(crate) fn misplaced(path: &Path) -> Option<Expected> {
     let path = normalize(path);
-    let root = normalize(&crate_root(&path)?);
-    let manifest_text = std::fs::read_to_string(root.join("Cargo.toml")).ok()?;
-    let manifest = parse_manifest(&manifest_text);
+    let crate_root = normalize(&crate_root(&path)?);
+    let manifest_text = std::fs::read_to_string(crate_root.join("Cargo.toml")).ok()?;
+    let mut manifest = parse_manifest(&manifest_text);
+    let root = if manifest.packages.is_empty() {
+        crate_root.clone()
+    } else {
+        let package = package_of(&path, &crate_root, &manifest.packages)?;
+        manifest.lib_path = Some(FLATCAP_LIB_PATH.to_string());
+        manifest.package_module_file = package.module_file;
+        crate_root.join(&package.path)
+    };
 
     let lib_path = manifest.lib_path.as_deref().unwrap_or(DEFAULT_LIB_PATH);
     let lib_full = normalize(&root.join(lib_path));
@@ -43,7 +54,7 @@ pub(crate) fn misplaced(path: &Path) -> Option<Expected> {
         }
     }
 
-    let module_file = manifest.package_module_file.clone().or_else(|| workspace_module_file(&root, &manifest))?;
+    let module_file = manifest.package_module_file.clone().or_else(|| workspace_module_file(&crate_root, &manifest))?;
 
     let expected = normalize(&source_dir.join(&module_file));
     if path == expected {
@@ -59,6 +70,13 @@ pub(crate) fn misplaced(path: &Path) -> Option<Expected> {
         .join("/");
 
     Some(Expected { path: expected, relative })
+}
+
+/// The Flatcap package that `path` is in: the deepest of those in the crate's `[package.metadata.flatcap]`, since a
+/// package can be in the folder of another.
+fn package_of(path: &Path, crate_root: &Path, packages: &[Package]) -> Option<Package> {
+    let holding = packages.iter().filter(|package| path.starts_with(crate_root.join(&package.path)));
+    holding.max_by_key(|package| Path::new(&package.path).components().count()).cloned()
 }
 
 fn is_root_exempt(rel: &Path) -> bool {
@@ -119,6 +137,14 @@ struct ManifestInfo {
     package_module_file: Option<String>,
     workspace_module_file: Option<String>,
     has_workspace: bool,
+    packages: Vec<Package>,
+}
+
+/// A package that is a module of the crate, as Flatcap lists it.
+#[derive(Clone, Default)]
+struct Package {
+    path: String,
+    module_file: Option<String>,
 }
 
 fn parse_manifest(text: &str) -> ManifestInfo {
@@ -175,7 +201,15 @@ fn parse_manifest(text: &str) -> ManifestInfo {
         if full_key.starts_with("workspace.") {
             info.has_workspace = true;
         }
-        if let Some(parsed) = parse_toml_string(value) {
+        if section == FLATCAP_PACKAGES {
+            let mut package = Package::default();
+            inline_strings(value, "", &mut |key, string| match key {
+                "path" => package.path = string,
+                "metadata.rexc.module-file" => package.module_file = Some(string),
+                _ => {}
+            });
+            info.packages.push(package);
+        } else if let Some(parsed) = parse_toml_string(value) {
             match full_key.as_str() {
                 "lib.path" => info.lib_path = Some(parsed),
                 "package.metadata.rexc.module-file" => info.package_module_file = Some(parsed),
@@ -185,6 +219,40 @@ fn parse_manifest(text: &str) -> ManifestInfo {
         }
     }
     info
+}
+
+/// Gives `found` each string in an inline table, with its keys joined by dots, and returns what follows the table.
+fn inline_strings<'a>(table: &'a str, prefix: &str, found: &mut impl FnMut(&str, String)) -> Option<&'a str> {
+    let mut rest = table.trim_start().strip_prefix('{')?;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c == ',' || c.is_whitespace());
+        if let Some(after) = rest.strip_prefix('}') {
+            return Some(after);
+        }
+        let (key, value) = split_key_value(rest)?;
+        let (key, value) = (format!("{prefix}{}", normalize_key_path(key)), value.trim_start());
+        if value.starts_with('{') {
+            rest = inline_strings(value, &format!("{key}."), found)?;
+            continue;
+        }
+        // A string's end is the end of the value; anything else ends at the next comma or brace.
+        let end = match value.chars().next()? {
+            quote @ ('"' | '\'') => {
+                let mut escaped = false;
+                let closing = |c: char| {
+                    let closes = c == quote && !escaped;
+                    escaped = c == '\\' && quote == '"' && !escaped;
+                    closes
+                };
+                1 + value[1..].find(closing)? + 1
+            }
+            _ => value.find([',', '}'])?,
+        };
+        if let Some(string) = parse_toml_string(&value[..end]) {
+            found(&key, string);
+        }
+        rest = &value[end..];
+    }
 }
 
 fn normalize_key_path(raw: &str) -> String {
@@ -437,6 +505,45 @@ mod tests {
         assert_eq!(found.relative, "rust/api.rs");
         assert!(misplaced(&ws.join("member/src/other.rs")).is_none());
         assert!(misplaced(&ws.join("member/tests/probe.rs")).is_none());
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn a_flatcap_package_is_checked_as_a_crate() {
+        let ws = std::env::temp_dir().join(format!("rexc-module-file-flatcap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ws);
+        std::fs::create_dir_all(ws.join("packages")).unwrap();
+        let manifest = |clock: &str| {
+            format!(
+                "[package]\nname = \"acme\"\n\n[package.metadata.flatcap]\n\
+                 clock = {{ name = \"@-/acme.clock\", path = \"acme/clock\"{clock} }}\n\
+                 clock_face = {{ name = \"@-/acme.clock.face\", path = \"acme/clock/_lib/face\", \
+                 metadata = {{ rexc = {{ swift-dir = \"a,}}b\", web = true, module-file = \"face.rs\" }} }} }}\n\n\
+                 [lib]\npath = \"-lib.rs\"\n"
+            )
+        };
+        std::fs::write(ws.join("packages/Cargo.toml"), manifest("")).unwrap();
+        std::fs::write(ws.join("Cargo.toml"), "[workspace]\nmembers = [\"packages\"]\n").unwrap();
+        let (clock, face) = (ws.join("packages/acme/clock"), ws.join("packages/acme/clock/_lib/face"));
+        assert!(misplaced(&clock.join("time.rs")).is_none());
+        assert!(misplaced(&face.join("face.rs")).is_none());
+        let found = misplaced(&face.join("hands.rs")).unwrap();
+        assert_eq!(found.path, face.join("face.rs"));
+        assert_eq!(found.relative, "face.rs");
+        assert!(misplaced(&face.join("__tests__/tests.rs")).is_none());
+
+        // The workspace's setting is for every package that has none of its own, and for no file outside a package.
+        std::fs::write(
+            ws.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"packages\"]\n\n[workspace.metadata.rexc]\nmodule-file = \"rexc.rs\"\n",
+        )
+        .unwrap();
+        assert_eq!(misplaced(&clock.join("time.rs")).unwrap().path, clock.join("rexc.rs"));
+        assert!(misplaced(&clock.join("rexc.rs")).is_none());
+        assert_eq!(misplaced(&face.join("rexc.rs")).unwrap().path, face.join("face.rs"));
+        assert!(misplaced(&ws.join("packages/-lib.rs")).is_none());
+        std::fs::write(ws.join("packages/Cargo.toml"), manifest(", metadata = {}")).unwrap();
+        assert_eq!(misplaced(&clock.join("time.rs")).unwrap().path, clock.join("rexc.rs"));
         let _ = std::fs::remove_dir_all(&ws);
     }
 

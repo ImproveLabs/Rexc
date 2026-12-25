@@ -192,6 +192,35 @@ type-only crate, a crate nested inside another, or one in a module directory wit
 crate with no library, or with nothing declared in it, is passed over quietly and gets no `generated/` folder; a
 crate the app names is always generated. `rexc autolinking verify` checks the same workspace crates.
 
+### Flatcap packages
+
+[Flatcap](https://github.com/leonsilicon/flatcap) (newer than 0.9.0) makes the Rust packages of a repository the
+modules of one generated crate. Rexc treats each package as a crate, so what this page says of a crate goes for a
+package:
+
+- Its folder has no `Cargo.toml`. Wherever a crate is named, name that folder: `"crate"` in `expo-module.config.json`,
+  `link.crates`, `rexc generate [crate]`. Its manifest is its `package.json`, whose `cargo` field has Cargo's tables,
+  and `rexc-codegen --manifest-path` takes that file.
+- Its settings are under `cargo.package.metadata.rexc` there, and the workspace's in `[workspace.metadata.rexc]`, as
+  before.
+- Its name is that of its module. That is the name it had as a crate, with `-` as `_` and one underscore for two in a
+  row; files that say the old name are still its own.
+- Its code names another package's types and services as `super::acme_clock::Time` or `crate::acme_clock::Time`, and a
+  crate outside the packages' folder says `acme::acme_clock::Time`.
+
+Rexc finds the packages in the shared crate's `[package.metadata.flatcap]`, so run `flatcap generate` before
+`rexc generate`. The link crate depends once on the crate that Flatcap generates for apps, with a feature for each
+package, and names a package as a module of it:
+
+```toml
+[dependencies.acme]
+package = "acme-apps"
+path = "../../packages/-apps"
+features = ["acme_clock", "acme_clock+default", "acme_player"]
+```
+
+Cargo builds a library only for a crate of its own, so `link.owner` and an `android.libraries` crate cannot be packages.
+
 ## Design decisions from upstream code
 
 - [Expo's resolver](https://github.com/expo/expo/tree/main/packages/expo-modules-autolinking/src/dependencies)

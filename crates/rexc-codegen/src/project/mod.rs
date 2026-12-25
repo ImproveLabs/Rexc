@@ -4,6 +4,7 @@
 //! the crate's `generated/` folder from them, and with `check` compares instead.
 
 mod files;
+mod flatcap;
 mod generate;
 mod javascript_unions;
 mod lifetimes;
@@ -13,6 +14,7 @@ mod types;
 mod walk;
 
 pub use files::files;
+pub use flatcap::manifest_in;
 pub use generate::{generate, generate_declared, plan, plan_declared, Plan};
 pub(crate) use javascript_unions::javascript_ambiguity_of;
 pub use read::{manifest_of, read, read_declared, share_metadata, workspace_rexc_manifests, Project};

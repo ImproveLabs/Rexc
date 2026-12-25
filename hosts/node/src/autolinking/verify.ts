@@ -37,7 +37,7 @@ export function verify(resolution: Resolution): Problem[] {
   const checkCrate = (crate: ResolvedCrate) => {
     if (crate.rexc && !crate.rexc.named && !crate.rexc.path?.startsWith(resolution.rexc.crates)) {
       problems.push({
-        where: at(join(crate.dir, "Cargo.toml")),
+        where: at(crate.manifest),
         message: 'depends on rexc other than by name, which the app patches: write rexc = { version = "*" }',
       });
     }
@@ -172,7 +172,7 @@ export function verifyCodegen(resolution: Resolution, binary = findCodegen(resol
   const at = (path: string) => relative(resolution.projectRoot, path) || ".";
   const named = [...resolution.modules.flatMap((m) => m.crate ?? []), ...resolution.appCrates].map((crate) => ({
     dir: crate.dir,
-    manifest: join(crate.dir, "Cargo.toml"),
+    manifest: crate.manifest,
     discovered: false,
   }));
   const seen = new Set(named.map((crate) => realpath(crate.dir)));

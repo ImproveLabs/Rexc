@@ -1,14 +1,16 @@
 // The crates `rexc generate --all` and `rexc check --all` cover: those the app names, and every crate of its Cargo
 // workspace that depends on `rexc` (docs/AUTOLINKING.md, "Generating for the whole app").
 import { spawnSync } from "node:child_process";
-import { dirname, join } from "node:path";
-import { REXC_PACKAGE } from "./crate.ts";
+import { dirname } from "node:path";
+import { findCrateManifest, readCrate, REXC_PACKAGE } from "./crate.ts";
+import { packagesIn } from "./flatcap.ts";
 import { realpath } from "./paths.ts";
 import type { Resolution } from "./resolve.ts";
 
 export interface CodegenCrate {
   /** The crate's directory, with links resolved. */
   dir: string;
+  /** Its Cargo.toml, or a Flatcap package's package.json. */
   manifest: string;
   /**
    * Found in the Cargo workspace rather than named by the app. rexc-codegen passes over such a crate when it has no
@@ -24,7 +26,8 @@ interface CargoMetadata {
 
 /**
  * The manifests of the members of the Cargo workspace at or above `projectRoot` that depend on `rexc` (not only as a
- * dev-dependency), from one `cargo metadata --no-deps`. Empty when there is no Cargo project there.
+ * dev-dependency), from one `cargo metadata --no-deps`. Empty when there is no Cargo project there. Flatcap's shared
+ * crate stands for its packages.
  */
 export function workspaceRexcCrates(projectRoot: string): string[] {
   const result = spawnSync(
@@ -41,7 +44,10 @@ export function workspaceRexcCrates(projectRoot: string): string[] {
   const members = new Set(metadata.workspace_members);
   return metadata.packages
     .filter((p) => members.has(p.id) && p.dependencies.some((d) => d.name === REXC_PACKAGE && d.kind !== "dev"))
-    .map((p) => p.manifest_path)
+    .flatMap((p) => {
+      const packages = packagesIn(dirname(p.manifest_path));
+      return packages.length === 0 ? [p.manifest_path] : packages.map(readCrate).flatMap((c) => (c.rexc ? [c.manifest] : []));
+    })
     .sort();
 }
 
@@ -54,7 +60,7 @@ export function codegenCrates(resolution: Resolution): CodegenCrate[] {
   const crates = new Map<string, CodegenCrate>();
   const add = (dir: string, discovered: boolean) => {
     const real = realpath(dir);
-    if (!crates.has(real)) crates.set(real, { dir: real, manifest: join(real, "Cargo.toml"), discovered });
+    if (!crates.has(real)) crates.set(real, { dir: real, manifest: findCrateManifest(real)!, discovered });
   };
   for (const dir of named) add(dir, false);
   for (const manifest of workspaceRexcCrates(resolution.projectRoot)) add(dirname(manifest), true);
