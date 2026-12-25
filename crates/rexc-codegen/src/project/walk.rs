@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::path::Path;
+use std::sync::{Arc, LazyLock, Mutex};
 use syn::ext::IdentExt;
 
+use super::read::{once, PerPath};
 use super::Project;
 
 /// Reads `file` and the files its `mod` items name. `owns_directory`: a crate root or `mod.rs`, whose submodules are
@@ -16,11 +16,10 @@ pub(super) fn walk(
     namespace: &str,
 ) -> Result<(), String> {
     let relative = file.strip_prefix(root).unwrap_or(file).display().to_string();
-    let source = stripped_source(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let Some(stripped) = source.get().and_then(Option::as_deref) else {
+    let Some(stripped) = stripped_source(file)? else {
         return Ok(());
     };
-    let mut parsed = syn::parse_file(stripped).map_err(|e| rexc_decl::Diagnostic::from(e).in_file(&relative))?;
+    let mut parsed = syn::parse_file(&stripped).map_err(|e| rexc_decl::Diagnostic::from(e).in_file(&relative))?;
     if let Some(names) = &project.names {
         names.as_crates(&mut parsed, namespace.matches("::").count());
     }
@@ -132,22 +131,14 @@ fn walk_items(
 
 /// What [`preprocess_rust_source()`] leaves of each file, for the threads that called [`super::read::share_metadata()`].
 /// Each of them parses the crates it reads for itself, since `syn`'s values cannot be sent, but a file's text can.
-static SOURCES: Mutex<BTreeMap<PathBuf, Arc<OnceLock<Option<String>>>>> = Mutex::new(BTreeMap::new());
+static SOURCES: PerPath<Option<Arc<str>>> = LazyLock::new(Mutex::default);
 
-/// `file` as [`preprocess_rust_source()`] leaves it, read once per process where nothing changes while it runs.
-fn stripped_source(file: &Path) -> std::io::Result<Arc<OnceLock<Option<String>>>> {
-    let source = if super::read::is_sharing() {
-        let mut sources = SOURCES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        sources.entry(file.to_path_buf()).or_default().clone()
-    } else {
-        Arc::default()
-    };
-    if source.get().is_none() {
-        let text = std::fs::read_to_string(file)?;
-        // Another thread can have been first, with the same text.
-        let _ = source.set(preprocess_rust_source(&text));
-    }
-    Ok(source)
+/// `file` as [`preprocess_rust_source()`] leaves it.
+fn stripped_source(file: &Path) -> Result<Option<Arc<str>>, String> {
+    once(&SOURCES, file, || {
+        let source = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        Ok(preprocess_rust_source(&source).map(Arc::from))
+    })
 }
 
 /// Scans `source` lexically to:

@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::thread::LocalKey;
 
 /// One crate's declarations.
@@ -217,7 +217,33 @@ fn check_settings(settings: &serde_json::Value, keys: &[&str], place: &str) -> R
 
 /// `cargo metadata` by manifest, for every package each run listed, kept for the threads that called
 /// [`share_metadata()`]. One store for the process, so that the threads of one `rexc-codegen` run share each run.
-static METADATA: Mutex<BTreeMap<PathBuf, Arc<serde_json::Value>>> = Mutex::new(BTreeMap::new());
+static METADATA: LazyLock<Mutex<HashMap<PathBuf, Arc<serde_json::Value>>>> = LazyLock::new(Mutex::default);
+
+/// The directory and the manifest of each dependency, by the path `cargo metadata` gives it, for the same threads. Many
+/// crates depend on the same ones, and finding out where a path leads asks the file system about each of its parts.
+static DEPENDENCIES: PerPath<(PathBuf, PathBuf)> = LazyLock::new(Mutex::default);
+
+/// What was read for each path, once per process. A thread that needs what another is reading waits for it.
+pub(super) type PerPath<T> = LazyLock<Mutex<HashMap<PathBuf, Arc<OnceLock<Result<T, String>>>>>>;
+
+/// `make()`, kept for `path` in `known` when this thread called [`share_metadata()`], and made each time on another.
+pub(super) fn once<T: Clone>(
+    known: &'static PerPath<T>,
+    path: &Path,
+    make: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    if !SHARING.get() {
+        return make();
+    }
+    let entry = {
+        let mut known = known.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match known.get(path) {
+            Some(entry) => entry.clone(),
+            None => known.entry(path.to_path_buf()).or_default().clone(),
+        }
+    };
+    entry.get_or_init(make).clone()
+}
 
 /// A crate read, by its canonical manifest.
 #[derive(Clone)]
@@ -248,6 +274,21 @@ pub(super) fn canonicalize(path: &Path) -> std::io::Result<PathBuf> {
     Ok(canonical)
 }
 
+/// Where the dependency that `cargo metadata` says is at `path` is, and its manifest, both canonical.
+fn dependency_at(path: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let (directory, manifest) = once(&DEPENDENCIES, path, || {
+        let directory = canonicalize(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let manifest = flatcap::manifest_in(&directory);
+        Ok((directory, manifest))
+    })?;
+    // In a canonical directory, a file that is not a link is canonical too.
+    let known = CANONICAL.with_borrow(|cache| cache.contains_key(&manifest));
+    if !known && manifest.symlink_metadata().is_ok_and(|file| file.is_file()) {
+        CANONICAL.with_borrow_mut(|cache| cache.insert(manifest.clone(), manifest.clone()));
+    }
+    Ok((directory, manifest))
+}
+
 /// Keeps each `cargo metadata` run for the rest of the process, for every crate it lists, and each crate this thread
 /// reads. `--no-deps` lists every member of the workspace, so one run then serves all the crates of a workspace the
 /// process reads, and a crate's declarations are read once however many crates depend on it. Only for a process in
@@ -255,11 +296,6 @@ pub(super) fn canonicalize(path: &Path) -> std::io::Result<PathBuf> {
 /// reads.
 pub fn share_metadata() {
     SHARING.set(true);
-}
-
-/// Whether this thread called [`share_metadata()`].
-pub(super) fn is_sharing() -> bool {
-    SHARING.get()
 }
 
 /// `make()`, kept for `path` in `cache` on a thread that called [`share_metadata()`], and made each time on another.
@@ -544,13 +580,12 @@ fn read_uncached(
                 project.dependency_imports.insert(import, None);
                 continue;
             };
-            let path = Path::new(path);
-            let path = canonicalize(path).map_err(|error| format!("{}: {error}", path.display()))?;
+            let (path, manifest) = dependency_at(Path::new(path))?;
             project.dependency_imports.insert(import, Some(path.clone()));
-            if !seen.insert(path.clone()) {
+            if !seen.insert(path) {
                 continue;
             }
-            let read = read_with(&flatcap::manifest_in(&path), ancestors, false)?;
+            let read = read_with(&manifest, ancestors, false)?;
             if read.has_declarations() {
                 project.dependencies.push(read);
             }
