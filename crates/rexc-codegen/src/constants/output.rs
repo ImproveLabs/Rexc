@@ -214,7 +214,9 @@ fn render(
         Value::Optional(value) if language == Language::TypeScript => value
             .as_deref()
             .map_or_else(|| Ok("null".into()), |value| render(value, language, native_enum, kotlin_enum)),
-        Value::Tuple(_) | Value::Optional(_) => Err("tuples and Option are supported for TypeScript exports"),
+        Value::Tuple(_) | Value::Optional(_) | Value::Absent => {
+            Err("tuples and Option are supported for TypeScript exports")
+        }
         Value::List(element, items) => {
             let values = items
                 .iter()
@@ -235,7 +237,8 @@ fn render(
         }
         Value::Record(fields) | Value::Tagged(fields) => {
             let mut values = Vec::new();
-            for (name, value) in fields {
+            let absent = |value: &Value| language == Language::TypeScript && matches!(value, Value::Absent);
+            for (name, value) in fields.iter().filter(|(_, value)| !absent(value)) {
                 let name = quoted(name, language);
                 let value = render(value, language, native_enum, kotlin_enum)?;
                 values.push(if language == Language::Kotlin {

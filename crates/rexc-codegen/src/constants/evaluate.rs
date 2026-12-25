@@ -27,6 +27,8 @@ pub(super) enum Value {
     List(Box<Kind>, Vec<Value>),
     Tuple(Vec<Value>),
     Optional(Option<Box<Value>>),
+    /// A field that is `None` in a type that derives `rexc::Constant`: TypeScript's object is without it.
+    Absent,
     Record(Vec<(String, Value)>),
     /// An enum and its case.
     Case(String, String),
@@ -212,15 +214,17 @@ impl<'a> Evaluator<'a> {
         Some(Case { krate, ty, variant, has_fields: has_fields(data) })
     }
 
-    /// The values of `fields`, which `written` gives, except those that `base` has.
+    /// The values of `fields` of `owner`, which `written` gives, except those that `base` has.
     fn fields(
         &mut self,
+        owner: &'a ConstantType,
         fields: &'a syn::Fields,
         written: &syn::ExprStruct,
         base: Option<Vec<(String, Value)>>,
-        types: Scope<'_>,
+        krate: usize,
         scope: Scope<'_>,
     ) -> Result<Vec<(String, Value)>, Diagnostic> {
+        let types = Scope { krate, module: &owner.module };
         let known = |member: &Member| matches!(member, Member::Named(name) if fields.iter().any(|f| f.ident.as_ref() == Some(name)));
         if let Some(value) = written.fields.iter().find(|value| !known(&value.member)) {
             return Err(expression(value.span(), "the type has no such field"));
@@ -240,7 +244,10 @@ impl<'a> Evaluator<'a> {
                 (None, None, Some(value)) => value,
                 _ => return Err(expression(written.span(), format!("expected one value for field {id}"))),
             };
-            values.push((name, value));
+            values.push((
+                name,
+                if owner.named && matches!(value, Value::Optional(None)) { Value::Absent } else { value },
+            ));
         }
         Ok(values)
     }
@@ -419,8 +426,7 @@ impl<'a> Evaluator<'a> {
                     if record.rest.is_some() {
                         return Err(expression(record.span(), "write all fields of an enum's case"));
                     }
-                    let declared = Scope { krate: case.krate, module: &case.ty.module };
-                    let fields = self.fields(&case.variant.fields, record, None, declared, scope)?;
+                    let fields = self.fields(case.ty, &case.variant.fields, record, None, case.krate, scope)?;
                     return Ok(case.value(fields));
                 }
                 let Some(Kind::Record(name)) = kind else { return Err(bad()) };
@@ -438,8 +444,7 @@ impl<'a> Evaluator<'a> {
                     },
                     None => None,
                 };
-                let declared = Scope { krate, module: &declared.module };
-                Ok(Value::Record(self.fields(&data.fields, record, base, declared, scope)?))
+                Ok(Value::Record(self.fields(declared, &data.fields, record, base, krate, scope)?))
             }
             Expr::Unary(_) | Expr::Binary(_) | Expr::Cast(_) => {
                 self.numeric(expr, requested_number(kind, expr)?, scope)

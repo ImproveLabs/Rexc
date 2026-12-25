@@ -431,13 +431,14 @@ fn tables_of_other_crates_and_cases_with_fields_reach_typescript_with_their_type
     let root = manifest.parent().unwrap();
     let ts = std::fs::read_to_string(root.join("generated/typescript/constants.gen.ts")).unwrap();
     for expected in [
-        "export interface Choice {\n  /** What is stored. */\n  readonly value: string;\n  readonly color: number | null;\n  readonly shown: Shown;\n}\n",
+        "export interface Choice {\n  /** What is stored. */\n  readonly value: string;\n  readonly color?: number;\n  readonly shown: Shown;\n}\n",
         "/** How a choice shows. */\nexport type Shown =\n  | \"inList\"\n  | \"gallery\";\n",
-        "  | { readonly kind: \"pickOne\"; readonly options: ReadonlyArray<Choice>; readonly maxLength: number | null }\n",
+        "  | { readonly kind: \"pickOne\"; readonly options: ReadonlyArray<Choice>; readonly maxLength?: number }\n",
         "  | { readonly kind: \"slider\" } & { readonly \"min\": number; readonly \"max\": number };\n",
         "export const CONTROLS: ReadonlyArray<Control> = [\n  { \"kind\": \"heading\" },\n  { \"kind\": \"toggle\", \"default\": true },\n",
-        "{ \"value\": \"dark\", \"color\": 4280163870, \"shown\": \"inList\" }, { \"value\": \"light\", \"color\": null, \"shown\": \"gallery\" }",
+        "{ \"value\": \"dark\", \"color\": 4280163870, \"shown\": \"inList\" }, { \"value\": \"light\", \"shown\": \"gallery\" }",
         "  { \"kind\": \"slider\", \"min\": 0.5, \"max\": 2.0 },\n] as const;\n",
+        "  { \"kind\": \"pickOne\", \"options\": [",
         "export const SHOWN: Shown = \"gallery\" as const;",
     ] {
         assert!(ts.contains(expected), "missing {expected}: {ts}");

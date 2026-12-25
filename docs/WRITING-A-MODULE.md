@@ -910,7 +910,7 @@ pub const CONTROLS: &[Control] = &[
 ```
 
 A case is an object with its name in the tag (`type` unless `#[rexc(tag = "...")]` says otherwise) beside its fields, or
-beside those of the one record it carries. An enum whose cases have no fields is its cases' names. Regenerate after editing a constant or one of
+beside those of the one record it carries. An `Option` field that is `None` is left out: `detail?: string`. An enum whose cases have no fields is its cases' names. Regenerate after editing a constant or one of
 its inputs. `rexc-codegen check` reports stale values.
 
 ### Running the generator

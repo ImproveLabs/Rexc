@@ -76,7 +76,7 @@ pub(super) fn describe(
             }
             let described = match &ty.item.data {
                 syn::Data::Struct(data) => {
-                    let (fields, annotate) = fields(&data.fields, scope, evaluator, types)?;
+                    let (fields, annotate) = fields(ty, &data.fields, scope, evaluator, types)?;
                     let fields: Vec<_> =
                         fields.iter().map(|(name, ty, _)| format!("readonly {}: {ty}", key(name))).collect();
                     (format!("{{ {} }}", fields.join("; ")), annotate)
@@ -112,7 +112,7 @@ fn declare(
     match &ty.item.data {
         syn::Data::Struct(data) => {
             writeln!(text, "export interface {name} {{").unwrap();
-            for (field, ty, attrs) in fields(&data.fields, scope, evaluator, types)?.0 {
+            for (field, ty, attrs) in fields(ty, &data.fields, scope, evaluator, types)?.0 {
                 write_doc(&mut text, "  ", attrs);
                 writeln!(text, "  readonly {field}: {ty};").unwrap();
             }
@@ -133,10 +133,12 @@ fn declare(
     Ok(())
 }
 
-/// Each field's name, type and attributes, and whether one needs its type written.
+/// Each field's name (with `?` where the object may be without it), type and attributes, and whether one needs its type
+/// written.
 type Fields<'a> = (Vec<(String, String, &'a [syn::Attribute])>, bool);
 
 fn fields<'a>(
+    owner: &ConstantType,
     fields: &'a syn::Fields,
     scope: Scope<'_>,
     evaluator: &mut Evaluator<'_>,
@@ -146,9 +148,16 @@ fn fields<'a>(
     let mut annotate = false;
     for field in fields {
         let name = field.ident.as_ref().ok_or("its fields must have names")?.unraw().to_string();
-        let kind = kind(&field.ty).map_err(|_| "unsupported constant record field")?;
+        let mut name = rexc_decl::names::lower_camel(&name);
+        let mut kind = kind(&field.ty).map_err(|_| "unsupported constant record field")?;
+        if owner.named {
+            if let Kind::Optional(inner) = kind {
+                name.push('?');
+                kind = *inner;
+            }
+        }
         let (ty, needed) = describe(&kind, scope, evaluator, types)?;
-        described.push((rexc_decl::names::lower_camel(&name), ty, field.attrs.as_slice()));
+        described.push((name, ty, field.attrs.as_slice()));
         annotate |= needed;
     }
     Ok((described, annotate))
@@ -177,7 +186,7 @@ fn cases<'a>(
             let kind = kind(&field.ty).map_err(|_| "unsupported constant record field")?;
             payload = format!(" & {}", describe(&kind, scope, evaluator, types)?.0);
         } else {
-            let (fields, _) = fields(&variant.fields, scope, evaluator, types)?;
+            let (fields, _) = fields(ty, &variant.fields, scope, evaluator, types)?;
             parts.extend(fields.iter().map(|(name, ty, _)| format!("readonly {name}: {ty}")));
         }
         described.push((variant.attrs.as_slice(), format!("{{ {} }}{payload}", parts.join("; "))));
