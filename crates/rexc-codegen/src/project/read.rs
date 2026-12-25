@@ -315,6 +315,21 @@ pub(super) fn shared<T: Clone>(
     made
 }
 
+/// What `cargo metadata` prints for `cargo_toml`.
+fn run_cargo_metadata(cargo_toml: &Path) -> Result<Vec<u8>, String> {
+    let mut command = std::process::Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    command.args(["metadata", "--no-deps", "--format-version", "1", "--offline", "--manifest-path"]).arg(cargo_toml);
+    // Cargo reads the crate's workspace and its `[patch]` from where it runs.
+    if let Some(directory) = cargo_toml.parent().filter(|d| !d.as_os_str().is_empty()) {
+        command.current_dir(directory);
+    }
+    let output = command.output().map_err(|e| format!("`cargo metadata` did not run: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("`cargo metadata` failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(output.stdout)
+}
+
 fn metadata(manifest_path: &Path) -> Result<Arc<serde_json::Value>, String> {
     let manifest_path = &canonicalize(manifest_path).unwrap_or_else(|_| manifest_path.to_path_buf());
     // Held while Cargo runs, so threads that need the same workspace wait for one run instead of starting their own.
@@ -326,18 +341,12 @@ fn metadata(manifest_path: &Path) -> Result<Arc<serde_json::Value>, String> {
     let place = cargo_toml.display().to_string();
     let failed =
         |message: String| coded(PACKAGE, &place, message, "fix the manifest so that `cargo metadata` reads it");
-    let mut command = std::process::Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
-    command.args(["metadata", "--no-deps", "--format-version", "1", "--offline", "--manifest-path"]).arg(cargo_toml);
-    // Cargo reads the crate's workspace and its `[patch]` from where it runs.
-    if let Some(directory) = cargo_toml.parent().filter(|d| !d.as_os_str().is_empty()) {
-        command.current_dir(directory);
-    }
-    let output = command.output().map_err(|e| failed(format!("`cargo metadata` did not run: {e}")))?;
-    if !output.status.success() {
-        return Err(failed(format!("`cargo metadata` failed: {}", String::from_utf8_lossy(&output.stderr).trim())));
-    }
+    let printed = match std::env::var_os("REXC_CARGO_METADATA") {
+        Some(file) => std::fs::read(&file).map_err(|e| failed(format!("{}: {e}", Path::new(&file).display())))?,
+        None => run_cargo_metadata(cargo_toml).map_err(failed)?,
+    };
     let mut metadata: serde_json::Value =
-        serde_json::from_slice(&output.stdout).map_err(|e| failed(format!("`cargo metadata`: {e}")))?;
+        serde_json::from_slice(&printed).map_err(|e| failed(format!("`cargo metadata`: {e}")))?;
     flatcap::expand(&mut metadata)?;
     let metadata = Arc::new(metadata);
     if let Some(cache) = shared.as_mut() {

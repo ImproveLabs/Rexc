@@ -10,6 +10,8 @@
 //! written and reported in the order given. Each written file is then named from
 //! the crate's directory, and every crate that fails is reported before the exit.
 //! With `REXC_CODEGEN_INTERACTIVE=1` it runs ahead of other work on a busy Mac, for a run that someone waits for.
+//! `REXC_CARGO_METADATA` names a file with what `cargo metadata --no-deps` prints, for a caller that has it: Cargo does
+//! not run then.
 //! A Flatcap package is a crate here: its manifest is its `package.json`, and its name is its module's.
 //! `explain` prints what an error code means and how to fix it.
 use rayon::prelude::*;
