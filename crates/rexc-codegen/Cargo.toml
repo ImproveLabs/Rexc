@@ -1,6 +1,6 @@
 [package]
 name = "rexc-codegen"
-version = "0.20.0"
+version = "0.21.0"
 description = "Writes the Kotlin, Swift and TypeScript of Rexc modules declared in Rust (generated/), and checks it"
 edition = "2021"
 license = "MIT"
@@ -16,8 +16,8 @@ proc-macro2 = "1"
 # Reads and renders the crates of one run in parallel.
 rayon = "1"
 # Writes the views of `rexc_buffer::layout!`.
-rexc-buffer = { version = "0.20.0", path = "../rexc-buffer" }
-rexc-decl = { version = "0.20.0", path = "../rexc-decl", features = ["codegen"] }
+rexc-buffer = { version = "0.21.0", path = "../rexc-buffer" }
+rexc-decl = { version = "0.21.0", path = "../rexc-decl", features = ["codegen"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Raises the thread's priority (`REXC_CODEGEN_INTERACTIVE`).
