@@ -106,7 +106,8 @@ impl<'a> Evaluator<'a> {
     }
 
     /// The constant that `path` names in `scope`, through its imports and re-exports. `imported` is the import that
-    /// `path` comes from: `use sizes::sizes` names another `sizes`.
+    /// `path` comes from: `use sizes::sizes` names another `sizes`. A glob import brings in constants, not modules: a
+    /// path that starts with a module names it, so that paths never grow from one glob to the next.
     fn lookup(
         &mut self,
         scope: Scope<'_>,
@@ -116,6 +117,10 @@ impl<'a> Evaluator<'a> {
     ) -> Option<(usize, &'a Constant)> {
         let Scope { krate, module } = scope;
         let (&first, rest) = path.split_first()?;
+        // Only imports that name each other, which Rust refuses, make a path this long.
+        if path.len() > 32 {
+            return None;
+        }
         let parent = match first {
             "crate" => Some(""),
             "self" => Some(module),
@@ -149,6 +154,7 @@ impl<'a> Evaluator<'a> {
             if let Some(krate) = self.dependency(krate, first) {
                 return self.lookup(Scope { krate, module: "" }, rest, None, seen);
             }
+            return None;
         }
         imports.into_iter().flat_map(|imports| &imports.globs).find_map(|glob| {
             let full: Vec<_> = glob.split("::").chain(path.iter().copied()).collect();

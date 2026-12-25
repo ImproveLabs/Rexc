@@ -350,7 +350,7 @@ fn tables_of_other_crates_and_cases_with_fields_reach_typescript_with_their_type
         &[
             (
                 "lib.rs",
-                "mod colors;\nmod kinds;\npub use colors::{BACKGROUNDS, NAMES as THEME_NAMES};\npub use kinds::*;",
+                "mod colors;\nmod kinds;\nmod plain;\npub use colors::{BACKGROUNDS, NAMES as THEME_NAMES};\npub use kinds::*;\npub use plain::*;",
             ),
             (
                 "colors.rs",
@@ -373,6 +373,12 @@ fn tables_of_other_crates_and_cases_with_fields_reach_typescript_with_their_type
                     pub color: Option<u32>,
                     pub shown: Shown,
                 }
+                "#,
+            ),
+            (
+                "plain.rs",
+                r#"
+                use crate::kinds::*;
                 pub const PLAIN: Choice = Choice { value: "", color: None, shown: Shown::InList };
                 "#,
             ),
