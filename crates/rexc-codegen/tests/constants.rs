@@ -167,9 +167,9 @@ fn enum_cases_read_as_the_generated_enum() {
         ("typescript/constants.gen.ts", "export const FIRST = \"handInput\";"),
         ("typescript/constants.gen.ts", "export const TICKED = [\"handInput\", \"default\"] as const;"),
         ("typescript/constants.gen.ts", "export const MAYBE: \"focus\" | \"handInput\" | \"default\" | null = null;"),
-        ("kotlin/sample_crate/SampleCrateConstants.kt", "Slot.HAND_INPUT\n"),
-        ("kotlin/sample_crate/SampleCrateConstants.kt", "Slot.HAND_INPUT, "),
-        ("kotlin/sample_crate/SampleCrateConstants.kt", "Slot>()"),
+        ("kotlin/sample/modules/SampleCrateConstants.kt", "Slot.HAND_INPUT\n"),
+        ("kotlin/sample/modules/SampleCrateConstants.kt", "Slot.HAND_INPUT, "),
+        ("kotlin/sample/modules/SampleCrateConstants.kt", "Slot>()"),
         ("swift/SampleCrateConstants.swift", "public static let TICKED = [Slot.handInput, Slot.`default`]"),
         ("swift/SampleCrateConstants.swift", "public static let NONE = [] as [Slot]"),
     ] {
