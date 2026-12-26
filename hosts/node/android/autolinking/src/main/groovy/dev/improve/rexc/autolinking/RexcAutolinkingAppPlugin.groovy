@@ -98,7 +98,8 @@ class RexcAutolinkingAppPlugin implements Plugin<Project> {
     task.outputs.upToDateWhen { false }
     for (String crateDir : crateDirs) {
       task.crateSources.from(project.fileTree(crateDir) { tree ->
-        tree.include("src/**", "Cargo.toml", "Cargo.lock", "build.rs", "generated/rexc.json", "*rexc.json")
+        // A Flatcap crate keeps its sources at its root (`+.rs`), not in `src/`.
+        tree.include("src/**", "*.rs", "Cargo.toml", "Cargo.lock", "generated/rexc.json", "*rexc.json")
       })
     }
   }
