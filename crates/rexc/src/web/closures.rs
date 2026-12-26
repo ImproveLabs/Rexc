@@ -149,9 +149,10 @@ where
     let handler: RustSyncHandler = Arc::new(move |packed| {
         let arguments = A::pull_js(&arguments(packed)).map_err(super::js_error::error_to_js)?;
         let future = handler_body(arguments);
-        let promise = wasm_bindgen_futures::future_to_promise(async move {
+        // As for `rexc_web_invoke_async`: a panic rejects the promise and drops the future.
+        let promise = wasm_bindgen_futures::future_to_promise(std::panic::AssertUnwindSafe(async move {
             future.await.map(R::into_js).map_err(super::js_error::error_to_js)
-        });
+        }));
         Ok(promise.into())
     });
     let (js_id, rust_id) = register_rust_closure(handler, true);

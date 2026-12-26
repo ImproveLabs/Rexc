@@ -6,6 +6,8 @@ use crate::Result;
 #[cfg(target_arch = "wasm32")]
 use js_sys::Array;
 #[cfg(target_arch = "wasm32")]
+use std::panic::AssertUnwindSafe;
+#[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
 #[cfg(target_arch = "wasm32")]
@@ -49,7 +51,8 @@ pub fn rexc_web_invoke_id(id: u32, args: JsValue) -> std::result::Result<JsValue
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub fn rexc_web_invoke_async_id(id: u32, args: JsValue) -> js_sys::Promise {
-    wasm_bindgen_futures::future_to_promise(async move {
+    // A page built with `-Cpanic=unwind` asks for `UnwindSafe`. A panic rejects the promise and drops the future.
+    wasm_bindgen_futures::future_to_promise(AssertUnwindSafe(async move {
         #[cfg(feature = "js")]
         {
             return super::buffer_module::invoke_buffer_id_async(id, args)
@@ -61,7 +64,7 @@ pub fn rexc_web_invoke_async_id(id: u32, args: JsValue) -> js_sys::Promise {
             let _ = (id, args);
             Err(super::js_error::error_to_js(crate::Error::new("ERR_REXC_NO_MODULE", "no Rust web modules enabled")))
         }
-    })
+    }))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -125,12 +128,13 @@ pub fn rexc_web_invoke_async(module: &str, member: &str, args: JsValue) -> js_sy
     let module = module.to_string();
     let member = member.to_string();
     let args = args.clone();
-    wasm_bindgen_futures::future_to_promise(async move {
+    // A page built with `-Cpanic=unwind` asks for `UnwindSafe`. A panic rejects the promise and drops the future.
+    wasm_bindgen_futures::future_to_promise(AssertUnwindSafe(async move {
         match web_invoke_async(&module, &member, args).await {
             Ok(value) => Ok(value),
             Err(error) => Err(super::js_error::error_to_js(error)),
         }
-    })
+    }))
 }
 
 #[cfg(target_arch = "wasm32")]
