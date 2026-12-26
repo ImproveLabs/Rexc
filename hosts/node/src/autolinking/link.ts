@@ -182,7 +182,9 @@ export function linkCrate(resolution: Resolution, options: LinkOptions = {}): Li
             release: {
               "opt-level": 3,
               lto: web ? "fat" : "thin",
-              "codegen-units": 1,
+              // One unit optimizes each crate on a single core, minutes for an app whose Rust is one crate. ThinLTO
+              // inlines across units. The web library stays at one: its download size matters more.
+              "codegen-units": web ? 1 : 16,
             },
           },
         }),

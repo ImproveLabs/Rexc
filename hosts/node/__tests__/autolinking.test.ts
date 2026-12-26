@@ -1002,6 +1002,20 @@ describe("codegen --all", () => {
   }, 300_000);
 });
 
+test("the link crate optimizes on several cores, except for the web, where size matters more", () => {
+  const app = makeTemp("rexc-link-profile-");
+  writeJson(join(app, "package.json"), { name: "link-profile-app" });
+  const release = (options: { web?: boolean; node?: boolean }) => {
+    const manifest = parseToml(linkCrate(resolveModules(app), options).files["Cargo.toml"]!) as {
+      profile: { release: Record<string, unknown> };
+    };
+    return manifest.profile.release;
+  };
+  expect(release({})).toEqual({ "opt-level": 3, lto: "thin", "codegen-units": 16 });
+  expect(release({ node: true })).toEqual({ "opt-level": 3, lto: "thin", "codegen-units": 16 });
+  expect(release({ web: true })).toEqual({ "opt-level": 3, lto: "fat", "codegen-units": 1 });
+});
+
 test("tracked crate directories match their [package] name", () => {
   const repo = resolve(import.meta.dirname, "../../..");
   const manifests = spawnSync("git", ["ls-files", "*Cargo.toml"], { cwd: repo, encoding: "utf8" }).stdout
