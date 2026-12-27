@@ -145,15 +145,50 @@ fn main() {
     fail(2, concat!("usage: ", generate_usage!(), " | explain <REXCnnnn>"))
 }
 
-/// Puts the calling thread ahead of those at the default priority, such as a build's. It needs no privileges.
+/// Puts the calling thread ahead of those at the default priority, such as a build's. It needs no privileges, and no
+/// process started from here gets it.
+///
+/// The priority is fixed: macOS lowers that of any other thread that has used some CPU, the user-interactive class
+/// included, until it waits behind the builds again. After a second every thread that asked for it shares its time
+/// again, from the same priority, so that a long run doesn't keep the cores to itself.
+#[cfg(target_os = "macos")]
 fn become_interactive() {
-    #[cfg(target_os = "macos")]
-    // SAFETY: it changes nothing but the calling thread's scheduling. It fails only for a thread that opted out of
-    // QoS, which then runs as it did.
-    unsafe {
-        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
+    use std::sync::{Mutex, Once, OnceLock};
+    use std::time::{Duration, Instant};
+    const FIXED_FOR: Duration = Duration::from_secs(1);
+    static STARTED: OnceLock<Instant> = OnceLock::new();
+    /// The threads that asked, by the names the kernel knows them by. One that has ended is refused, which does nothing.
+    static ASKED: Mutex<Vec<libc::mach_port_t>> = Mutex::new(Vec::new());
+    static GIVE_UP: Once = Once::new();
+    // By then the run is a long one.
+    if STARTED.get_or_init(Instant::now).elapsed() >= FIXED_FOR {
+        return;
     }
+    let set = |thread, policy: libc::c_int, mut value: libc::integer_t| {
+        // SAFETY: both policies are one number, which outlives the call. It changes nothing but that thread's
+        // scheduling, and where macOS refuses it the thread runs as it did.
+        unsafe { libc::thread_policy_set(thread, policy as _, &mut value, 1) }
+    };
+    // SAFETY: the calling thread is running, so it has a port.
+    let thread = unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) };
+    // From the usual 31 to 47, the priority of the user-interactive class.
+    set(thread, libc::THREAD_PRECEDENCE_POLICY, 16);
+    set(thread, libc::THREAD_EXTENDED_POLICY, 0);
+    ASKED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(thread);
+    GIVE_UP.call_once(|| {
+        // Without this thread, macOS still takes the priority from one that computes for longer without a pause.
+        let _ = std::thread::Builder::new().spawn(move || {
+            std::thread::sleep(FIXED_FOR);
+            for &thread in ASKED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter() {
+                set(thread, libc::THREAD_EXTENDED_POLICY, 1);
+            }
+        });
+    });
 }
+
+/// Nothing outside macOS, where nobody has needed it.
+#[cfg(not(target_os = "macos"))]
+fn become_interactive() {}
 
 fn report(message: &str) {
     // An error with a code is already in rustc's form.
