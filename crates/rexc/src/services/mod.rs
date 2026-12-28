@@ -8,6 +8,17 @@ mod lookup;
 mod slot;
 
 pub use coerce::{Coerce, Fake, Provider};
+#[cfg(any(
+    feature = "mock",
+    not(any(
+        target_os = "android",
+        target_os = "ios",
+        target_os = "tvos",
+        target_os = "visionos",
+        target_os = "watchos",
+        target_arch = "wasm32"
+    ))
+))]
 pub(crate) use fakes::mock_service;
 pub use lookup::{install, service, try_service};
 pub use slot::{Required, Service, Slot};

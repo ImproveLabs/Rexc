@@ -86,10 +86,18 @@ mod installed {
             None
         }
     }
-
-    /// Not built: `rexc::mock::service` does not exist here.
-    #[allow(dead_code)]
-    pub fn mock_service() {}
 }
 
-pub(crate) use installed::{mock_service, Fakes};
+pub(crate) use installed::Fakes;
+#[cfg(any(
+    feature = "mock",
+    not(any(
+        target_os = "android",
+        target_os = "ios",
+        target_os = "tvos",
+        target_os = "visionos",
+        target_os = "watchos",
+        target_arch = "wasm32"
+    ))
+))]
+pub(crate) use installed::mock_service;
