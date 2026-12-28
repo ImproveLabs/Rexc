@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import {
   androidEnv,
@@ -430,6 +430,37 @@ describe("link", () => {
     expect(link.files["src/lib.rs"]).not.toContain("Java_dev_improve_rexc_link_RexcLink_nativeStart");
     expect(link.files["src/lib.rs"]).toContain("Later calls return the first result");
     expect(link.files["src/lib.rs"]).not.toContain("REXC0501");
+  });
+
+  test("app-owned mode leaves the workspace's root its patches, and verify asks for them there", () => {
+    const app = realpathSync(makeTemp());
+    writeJson(join(app, "package.json"), {
+      name: "app",
+      rexc: { link: { owner: "crates/native", dir: ".rexc/link", crates: ["crates/core"] } },
+    });
+    const crate = (name: string, dependencies: string) =>
+      `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\n${dependencies}\n`;
+    writeFile(join(app, "crates/native/Cargo.toml"), crate("native", `rexc-autolink = { path = "../../.rexc/link" }`));
+    writeFile(join(app, "crates/native/src/lib.rs"), "pub fn go() { let _ = rexc_autolink::start(); }");
+    writeFile(join(app, "crates/core/Cargo.toml"), crate("core-crate", `rexc = "*"`));
+    writeFile(join(app, "crates/core/src/lib.rs"), "#[rexc::start]\npub fn boot() {}\n");
+    writeJson(join(app, "crates/core/generated/rexc.json"), { modules: [], starts: [start("boot")] });
+    const root = `[workspace]\nresolver = "2"\nmembers = [".rexc/link", "crates/*"]\n`;
+    writeFile(join(app, "Cargo.toml"), root);
+
+    const link = linkCrate(resolveModules(app));
+    const manifest = parseToml(link.files["Cargo.toml"]!) as Record<string, any>;
+    // Cargo warns about a [patch] outside the workspace's root, and about a member that says nothing of the root's lints.
+    expect(manifest.patch).toBeUndefined();
+    expect(manifest.lints).toEqual({});
+    expect(Object.keys(link.patch)).toEqual(["rexc"]);
+
+    for (const [file, text] of Object.entries(link.files)) writeFile(join(link.dir, file), text);
+    const missing = () => verify(resolveModules(app)).filter((p) => p.message.includes("[patch.crates-io]"));
+    const rexc = relative(app, resolve(link.dir, link.patch.rexc!.path));
+    expect(missing().map((p) => p.message)).toEqual([expect.stringContaining(`rexc = { path = "${rexc}" }`)]);
+    writeFile(join(app, "Cargo.toml"), `${root}\n[patch.crates-io]\nrexc = { path = "${rexc}" }\n`);
+    expect(missing()).toEqual([]);
   });
 
   test("start() in the generated link crate is idempotent", () => {

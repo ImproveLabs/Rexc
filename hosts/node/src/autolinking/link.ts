@@ -39,6 +39,8 @@ export interface LinkCrate {
   javascriptModules: string[];
   /** Relative path to contents. */
   files: Record<string, string>;
+  /** The `[patch.crates-io]` entries that the crate needs, its workspace's root included, relative to `dir`. */
+  patch: Record<string, { path: string }>;
   /** What is wrong but does not stop this link crate: a missing or duplicate provider in a test library or the Node
    * add-on, which other crates or mocks stand in for. */
   warnings: string[];
@@ -138,7 +140,7 @@ export function linkCrate(resolution: Resolution, options: LinkOptions = {}): Li
 
   // Every Rexc crate and module crate taken by name is patched to its path ([patch.crates-io]). A name that is neither
   // is an ordinary crates.io dependency.
-  const patch: Record<string, unknown> = {};
+  const patch: LinkCrate["patch"] = {};
   // Test libraries still need patches for the selected module's transitive dependencies.
   const byName = new Set<string>();
   // A crate taken by path is built in the link crate too, so the crates it takes by name need patching.
@@ -172,10 +174,12 @@ export function linkCrate(resolution: Resolution, options: LinkOptions = {}): Li
     lib: { name: library, path: entry, "crate-type": crateTypes },
     dependencies,
     ...(Object.keys(target).length > 0 ? { target } : {}),
-    // A workspace member takes [patch.crates-io] from the workspace root; Cargo ignores a member's own.
-    ...(Object.keys(patch).length > 0 && !member ? { patch: { "crates-io": patch } } : {}),
+    // A workspace member takes [patch.crates-io] from the workspace root; Cargo ignores a member's own, with a warning.
+    // An app-owned link crate is in its owner's workspace. `verify` compares the root's entries with `patch` below.
+    ...(Object.keys(patch).length > 0 && !member && !appOwned ? { patch: { "crates-io": patch } } : {}),
     ...(appOwned || member
-      ? {}
+      ? // Generated code doesn't take the app's lints; the empty table tells Cargo that this is meant.
+        { lints: {} }
       : {
           workspace: {},
           profile: {
@@ -194,7 +198,7 @@ export function linkCrate(resolution: Resolution, options: LinkOptions = {}): Li
     "Cargo.toml": `# ${HEADER}\n${stringify(manifest)}\n`,
     [entry]: libRs(unique, javascriptModules, webBufferModules, items.installs, items.hooks, appOwned, web, node),
   };
-  return { dir, library, javascriptModules, files, warnings: items.warnings };
+  return { dir, library, javascriptModules, files, patch, warnings: items.warnings };
 }
 
 function libRs(

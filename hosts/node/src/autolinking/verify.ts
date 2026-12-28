@@ -9,7 +9,7 @@ import {
   findEnclosingWorkspace,
   isWorkspaceMember,
   readRootCratesIoPatch,
-  requiredRexcPatchesFromLinkManifest,
+  requiredRootPatches,
   workspaceMemberPath,
 } from "./workspace.ts";
 import semver from "semver";
@@ -216,9 +216,8 @@ function verifyEnclosingWorkspace(resolution: Resolution): Problem[] {
   }
 
   const link = linkCrate(resolution);
-  const linkToml = link.files["Cargo.toml"];
-  if (linkToml) {
-    const need = requiredRexcPatchesFromLinkManifest(linkToml, linkDir, workspace.rootDir);
+  const need = requiredRootPatches(link.patch, linkDir, workspace.rootDir);
+  if (Object.keys(need).length > 0) {
     const have = readRootCratesIoPatch(workspace.rootManifest);
     const missing = Object.keys(need)
       .filter((name) => {

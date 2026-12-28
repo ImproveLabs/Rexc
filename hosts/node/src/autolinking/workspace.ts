@@ -58,15 +58,11 @@ export function workspaceMemberPath(workspace: EnclosingWorkspace, projectRoot: 
 
 type PatchedManifest = { patch?: { "crates-io"?: Record<string, { path?: string }> } };
 
-/** `[patch.crates-io]` entries the generated link crate needs, as paths relative to `workspaceRoot`. */
-export function requiredRexcPatchesFromLinkManifest(linkCargoToml: string, linkDir: string, workspaceRoot: string): Record<string, string> {
-  const parsed = parseToml(linkCargoToml) as PatchedManifest;
-  const out: Record<string, string> = {};
-  for (const [name, spec] of Object.entries(parsed.patch?.["crates-io"] ?? {})) {
-    if (!spec?.path) continue;
-    out[name] = posix(relative(workspaceRoot, resolve(linkDir, spec.path)));
-  }
-  return out;
+/** The `[patch.crates-io]` entries of a link crate in `linkDir`, as paths relative to `workspaceRoot`. */
+export function requiredRootPatches(patch: Record<string, { path: string }>, linkDir: string, workspaceRoot: string): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(patch).map(([name, { path }]) => [name, posix(relative(workspaceRoot, resolve(linkDir, path)))]),
+  );
 }
 
 export function readRootCratesIoPatch(rootManifest: string): Record<string, { path?: string }> {
