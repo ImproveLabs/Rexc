@@ -14,7 +14,8 @@
     ".": "./+.ts"
   },
   "dependencies": {
-    "@-/com.npmjs.citty-universal": "workspace:*"
+    "@-/com.npmjs.citty-universal": "workspace:*",
+    "@-/dev.improve.rexc.configs.release.releases": "workspace:*"
   },
   "devDependencies": {
     "@types/bun": "catalog:"

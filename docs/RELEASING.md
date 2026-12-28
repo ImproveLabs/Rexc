@@ -10,7 +10,7 @@ Versions already present on each registry are skipped, so bumping one registry d
 
 ## Ship a release
 
-1. On `trunk`, bump the version(s) you are releasing (`hosts/node/package.json`, `crates/*/Cargo.toml`, and/or `packages/dev/improve/rexc/configs/patching/codemods/expo-modules-v2-android/build-edits.ts` + `expo-modules-core-59.patch` + `DEFAULT_MAVEN_VERSION` in `RexcAutolinkingSettingsPlugin.groovy`) and merge as usual.
+1. On `trunk`, bump the version(s) you are releasing (`hosts/node/package.json`, the crates that changed [with `_raise-crate-versions`](#choosing-the-crates-versions), and/or `packages/dev/improve/rexc/configs/patching/codemods/expo-modules-v2-android/build-edits.ts` + `expo-modules-core-59.patch` + `DEFAULT_MAVEN_VERSION` in `RexcAutolinkingSettingsPlugin.groovy`) and merge as usual.
 2. Push that commit to the release branch:
 
    ```sh
@@ -28,9 +28,21 @@ with other ImproveLabs repositories come from [wac-fest](https://github.com/Impr
 To exercise the npm build and verification without publishing, run **Release** from the Actions tab with
 **workflow_dispatch** (always a dry run).
 
-### Choosing the crates' version
+### Choosing the crates' versions
 
-Raise the minor version whenever `rexc-macros` starts to write code that needs something new in `rexc`.
+Never raise the crates by hand or together. Run
+
+```sh
+git fetch --tags
+bun packages/dev/improve/rexc/configs/release/crate-versions/_raise-crate-versions.ts   # --minor for a breaking change
+```
+
+It raises the crates that changed since they were published, and leaves the others alone, so their versions differ. A new
+version makes every app compile that crate and all that use it again, even when its sources are the same. A release that only
+changes the npm package raises none. The Release workflow
+[checks this](../packages/dev/improve/rexc/configs/release/crate-versions/README.md) before it publishes anything.
+
+Use `--minor` also whenever `rexc-macros` starts to write code that needs something new in `rexc`.
 `rexc` asks for its macros by a range (`"0.16.0"` accepts any `0.16.x`), so after a patch release Cargo can pair the new
 macros with the old `rexc`, which doesn't compile.
 

@@ -13,8 +13,8 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  check-android-version:
-    name: Check the Android version
+  check-versions:
+    name: Check the versions
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -28,6 +28,8 @@ jobs:
         run: bun install --frozen-lockfile --ignore-scripts
       - name: Check that changed Android sources have a new version
         run: bun packages/dev/improve/rexc/configs/release/android-version/_check-android-version.ts
+      - name: Check that the crates that changed, and no others, have new versions
+        run: bun packages/dev/improve/rexc/configs/release/crate-versions/_check-crate-versions.ts
   build-codegen:
     name: Build rexc-codegen (${{ matrix.id }})
     runs-on: ${{ matrix.runner }}
@@ -226,7 +228,7 @@ jobs:
   publish:
     name: Publish to npm
     needs:
-      - check-android-version
+      - check-versions
       - stage
     if: github.event_name == 'push' && github.ref == 'refs/heads/production'
     runs-on: ubuntu-24.04
@@ -336,7 +338,7 @@ jobs:
           fi
   publish-maven-central:
     name: Publish to Maven Central
-    needs: check-android-version
+    needs: check-versions
     if: github.event_name == 'push' && github.ref == 'refs/heads/production'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -485,7 +487,7 @@ jobs:
             "dev.improve.rexc-$V2_VER"
   publish-crates:
     name: Publish to crates.io
-    needs: check-android-version
+    needs: check-versions
     if: github.event_name == 'push' && github.ref == 'refs/heads/production'
     runs-on: ubuntu-24.04
     timeout-minutes: 30

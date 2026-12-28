@@ -1,7 +1,7 @@
 import { defineWorkflow } from "wac-fest";
 import { buildAppleJob } from "#build-apple-job";
 import { buildCodegenJob } from "#build-codegen-job";
-import { checkAndroidVersionJob } from "#check-android-version-job";
+import { checkVersionsJob } from "#check-versions-job";
 import { publishCratesJob } from "#publish-crates-job";
 import { publishJob } from "#publish-job";
 import { publishMavenCentralJob } from "#publish-maven-central-job";
@@ -17,7 +17,7 @@ export const releaseWorkflow = defineWorkflow("release", {
   on: { push: { branches: ["production"] }, workflow_dispatch: {} },
   concurrency: { group: "release-${{ github.ref }}", "cancel-in-progress": false },
   jobs: {
-    "check-android-version": checkAndroidVersionJob,
+    "check-versions": checkVersionsJob,
     "build-codegen": buildCodegenJob,
     "build-apple": buildAppleJob,
     stage: stageJob,

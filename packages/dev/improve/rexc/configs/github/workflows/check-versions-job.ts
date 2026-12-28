@@ -1,11 +1,11 @@
 import { ACTIONS, checkoutStep } from "wac-fest";
 
 /**
- * Stops a release whose Android sources changed while their version did not. Every publish job needs it: npm's C++ and
- * Maven Central's Kotlin have to come from the same sources.
+ * Stops a release whose versions don't fit its sources. Every publish job needs it: npm's C++ and Maven Central's Kotlin
+ * have to come from the same sources, and npm's crates have the versions that crates.io gets.
  */
-export const checkAndroidVersionJob = {
-  name: "Check the Android version",
+export const checkVersionsJob = {
+  name: "Check the versions",
   "runs-on": "ubuntu-24.04",
   "timeout-minutes": 10,
   steps: [
@@ -17,6 +17,10 @@ export const checkAndroidVersionJob = {
     {
       name: "Check that changed Android sources have a new version",
       run: "bun packages/dev/improve/rexc/configs/release/android-version/_check-android-version.ts",
+    },
+    {
+      name: "Check that the crates that changed, and no others, have new versions",
+      run: "bun packages/dev/improve/rexc/configs/release/crate-versions/_check-crate-versions.ts",
     },
   ],
 };

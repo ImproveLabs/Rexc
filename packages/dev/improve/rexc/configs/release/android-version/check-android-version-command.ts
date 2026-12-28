@@ -1,4 +1,5 @@
 import { defineCommand } from "@-/com.npmjs.citty-universal";
+import { reportProblems } from "@-/dev.improve.rexc.configs.release.releases";
 import { checkAndroidVersion } from "#check-android-version";
 
 /** `_check-android-version [--ref <commit>]` */
@@ -25,14 +26,7 @@ export const checkAndroidVersionCommand = defineCommand({
         );
         return;
       }
-      for (const problem of problems) {
-        if (process.env.GITHUB_ACTIONS === "true") {
-          // A workflow command is one line.
-          console.log(`::error::${problem.replaceAll("%", "%25").replaceAll("\n", "%0A")}`);
-        } else {
-          console.error(problem);
-        }
-      }
+      reportProblems(problems);
     } catch (error) {
       console.error(error instanceof Error ? error.message : error);
     }

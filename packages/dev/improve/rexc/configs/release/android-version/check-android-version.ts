@@ -4,10 +4,12 @@
  * already on Maven Central. So Android sources that changed while the version stayed the same reach apps as new C++
  * beside old Kotlin, which crashes. This finds that before anything is published.
  */
-import path from "node:path";
-
-/** The Rexc checkout: seven levels above `packages/dev/improve/rexc/configs/release/android-version`. */
-const ROOT = path.resolve(import.meta.dir, "../../../../../../..");
+import {
+  firstReleaseWith,
+  git,
+  ROOT,
+  releasesIn,
+} from "@-/dev.improve.rexc.configs.release.releases";
 
 const CODEMODS = "packages/dev/improve/rexc/configs/patching/codemods/expo-modules-v2-android";
 const ANDROID = "packages/dev/improve/rexc/android";
@@ -77,7 +79,7 @@ export async function checkAndroidVersion({
   }
   if (!(await isPublished(version))) return { version, problems };
 
-  const release = firstReleaseWith(root, ref, version);
+  const release = firstReleaseWith(releasesIn(root, ref), version, (tag) => versionAt(root, tag));
   if (release === undefined) {
     // Maven Central got it from a release that failed before its tag, so there is nothing to compare with.
     problems.push(
@@ -100,25 +102,6 @@ export async function checkAndroidVersion({
   return { version, comparedWith: release, problems };
 }
 
-/**
- * The first release that had `version`: Maven Central keeps what that one published. Releases since then that have it
- * too were skipped there.
- */
-function firstReleaseWith(root: string, ref: string, version: string): string | undefined {
-  const releases = git(root, ["tag", "--merged", ref, "--list", "v*", "--sort=-v:refname"])
-    .split("\n")
-    .filter(Boolean);
-  if (releases.length === 0) {
-    throw new Error("This checkout has no release tags to compare with. Run: git fetch --tags");
-  }
-  let first: string | undefined;
-  for (const release of releases) {
-    if (versionAt(root, release) === version) first = release;
-    else if (first !== undefined) break;
-  }
-  return first;
-}
-
 function versionAt(root: string, ref: string): string | undefined {
   return versionsIn(root, ref, VERSION_SOURCE)[0];
 }
@@ -136,14 +119,4 @@ async function isOnMavenCentral(version: string): Promise<boolean> {
   if (status === 200) return true;
   if (status === 404) return false;
   throw new Error(`Cannot tell whether ${version} is on Maven Central: HTTP ${status} from ${url}`);
-}
-
-function git(root: string, args: readonly string[]): string {
-  const result = Bun.spawnSync(["git", ...args], { cwd: root, stdout: "pipe", stderr: "pipe" });
-  if (result.exitCode !== 0) {
-    throw new Error(
-      `git ${args.join(" ")} exited ${result.exitCode}: ${result.stderr.toString().trim()}`,
-    );
-  }
-  return result.stdout.toString();
 }

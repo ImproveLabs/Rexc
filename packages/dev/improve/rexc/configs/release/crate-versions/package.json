@@ -1,0 +1,27 @@
+{
+  "name": "@-/dev.improve.rexc.configs.release.crate-versions",
+  "version": "0.0.0",
+  "private": true,
+  "bin": {
+    "_check-crate-versions": "./_check-crate-versions.ts",
+    "_raise-crate-versions": "./_raise-crate-versions.ts"
+  },
+  "type": "module",
+  "imports": {
+    "#check-crate-versions": "./check-crate-versions.ts",
+    "#check-crate-versions-command": "./check-crate-versions-command.ts",
+    "#crates": "./crates.ts",
+    "#raise-crate-versions": "./raise-crate-versions.ts",
+    "#raise-crate-versions-command": "./raise-crate-versions-command.ts"
+  },
+  "exports": {
+    ".": "./+.ts"
+  },
+  "dependencies": {
+    "@-/com.npmjs.citty-universal": "workspace:*",
+    "@-/dev.improve.rexc.configs.release.releases": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:"
+  }
+}

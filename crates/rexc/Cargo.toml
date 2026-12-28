@@ -39,4 +39,4 @@ wasm-bindgen-futures = "0.4.50"
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
-rexc-decl = { version = "0.22.1", path = "../rexc-decl" }
+rexc-decl = { path = "../rexc-decl" }

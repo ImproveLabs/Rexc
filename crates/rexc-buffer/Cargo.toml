@@ -11,4 +11,4 @@ homepage = "https://github.com/ImproveLabs/Rex"
 
 [dev-dependencies]
 # Only to test that the keyword lists are the declaration reader's.
-rexc-decl = { version = "0.22.1", path = "../rexc-decl" }
+rexc-decl = { path = "../rexc-decl" }

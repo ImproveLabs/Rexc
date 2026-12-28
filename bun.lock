@@ -92,7 +92,30 @@
       },
       "dependencies": {
         "@-/com.npmjs.citty-universal": "workspace:*",
+        "@-/dev.improve.rexc.configs.release.releases": "workspace:*",
       },
+      "devDependencies": {
+        "@types/bun": "catalog:",
+      },
+    },
+    "packages/dev/improve/rexc/configs/release/crate-versions": {
+      "name": "@-/dev.improve.rexc.configs.release.crate-versions",
+      "version": "0.0.0",
+      "bin": {
+        "_check-crate-versions": "./_check-crate-versions.ts",
+        "_raise-crate-versions": "./_raise-crate-versions.ts",
+      },
+      "dependencies": {
+        "@-/com.npmjs.citty-universal": "workspace:*",
+        "@-/dev.improve.rexc.configs.release.releases": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/bun": "catalog:",
+      },
+    },
+    "packages/dev/improve/rexc/configs/release/releases": {
+      "name": "@-/dev.improve.rexc.configs.release.releases",
+      "version": "0.0.0",
       "devDependencies": {
         "@types/bun": "catalog:",
       },
@@ -128,6 +151,10 @@
     "@-/dev.improve.rexc.configs.patching.generator": ["@-/dev.improve.rexc.configs.patching.generator@workspace:packages/dev/improve/rexc/configs/patching/generator"],
 
     "@-/dev.improve.rexc.configs.release.android-version": ["@-/dev.improve.rexc.configs.release.android-version@workspace:packages/dev/improve/rexc/configs/release/android-version"],
+
+    "@-/dev.improve.rexc.configs.release.crate-versions": ["@-/dev.improve.rexc.configs.release.crate-versions@workspace:packages/dev/improve/rexc/configs/release/crate-versions"],
+
+    "@-/dev.improve.rexc.configs.release.releases": ["@-/dev.improve.rexc.configs.release.releases@workspace:packages/dev/improve/rexc/configs/release/releases"],
 
     "@babel/code-frame": ["@babel/code-frame@7.29.20", "", { "dependencies": { "@babel/helper-validator-identifier": "^7.29.20", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-ftjFDL2cqMzvvK/x59SijatQjZM4E3T3bPdE7SyLerjEKvoVwQ6KZHGNqadPM75GWCIWNf6oH5HhF+0zP1bVIA=="],
 

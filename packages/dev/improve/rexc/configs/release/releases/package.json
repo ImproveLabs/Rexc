@@ -1,0 +1,16 @@
+{
+  "name": "@-/dev.improve.rexc.configs.release.releases",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#releases": "./releases.ts",
+    "#report-problems": "./report-problems.ts"
+  },
+  "exports": {
+    ".": "./+.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:"
+  }
+}
