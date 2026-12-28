@@ -209,8 +209,9 @@ package:
   crate outside the packages' folder says `acme::acme_clock::Time`.
 
 Rexc finds the packages in the shared crate's `[package.metadata.flatcap]`, so run `flatcap generate` before
-`rexc generate`. The link crate depends once on the crate that Flatcap generates for apps, with a feature for each
-package, and names a package as a module of it:
+`rexc generate`. With Flatcap's `crate.split`, each package is also in a crate of its own, which that table names:
+`--all` and `verify` leave those out. The link crate depends once on the crate that Flatcap generates for apps, with a
+feature for each package, and names a package as a module of it:
 
 ```toml
 [dependencies.acme]

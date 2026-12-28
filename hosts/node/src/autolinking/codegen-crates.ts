@@ -20,14 +20,20 @@ export interface CodegenCrate {
 }
 
 interface CargoMetadata {
-  packages: { id: string; manifest_path: string; dependencies: { name: string; kind: string | null }[] }[];
+  packages: {
+    id: string;
+    name: string;
+    manifest_path: string;
+    dependencies: { name: string; kind: string | null }[];
+    metadata: { flatcap?: Record<string, { crate?: string }> } | null;
+  }[];
   workspace_members: string[];
 }
 
 /**
  * The manifests of the members of the Cargo workspace at or above `projectRoot` that depend on `rexc` (not only as a
  * dev-dependency), from one `cargo metadata --no-deps`. Empty when there is no Cargo project there. Flatcap's shared
- * crate stands for its packages.
+ * crate stands for its packages, also for those it splits into crates of their own (`crate.split`).
  */
 export function workspaceRexcCrates(projectRoot: string): string[] {
   const result = spawnSync(
@@ -42,11 +48,16 @@ export function workspaceRexcCrates(projectRoot: string): string[] {
   }
   const metadata = JSON.parse(result.stdout) as CargoMetadata;
   const members = new Set(metadata.workspace_members);
+  // These hold the same packages again, each behind a `#[cfg(feature)]`.
+  const split = new Set(
+    metadata.packages.flatMap((p) => Object.values(p.metadata?.flatcap ?? {}).flatMap(({ crate }) => crate ?? [])),
+  );
   return metadata.packages
     .filter((p) => members.has(p.id) && p.dependencies.some((d) => d.name === REXC_PACKAGE && d.kind !== "dev"))
     .flatMap((p) => {
       const packages = packagesIn(dirname(p.manifest_path));
-      return packages.length === 0 ? [p.manifest_path] : packages.map(readCrate).flatMap((c) => (c.rexc ? [c.manifest] : []));
+      if (packages.length > 0) return packages.map(readCrate).flatMap((c) => (c.rexc ? [c.manifest] : []));
+      return split.has(p.name) ? [] : [p.manifest_path];
     })
     .sort();
 }

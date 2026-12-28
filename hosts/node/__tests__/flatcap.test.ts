@@ -228,6 +228,29 @@ function flatcapApp(): string {
   return dir;
 }
 
+/** The same with `crate.split`: Flatcap also gives each package a crate, which has it behind a feature. */
+function splitFlatcapApp(): string {
+  const dir = flatcapApp();
+  const shared = join(dir, "packages/Cargo.toml");
+  let manifest = readFileSync(shared, "utf8");
+  for (const p of PACKAGES) {
+    const name = module(p.name);
+    const crate = `acme-package-${name}`;
+    const folder = join(dir, "packages/-crates", name);
+    writeFile(
+      join(folder, "Cargo.toml"),
+      `[package]\nname = "${crate}"\nversion = "0.1.0"\nedition = "2021"\n\n[lib]\nname = "acme"\npath = "-lib.rs"\n\n` +
+        `[features]\n${name} = ["dep:rexc"]\n\n[dependencies]\nrexc = { version = "*", optional = true }\n`,
+    );
+    writeFile(join(folder, "-lib.rs"), `#[cfg(feature = "${name}")]\n#[path = "../../${p.path}/+.rs"]\npub mod ${name};\n`);
+    manifest = manifest.replace(`path = "${p.path}" }`, `path = "${p.path}", crate = "${crate}" }`);
+  }
+  writeFileSync(shared, manifest);
+  const root = join(dir, "Cargo.toml");
+  writeFileSync(root, readFileSync(root, "utf8").replace('"packages/-apps"', '"packages/-apps", "packages/-crates/*"'));
+  return dir;
+}
+
 function rexc(cwd: string, ...args: string[]) {
   return spawnSync("node", [REXC_CLI, ...args], {
     cwd,
@@ -272,6 +295,18 @@ describe("Flatcap packages", () => {
     expect(stale.status).not.toBe(0);
     expect(stale.stderr).toContain("error[REXC0402]: `acme_frame_lib_trace`");
     expect(rexc(trace, "generate").status).toBe(0);
+  }, 120_000);
+
+  test("are generated for once when Flatcap splits them into crates", () => {
+    const split = splitFlatcapApp();
+    const covered = codegenCrates(resolveModules(split)).map((crate) => relative(split, crate.dir)).sort();
+    expect(covered).toEqual([...PACKAGES.map((p) => `packages/${p.path}`), "native/shell"].sort());
+    const generated = rexc(split, "generate", "--all", "--project", ".");
+    expect(generated.status, generated.stderr).toBe(0);
+    for (const p of PACKAGES) {
+      const manifest = (app: string) => readFileSync(join(app, "packages", p.path, "-rexc.json"), "utf8");
+      expect(manifest(split)).toBe(manifest(packages));
+    }
   }, 120_000);
 
   test("link what the crates they were do", () => {
