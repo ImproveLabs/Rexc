@@ -1,6 +1,6 @@
 [package]
 name = "rexc"
-version = "0.22.0"
+version = "0.22.1"
 description = "Rexc from Rust: typed calls into Expo Modules 2.0 Kotlin and Swift modules, with no JavaScript in the process"
 edition = "2021"
 license = "MIT"
@@ -29,8 +29,8 @@ napi-sys = { version = "3.4", features = ["napi8"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 # Numbers cross exactly: without `float_roundtrip` serde_json reads some a bit off.
 serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
-rexc-buffer = { version = "0.22.0", path = "../rexc-buffer" }
-rexc-macros = { version = "0.22.0", path = "../rexc-macros" }
+rexc-buffer = { version = "0.22.1", path = "../rexc-buffer" }
+rexc-macros = { version = "0.22.1", path = "../rexc-macros" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3.77"
@@ -39,4 +39,4 @@ wasm-bindgen-futures = "0.4.50"
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
-rexc-decl = { version = "0.22.0", path = "../rexc-decl" }
+rexc-decl = { version = "0.22.1", path = "../rexc-decl" }
