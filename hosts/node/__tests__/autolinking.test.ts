@@ -92,6 +92,7 @@ describe("config", () => {
 
     writeJson(join(dir, "package.json"), { name: "app", rexc: { link: { library: "my_app", autoStart: false } } });
     expect(readAppConfig(dir)).toEqual({
+      runtime: "node",
       autolinking: { exclude: [], localModules: "modules" },
       link: { library: "my_app", crates: [], dir: ".rexc/link", entry: "src/lib.rs", autoStart: false },
     });
@@ -1064,6 +1065,60 @@ test("tracked crate directories match their [package] name", () => {
     if (folder !== name) violations.push(`${file} ([package] name = ${name})`);
   }
   expect(violations).toEqual([]);
+});
+
+describe("Bun in place of Node", () => {
+  /** A folder with these commands alone, each writing its name to `log` before it does anything else. */
+  function commands(log: string, names: string[]): string {
+    const bin = join(makeTemp(), "bin");
+    for (const name of names) {
+      writeFile(join(bin, name), `#!/bin/sh\necho ${name} >> "${log}"\nexec "${process.execPath}" "$@"\n`);
+      chmodSync(join(bin, name), 0o755);
+    }
+    return bin;
+  }
+
+  test("rexc-bun is the rexc command, and needs no Node", () => {
+    const log = join(makeTemp(), "log");
+    const run = spawnSync(resolve(import.meta.dirname, "../bin/rexc-bun.ts"), ["explain", "REXC0502"], {
+      encoding: "utf8",
+      env: { PATH: `${commands(log, ["bun"])}:/usr/bin:/bin` },
+    });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout).toContain("Cargo workspace");
+    expect(readFileSync(log, "utf8").trim()).toBe("bun");
+  });
+
+  test.skipIf(process.platform !== "darwin")("CocoaPods starts what the app's package.json says", () => {
+    const hook = resolve(import.meta.dirname, "../apple/rexc_modules.rb");
+    const runtime = (config: unknown, env: Record<string, string> = {}) => {
+      const app = makeTemp();
+      writeJson(join(app, "package.json"), { name: "app", ...(config === undefined ? {} : { rexc: config }) });
+      const script = `require ARGV[0]; print Rexc::Autolinking.find_node(ARGV[1])`;
+      const run = spawnSync("/usr/bin/ruby", ["-e", script, hook, app], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", ...env } });
+      expect(run.status, run.stderr).toBe(0);
+      return basename(run.stdout);
+    };
+    expect(runtime(undefined)).toBe("node");
+    expect(runtime({ runtime: "node" })).toBe("node");
+    expect(runtime({ runtime: "bun" })).toBe("bun");
+    expect(runtime({ runtime: "bun" }, { REXC_NODE: "/opt/node" })).toBe("node");
+    // Xcode's build phase has another PATH, so it gets the whole path.
+    const bin = commands(join(makeTemp(), "log"), ["bun"]);
+    const found = spawnSync("/usr/bin/ruby", ["-e", "require ARGV[0]; print Rexc::Autolinking.find_bun", hook], {
+      encoding: "utf8",
+      env: { PATH: `${bin}:/usr/bin:/bin` },
+    });
+    expect(found.stdout).toBe(join(bin, "bun"));
+  });
+
+  test("the runtime is Node unless the app says Bun, and nothing else", () => {
+    const app = makeTemp();
+    const read = (rexc: unknown) => (writeJson(join(app, "package.json"), { name: "app", rexc }), readAppConfig(app).runtime);
+    expect(read({})).toBe("node");
+    expect(read({ runtime: "bun" })).toBe("bun");
+    expect(() => read({ runtime: "deno" })).toThrow("runtime");
+  });
 });
 
 describe("custom Rust entry paths", () => {

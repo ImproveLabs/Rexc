@@ -35,6 +35,8 @@ const linkCrateSchema = z.union([
 ]);
 
 export const appConfigSchema = z.strictObject({
+  /** What Gradle and CocoaPods start Rexc with. They read it themselves, before they can start Rexc. */
+  runtime: z.enum(["node", "bun"]).default("node"),
   autolinking: z
     .strictObject({
       exclude: z.array(z.string()).default([]),

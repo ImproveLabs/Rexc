@@ -44,6 +44,10 @@ writes keeps only build output out of git: `target/`, the compiled Node add-on, 
 }
 ```
 
+Rexc's command runs on Node. On a machine with only Bun, call `rexc-bun`, which is the same command, in place of
+`rexc`, and set `"runtime": "bun"` in this section (`"rexc": { "runtime": "bun" }`): Gradle and CocoaPods then start
+Rexc with Bun. The environment variable `REXC_NODE`, a path or a command, goes before both.
+
 A `link.crates` entry is a crate directory, which every link crate links, or `{ "path": "crates/web-only", "platforms": ["web"] }`, which only the named link crates link: `android` and `apple` (the app's library), `web` (`rexc rust build --platform web`, written to `.rexc/web/link`) and `node` (the Node add-on). When a module returns an object whose type another path dependency defines, the link crate depends on that crate and names the object there.
 
 ### Own your native library

@@ -12,7 +12,7 @@ class RexcAutolinkingSettingsPlugin implements Plugin<Settings> {
   @Override
   void apply(Settings settings) {
     File projectRoot = findProjectRoot(settings)
-    String nodeExec = resolveNode(settings)
+    String nodeExec = resolveNode(projectRoot)
     String cliPath = resolveCli(settings, projectRoot, nodeExec)
 
     def execResult = settings.providers.exec { spec ->
@@ -83,13 +83,24 @@ class RexcAutolinkingSettingsPlugin implements Plugin<Settings> {
     throw new GradleException("Rexc autolinking: no package.json above ${settings.rootDir}")
   }
 
-  private static String resolveNode(Settings settings) {
+  /** Node, or Bun where the app's package.json has "rexc": { "runtime": "bun" }. */
+  private static String resolveNode(File projectRoot) {
     String envNode = System.getenv("REXC_NODE")
     if (envNode != null && !envNode.isEmpty()) return envNode
+    def config = (new JsonSlurper().parse(new File(projectRoot, "package.json")) as Map).rexc
+    if (config instanceof Map && config.runtime == "bun") return findBun()
     for (String candidate : ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"]) {
       if (new File(candidate).canExecute()) return candidate
     }
     return "node"
+  }
+
+  /** A whole path where there is one: Android Studio starts Gradle with a PATH of its own. */
+  private static String findBun() {
+    List<String> dirs = (System.getenv("PATH") ?: "").tokenize(File.pathSeparator)
+    dirs += ["${System.getProperty("user.home")}/.bun/bin".toString(), "/opt/homebrew/bin", "/usr/local/bin"]
+    File bun = dirs.collectMany { [new File(it, "bun"), new File(it, "bun.exe")] }.find { it.isFile() && it.canExecute() }
+    return bun?.path ?: "bun"
   }
 
   private static String resolveCli(Settings settings, File projectRoot, String nodeExec) {

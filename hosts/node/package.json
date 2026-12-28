@@ -28,6 +28,7 @@
   },
   "bin": {
     "rexc": "./bin/rexc.ts",
+    "rexc-bun": "./bin/rexc-bun.ts",
     "rexc-node-types": "./bin/_rexc-node-types.ts"
   },
   "files": [

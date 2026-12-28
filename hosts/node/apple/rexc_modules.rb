@@ -9,12 +9,21 @@ module Rexc
       attr_accessor :current_resolution
     end
 
-    def self.find_node
+    # Node, or Bun where the app's package.json has "rexc": { "runtime": "bun" }.
+    def self.find_node(project_root)
       return ENV['REXC_NODE'] if ENV['REXC_NODE'] && !ENV['REXC_NODE'].empty?
+      config = JSON.parse(File.read(File.join(project_root, 'package.json')))['rexc']
+      return find_bun if config.is_a?(Hash) && config['runtime'] == 'bun'
       ['/opt/homebrew/bin/node', '/usr/local/bin/node', '/usr/bin/node'].each do |candidate|
         return candidate if File.executable?(candidate)
       end
       'node'
+    end
+
+    # A whole path where there is one: Xcode runs the build phase with a PATH of its own.
+    def self.find_bun
+      dirs = ENV.fetch('PATH', '').split(File::PATH_SEPARATOR) + [File.join(Dir.home, '.bun/bin'), '/opt/homebrew/bin', '/usr/local/bin']
+      dirs.map { |dir| File.join(dir, 'bun') }.find { |bun| File.file?(bun) && File.executable?(bun) } || 'bun'
     end
 
     def self.find_cli
@@ -25,7 +34,7 @@ module Rexc
     end
 
     def self.resolve(project_root)
-      node = find_node
+      node = find_node(project_root)
       cli = find_cli
       output = IO.popen([node, cli, 'autolinking', 'resolve', '--platform', 'apple', '--project', project_root, '--json'], &:read)
       raise "rexc autolinking resolve failed (exit #{$?.exitstatus})" unless $?.success?
@@ -157,7 +166,7 @@ def use_rexc_modules!(options = {})
     pod pod_name, :path => File.dirname(apple['podspec'])
   end
 
-  link_dir = Rexc::Autolinking.write_link_pod(resolution, Rexc::Autolinking.find_node)
+  link_dir = Rexc::Autolinking.write_link_pod(resolution, Rexc::Autolinking.find_node(resolution['projectRoot']))
   pod 'RexcLink', :path => link_dir unless @current_target_definition.dependencies.any? { |d| d.name == 'RexcLink' }
 end
 
