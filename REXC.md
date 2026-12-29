@@ -428,7 +428,8 @@ of getting there (the source is parsed, not compiled). The derive expands to not
 - **Serde's own reading.** The generator gets the attributes from `serde_derive_internals`, the parser of serde's
   derives, so a name, a tag or a default means what it means to serde: `rename`, `rename_all`, `rename_all_fields`,
   `default`, `skip`, `skip_serializing_if`, `flatten`, `transparent`, `from`, `try_from`, `into`, and all four
-  representations of an enum.
+  representations of an enum. A case of an `untagged` enum has the keys that only other cases have as `key?: never`, so
+  that code can read them to tell the cases apart.
 - **Every type it names** derives `rexc::Json` too, in the crate or in one it depends on by path, or is one that Rexc
   knows: numbers, `bool`, text, paths, IP addresses, `Option`, `Result`, `Box`, `Rc`, `Arc`, `Cow`, lists, sets, maps, tuples, arrays and
   `serde_json`'s `Value` and `Map`. `type` aliases without parameters are followed. Types may have type parameters.

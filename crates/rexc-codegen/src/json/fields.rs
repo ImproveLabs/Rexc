@@ -109,7 +109,10 @@ impl<'a> Reader<'a> {
                         cases.push((doc_text(&variant.original.attrs), case.map_err(|error| error.within(place()))?));
                     }
                 }
-                Ok(Ts::Or(cases))
+                Ok(Ts::Or(match attrs.tag() {
+                    TagType::None => told_apart(cases),
+                    _ => cases,
+                }))
             }
         }
     }
@@ -233,6 +236,31 @@ impl<'a> Reader<'a> {
             _ => false,
         })
     }
+}
+
+/// The cases of an enum with no tag, each object with the keys that only the others have as absent: TypeScript then lets
+/// code read any of them and tell the cases apart by it.
+fn told_apart(mut cases: Vec<(Option<String>, Ts)>) -> Vec<(Option<String>, Ts)> {
+    let mut keys: Vec<String> = Vec::new();
+    for (_, case) in &cases {
+        let Ts::Object(properties) = case else { continue };
+        for property in properties {
+            if !keys.contains(&property.name) {
+                keys.push(property.name.clone());
+            }
+        }
+    }
+    for (_, case) in &mut cases {
+        let Ts::Object(own) = case else { continue };
+        let absent: Vec<_> = keys.iter().filter(|key| own.iter().all(|property| property.name != **key)).collect();
+        own.extend(absent.into_iter().map(|name| Property {
+            name: name.clone(),
+            optional: true,
+            ty: Ts::text("never"),
+            doc: None,
+        }));
+    }
+    cases
 }
 
 fn tagged(name: &str, ty: Ts, optional: bool) -> Ts {

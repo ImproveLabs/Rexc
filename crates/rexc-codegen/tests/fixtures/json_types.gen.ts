@@ -33,6 +33,18 @@ export type ByHand = {
   a?: number;
 };
 
+export type Choice =
+  | {
+      value: string;
+      more: number;
+      values?: never;
+    }
+  | {
+      values: string[];
+      value?: never;
+      more?: never;
+    };
+
 /** Written as `#rrggbb`. */
 export type Color = string;
 
@@ -171,6 +183,18 @@ export declare namespace RexcInputs {
   export type ByHand = {
     a?: number | null;
   };
+
+  export type Choice =
+    | {
+        value: string;
+        more?: number;
+        values?: never;
+      }
+    | {
+        values: string[];
+        value?: never;
+        more?: never;
+      };
 
   export type Defaults = {
     a?: number;

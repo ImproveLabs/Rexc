@@ -182,6 +182,15 @@ fn typescript_agrees_with_serde() {
     c.writes("T.Untagged", Untagged::List(vec![Untagged::Text("a".into()), nested]));
     c.refuses::<Untagged>("T.Untagged", json!(1));
 
+    c.writes("T.Choice", Choice::Value { value: "a".into(), more: 1 });
+    c.writes("T.Choice", Choice::Preset { values: vec![] });
+    c.accepts::<Choice>("T.RexcInputs.Choice", json!({ "value": "a" }));
+    c.refuses::<Choice>("T.RexcInputs.Choice", json!({ "more": 1 }));
+    // Any case's key can be read, and tells which it is.
+    c.0.push_str(
+        "export const choice = (it: T.Choice): string[] => (it.value === undefined ? it.values : [it.value]);\n",
+    );
+
     for maybe in [None, Some(Extra { extra: 1 })] {
         c.writes("T.Flat", Flat { own: 1, position: Position { x: 1.0 }, maybe });
     }

@@ -107,6 +107,19 @@ pub enum Untagged {
 }
 
 #[derive(Serialize, Deserialize, rexc::Json)]
+#[serde(untagged)]
+pub enum Choice {
+    Value {
+        value: String,
+        #[serde(default)]
+        more: u8,
+    },
+    Preset {
+        values: Vec<String>,
+    },
+}
+
+#[derive(Serialize, Deserialize, rexc::Json)]
 pub struct Position {
     pub x: f64,
 }
