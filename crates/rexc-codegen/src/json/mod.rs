@@ -55,7 +55,7 @@ pub(crate) fn files<'a>(
     let clients = commands::read(project, &mut reader)?;
     let mut types: BTreeMap<String, Described> = BTreeMap::new();
     while let Some((owner, decl)) = reader.pending.pop() {
-        let name = decl.item.ident.to_string();
+        let name = decl.name();
         if let Some(known) = types.get(&name) {
             if std::ptr::eq(known.decl, decl) {
                 continue;
@@ -261,7 +261,7 @@ impl<'a> Reader<'a> {
                     .help("write every type argument"));
                 }
                 let arguments = arguments.iter().map(|argument| self.ty(scope, argument, way));
-                return Ok(Ts::Named(name, arguments.collect::<Result<_, _>>()?));
+                return Ok(Ts::Named(decl.name(), arguments.collect::<Result<_, _>>()?));
             }
             Found::Alias(owner, alias) => {
                 if !alias.item.generics.params.is_empty() {
@@ -269,6 +269,9 @@ impl<'a> Reader<'a> {
                 }
                 let scope = Scope { owner, module: &alias.module, imports: &alias.imports, parameters: &[] };
                 return self.ty(&scope, &alias.item.ty, way);
+            }
+            Found::Renamed(path) => {
+                return self.ty(scope, &syn::Type::Path(syn::TypePath { attrs: Vec::new(), qself: None, path }), way)
             }
             Found::Elsewhere => {}
         }

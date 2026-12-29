@@ -76,6 +76,9 @@ pub(super) fn walk(
     for alias in &mut declarations.aliases {
         alias.module.insert_str(0, namespace);
     }
+    for import in &mut declarations.uses {
+        import.module.insert_str(0, namespace);
+    }
     for layout in &mut declarations.layouts {
         layout.module.insert_str(0, namespace);
         layout.file = relative.clone();
@@ -243,7 +246,11 @@ fn preprocess_rust_source(source: &str) -> Option<String> {
                 }
                 continue;
             }
-            if word == b"mod" || word == b"const" || word == b"type" || (word == b"layout" && bytes.get(i) == Some(&b'!')) {
+            if word == b"mod"
+                || word == b"const"
+                || word == b"type"
+                || (word == b"layout" && bytes.get(i) == Some(&b'!'))
+            {
                 has_relevant = true;
             }
             if word == b"fn" && !in_fn_sig {
@@ -492,7 +499,8 @@ mod tests {
 
     #[test]
     fn an_impl_that_is_a_type_is_left_alone() {
-        let source = "mod a { #[rexc::start] pub fn f(x: impl Fn(u8) -> u8) -> impl Copy { x(1) } pub const KEPT: u8 = 1; }";
+        let source =
+            "mod a { #[rexc::start] pub fn f(x: impl Fn(u8) -> u8) -> impl Copy { x(1) } pub const KEPT: u8 = 1; }";
         assert!(stripped(source).contains("-> impl Copy {") && stripped(source).contains("KEPT"));
     }
 

@@ -34,7 +34,7 @@ pub use constants::{
 pub use declarations::{ConditionalType, Declarations, TypeImports};
 pub use diagnostic::{Diagnostic, Result};
 pub use error_codes::{read_error_codes, ErrorCode, ErrorCodesDecl, MessagePart};
-pub use json::{check_json, derives_serde, is_json, json_attribute, AliasDecl, JsonAttribute, JsonDecl};
+pub use json::{check_json, derives_serde, is_json, json_attribute, AliasDecl, UseDecl, JsonAttribute, JsonDecl};
 pub use layouts::{LayoutDecl, LayoutField};
 pub use module::{
     read_args, read_module, Arg, Audience, Classes, Member, MemberKind, ModuleDecl, Only, Parameter, TypeRef,

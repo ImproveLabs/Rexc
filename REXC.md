@@ -437,6 +437,9 @@ of getting there (the source is parsed, not compiled). The derive expands to not
   needed where code decides (`with`, `serialize_with`, `deserialize_with`, a hand-written `Serialize`) and for types of
   other crates (`uuid::Uuid`). `#[rexc(json)]` on a type whose serde traits are written by hand says that they do what
   its fields and `#[serde(...)]` attributes say.
+- **Names.** A type has its name in Rust, or the one in `#[serde(rename = "Name")]` on it, so that two types named `View`
+  can go in one file. (On a struct with a `tag`, serde writes that name into the JSON, and the type keeps Rust's.) The
+  generator follows a path as Rust does: through modules, `use` items (with `as`, and re-exports) and crates.
 - **Nothing is guessed.** What the source does not tell is an error at the declaration (`REXC0221`), and so is a `cfg`
   on a field or an attribute that would change the JSON (`REXC0105`). A type with `rexc::Json` written by a macro is not seen, like
   every declaration (section 7).
@@ -1004,7 +1007,7 @@ rexc-codegen explain  REXC0210                                                  
   with no library, or with nothing declared in it, is passed over quietly and gets no `generated/` folder:
   `rexc generate --all` uses it for the crates it finds in the app's Cargo workspace (docs/AUTOLINKING.md).
 
-- **Finding declarations.** The generator asks `cargo metadata` for the package's library target and walks its
+- **Finding declarations.** The generator asks `cargo metadata` for the package's library target (or its program, in a package without one) and walks its
   module tree from the root file, following Rust's path rules for inline modules, module files and `#[path]`. It skips `#[cfg(test)]` modules and collects every
   `#[rexc::module]` trait and impl, every `#[rexc::object]` impl and `#[rexc::listener]`, every type with a Rexc derive
   (`ErrorCodes` and `Json` included), every constant, service, provider and start hook, and every buffer layout. It reads

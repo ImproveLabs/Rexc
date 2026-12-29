@@ -229,6 +229,9 @@ impl<'a> Reader<'a> {
         let syn::Type::Path(path) = ty else { return Ok(false) };
         Ok(match scope.find(self.projects, &path.path)? {
             Found::Elsewhere => path.path.segments.last().is_some_and(|last| last.ident == "Option"),
+            Found::Renamed(path) => {
+                self.is_option(scope, &syn::Type::Path(syn::TypePath { attrs: Vec::new(), qself: None, path }))?
+            }
             Found::Alias(owner, alias) => {
                 let scope = Scope { owner, module: &alias.module, imports: &alias.imports, parameters: &[] };
                 self.is_option(&scope, &alias.item.ty)?

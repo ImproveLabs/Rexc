@@ -454,7 +454,16 @@ pub fn read_declared(manifest_path: &Path) -> Result<Option<Rc<Project>>, String
     Ok(project.has_declarations().then_some(project))
 }
 
-/// `root_project` is a crate generated for: it must have a library, and its path dependencies are read even when it
+fn no_library(manifest_path: &Path) -> String {
+    coded(
+        PACKAGE,
+        &manifest_path.display().to_string(),
+        "the package has no library target, where Rexc reads declarations from, nor a program that declares anything",
+        "declare the modules and types in the crate's `src/lib.rs` or configure `[lib].path` in `Cargo.toml`",
+    )
+}
+
+/// `root_project` is a crate generated for: it must have a library or a program that declares something, and its path dependencies are read even when it
 /// declares nothing itself.
 fn read_with(manifest_path: &Path, ancestors: &mut Vec<PathBuf>, root_project: bool) -> Result<Rc<Project>, String> {
     let manifest_path = canonicalize(manifest_path).map_err(|e| format!("{}: {e}", manifest_path.display()))?;
@@ -468,12 +477,7 @@ fn read_with(manifest_path: &Path, ancestors: &mut Vec<PathBuf>, root_project: b
     }
     if let Some(cached) = READS.with_borrow(|reads| reads.get(&manifest_path).cloned()) {
         if root_project && !cached.has_lib {
-            return Err(coded(
-                PACKAGE,
-                &manifest_path.display().to_string(),
-                "the package has no library target, where Rexc reads declarations from",
-                "declare the modules and types in the crate's `src/lib.rs`",
-            ));
+            return Err(no_library(&manifest_path));
         }
         if cached.was_fully_read || !root_project {
             return Ok(cached.project);
@@ -538,16 +542,17 @@ fn read_uncached(
     let manifest_file_place = if own["manifest-file"].is_string() { &place } else { &workspace_place };
     check_manifest_file(manifest_file, manifest_file_place)?;
     let root = manifest_path.parent().unwrap().to_path_buf();
-    let lib = package["targets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|t| {
-            t["kind"]
-                .as_array()
-                .is_some_and(|k| k.iter().any(|k| k == "lib" || k == "rlib" || k == "cdylib" || k == "staticlib"))
+    let target = |kinds: &[&str]| {
+        let mut targets = package["targets"].as_array().into_iter().flatten();
+        targets.find(|target| {
+            let mut of = target["kind"].as_array().into_iter().flatten();
+            of.any(|kind| kind.as_str().is_some_and(|kind| kinds.contains(&kind)))
         })
-        .and_then(|t| t["src_path"].as_str());
+    };
+    // A program can have commands and JSON types of its own, without a library beside it.
+    let library = target(&["lib", "rlib", "cdylib", "staticlib"]);
+    let is_program = library.is_none();
+    let lib = library.or_else(|| target(&["bin"])).and_then(|target| target["src_path"].as_str());
     let (lib_file, source_dir) = lib.map_or_else(
         || ("src/lib.rs".to_string(), "src".to_string()),
         |path| {
@@ -591,20 +596,18 @@ fn read_uncached(
     // A Rexc crate depends on `rexc` or `rexc-buffer`, whose macros are the declarations: a dependency that does not is
     // not read, as Nitrogen reads only `.nitro.ts` files. A crate generated for is read either way.
     let declares = root_project || uses_rexc(package);
-    let has_lib = lib.is_some();
+    let mut has_lib = lib.is_some();
     match lib {
         Some(_) if !declares => return Ok((project, has_lib, false)),
         Some(lib) => walk(Path::new(lib), true, &root, &mut project, None, "")?,
-        None if root_project => {
-            return Err(coded(
-                PACKAGE,
-                &manifest_path.display().to_string(),
-                "the package has no library target, where Rexc reads declarations from",
-                "declare the modules and types in the crate's `src/lib.rs` or configure `[lib].path` in `Cargo.toml`",
-            ))
-        }
+        None if root_project => return Err(no_library(&manifest_path)),
         // A dependency with no library, or whose library is a proc-macro crate, can hold no declarations.
         None => return Ok((project, false, false)),
+    }
+    // A program is read for what it may declare, and is otherwise none of Rexc's.
+    has_lib &= !is_program || project.has_declarations();
+    if root_project && !has_lib {
+        return Err(no_library(&manifest_path));
     }
     if project.kotlin_package.is_none() {
         project.kotlin_package =

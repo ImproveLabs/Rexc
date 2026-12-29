@@ -54,6 +54,45 @@ fn type_imports(items: &[syn::Item]) -> TypeImports {
     imports
 }
 
+/// The names that the `use` items among `items` bring into `module`.
+fn uses(items: &[syn::Item], module: &str) -> Vec<crate::UseDecl> {
+    fn collect(tree: &syn::UseTree, path: &mut Vec<String>, add: &mut impl FnMut(&syn::Ident, Vec<String>)) {
+        use syn::UseTree::*;
+        // `a::{self}` names `a`.
+        let named = |path: &[String], last: &syn::Ident| {
+            let last = (path.is_empty() || last != "self").then(|| last.to_string());
+            path.iter().cloned().chain(last).collect::<Vec<_>>()
+        };
+        match tree {
+            Path(part) => {
+                path.push(part.ident.to_string());
+                collect(&part.tree, path, add);
+                path.pop();
+            }
+            Group(group) => group.items.iter().for_each(|item| collect(item, path, add)),
+            Name(name) if name.ident == "self" => {
+                if let Some(last) = path.last() {
+                    add(&syn::Ident::new(last, name.ident.span()), path.clone());
+                }
+            }
+            Name(name) => add(&name.ident, named(path, &name.ident)),
+            Rename(renamed) if renamed.rename != "_" => add(&renamed.rename, named(path, &renamed.ident)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for item in items {
+        if let syn::Item::Use(item) = item {
+            if conditional_attribute(&item.attrs).is_none() {
+                collect(&item.tree, &mut Vec::new(), &mut |name, path| {
+                    out.push(crate::UseDecl { name: name.to_string(), path, module: module.to_string() });
+                });
+            }
+        }
+    }
+    out
+}
+
 /// The `#[rexc::service]`, `#[rexc::provide]` or `#[rexc::start]` attribute among `attrs`, with its arguments, when it is
 /// there: an error when it is conditional (under a `cfg_attr`, or in a module under a `cfg`).
 fn linked_attribute(
@@ -85,9 +124,12 @@ fn read_items(
     prefix: &str,
 ) -> Result<()> {
     let imports = type_imports(items);
+    out.uses.extend(uses(items, prefix));
     let constant_imports = crate::constants::constant_imports(items);
     for input in items.iter().filter_map(type_input) {
-        if !crate::test_only(&input.attrs) && crate::is_json(&input.attrs).map_err(|e| e.within(input.ident.to_string()))? {
+        if !crate::test_only(&input.attrs)
+            && crate::is_json(&input.attrs).map_err(|e| e.within(input.ident.to_string()))?
+        {
             crate::check_json(&input)?;
             out.json_types.push(crate::JsonDecl {
                 item: input.clone(),

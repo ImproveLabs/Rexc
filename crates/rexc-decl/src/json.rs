@@ -24,6 +24,44 @@ pub struct AliasDecl {
     pub imports: TypeImports,
 }
 
+/// One name of a `use` item: `use a::Type as Name;`.
+#[derive(Clone)]
+pub struct UseDecl {
+    pub name: String,
+    /// What it names, as written: `["a", "Type"]`.
+    pub path: Vec<String>,
+    /// The module of the item, each part with `::` after it.
+    pub module: String,
+}
+
+impl JsonDecl {
+    /// Its name in TypeScript: the one that serde has for it (`#[serde(rename = "Name")]`), or Rust's. That of a struct
+    /// with a `tag` is the tag's value, and says nothing of the type.
+    pub fn name(&self) -> String {
+        let (mut renamed, mut tagged) = (None, false);
+        for attr in self.item.attrs.iter().filter(|attr| attr.path().is_ident("serde")) {
+            // What does not parse here is serde's to report.
+            let _ = attr.parse_nested_meta(|meta| {
+                tagged |= meta.path.is_ident("tag");
+                if meta.path.is_ident("rename") && meta.input.peek(syn::Token![=]) {
+                    renamed = Some(meta.value()?.parse::<syn::LitStr>()?);
+                } else if meta.input.peek(syn::Token![=]) {
+                    meta.value()?.parse::<syn::Expr>()?;
+                } else if meta.input.peek(syn::token::Paren) {
+                    let inner;
+                    syn::parenthesized!(inner in meta.input);
+                    inner.parse::<proc_macro2::TokenStream>()?;
+                }
+                Ok(())
+            });
+        }
+        tagged &= matches!(self.item.data, syn::Data::Struct(_));
+        renamed
+            .filter(|name| !tagged && name.parse::<syn::Ident>().is_ok())
+            .map_or(self.item.ident.to_string(), |name| name.value())
+    }
+}
+
 /// `#[rexc(json)]` or `#[rexc(json = "Type")]` on a type, a variant or a field.
 #[derive(Clone)]
 pub enum JsonAttribute {

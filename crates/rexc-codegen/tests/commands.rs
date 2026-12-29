@@ -22,6 +22,10 @@ impl Drop for Crate {
 
 /// Generates a crate of `source` that depends on the shared fixture, and gives the folder of its TypeScript.
 fn generate(source: &str) -> Result<(Crate, PathBuf), String> {
+    generate_from("lib.rs", source)
+}
+
+fn generate_from(file: &str, source: &str) -> Result<(Crate, PathBuf), String> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let id = format!("rexc-codegen-commands-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
@@ -33,10 +37,10 @@ fn generate(source: &str) -> Result<(Crate, PathBuf), String> {
         let dir = root.0.join(name);
         std::fs::create_dir_all(dir.join("src")).unwrap();
         let manifest = format!(
-            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nrexc = \"*\"\n{dependency}\n[workspace]\n"
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nrexc = \"*\"\nserde_json = \"*\"\n{dependency}\n[workspace]\n"
         );
         std::fs::write(dir.join("Cargo.toml"), manifest).unwrap();
-        std::fs::write(dir.join("src/lib.rs"), source).unwrap();
+        std::fs::write(dir.join("src").join(if name == "desk" { file } else { "lib.rs" }), source).unwrap();
     }
     project::generate(&root.0.join("desk/Cargo.toml"), false)?;
     let typescript = root.0.join("desk/generated/typescript");
@@ -118,6 +122,74 @@ desk.rawJson(1, true);
         .output()
         .expect("TypeScript is required for this test: install the Node host dependencies or set TSC");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+}
+
+#[test]
+fn a_type_can_be_imported_under_another_name() {
+    let source = r#"
+        mod sound { #[derive(serde::Serialize, rexc::Json)] pub struct View { pub volume: u8 } }
+        mod light { #[derive(serde::Serialize, rexc::Json)] #[serde(rename = "LightView")] pub struct View { pub on: bool } }
+        /// Not what `desk` calls `Shade`.
+        mod other { #[derive(serde::Serialize, rexc::Json)] pub struct Shade { pub dark: bool } }
+        mod lights { pub use super::light as inner; pub use inner::View as Lamp; }
+        use json_shared as elsewhere;
+        mod desk {
+            use crate::{light::View as LightView, sound::{self, View as SoundView}};
+            use json_shared::Color as Shade;
+            use serde_json as json;
+            use serde_json::Value as Any;
+            use std::collections::HashMap as Table;
+            pub struct Desk;
+            #[rexc::commands]
+            impl Desk {
+                fn light(&self, any: Any) -> LightView {}
+                fn sound(&self) -> SoundView {}
+                fn again(&self) -> Vec<sound::View> {}
+                fn shade(&self, any: json::Value) -> Shade {}
+                fn through(&self) -> crate::lights::Lamp {}
+                fn color(&self) -> crate::elsewhere::Color {}
+                fn table(&self) -> Table<String, SoundView> {}
+            }
+        }
+    "#;
+    let (_crate, typescript) = generate(source).unwrap();
+    let client = std::fs::read_to_string(typescript.join("commands.gen.ts")).unwrap();
+    for line in [
+        "light: (any: Json.JsonValue) => Promise<Json.LightView>;",
+        "sound: () => Promise<Json.View>;",
+        "again: () => Promise<Json.View[]>;",
+        "shade: (any: Json.JsonValue) => Promise<Json.Color>;",
+        "through: () => Promise<Json.LightView>;",
+        "color: () => Promise<Json.Color>;",
+        "table: () => Promise<{ [key: string]: Json.View }>;",
+    ] {
+        assert!(client.contains(line), "{line}: {client}");
+    }
+}
+
+/// Such as a desktop app, whose window calls it.
+/// By its last name alone it would be the wrong one.
+#[test]
+fn a_type_of_a_crate_that_is_not_read_is_not_taken_for_another() {
+    let source = r#"
+        mod own { #[derive(serde::Serialize, rexc::Json)] pub struct View { pub on: bool } }
+        use rexc as other;
+        pub struct Desk;
+        #[rexc::commands]
+        impl Desk { fn view(&self) -> crate::other::View {} }
+    "#;
+    let without = generate(source).map(|_| ()).unwrap_err();
+    assert!(without.contains("REXC0221") && without.contains("no JSON for `crate :: other :: View`"), "{without}");
+}
+
+#[test]
+fn a_crate_that_is_only_a_program_has_commands() {
+    let source = include_str!("fixtures/commands.rs");
+    let client = |file| {
+        let (_crate, typescript) = generate_from(file, source).unwrap();
+        std::fs::read_to_string(typescript.join("commands.gen.ts")).unwrap()
+    };
+    assert_eq!(client("main.rs"), client("lib.rs"));
 }
 
 #[test]

@@ -53,6 +53,7 @@ pub(crate) fn commands(args: TokenStream, item: TokenStream) -> TokenStream {
         let added = quote! {
             impl #ty {
                 /// The commands, by the names TypeScript has for them.
+                #[allow(dead_code)]
                 pub const COMMANDS: &'static [&'static str] = &[#(#names),*];
 
                 /// Runs `command` with `arguments`, an object that has each by its name: its answer, or what the
