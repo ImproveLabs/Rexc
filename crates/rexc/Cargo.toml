@@ -14,6 +14,8 @@ node = ["js", "dep:napi-sys"]
 # The host for a page in a web view (WKWebView): Rust modules answer its calls as JSON text, with no JavaScript engine in
 # reach of Rust.
 values = ["js", "dep:base64", "dep:serde", "dep:serde_json"]
+# `#[rexc::commands]`: functions that a TypeScript client calls with JSON.
+commands = ["dep:serde", "dep:serde_json"]
 # The Android (JNI) backend on an Apple host: for tests that run the Kotlin modules on a desktop JVM.
 jvm = ["rexc-macros/jvm"]
 # Mocks of the Swift modules (Apple backend): the generated API calls a Rust `<Module>Mock` instead of the module and
@@ -38,5 +40,6 @@ wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4.50"
 
 [dev-dependencies]
+serde_json = "1"
 proptest = { version = "1", default-features = false, features = ["std"] }
 rexc-decl = { path = "../rexc-decl" }

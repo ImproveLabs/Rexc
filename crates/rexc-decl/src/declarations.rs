@@ -23,6 +23,8 @@ pub struct Declarations {
     pub json_types: Vec<crate::JsonDecl>,
     /// Every `type` item, for the types that name one.
     pub aliases: Vec<crate::AliasDecl>,
+    /// The impls with `#[rexc::commands]`.
+    pub commands: Vec<crate::CommandsDecl>,
     pub record_fields: BTreeMap<String, Vec<syn::Field>>,
     pub union_fields: BTreeMap<String, Vec<syn::Field>>,
     pub rust_objects: Vec<RustModuleDecl>,
@@ -61,6 +63,7 @@ impl Declarations {
         self.layouts.extend(other.layouts);
         self.json_types.extend(other.json_types);
         self.aliases.extend(other.aliases);
+        self.commands.extend(other.commands);
         self.record_fields.extend(other.record_fields);
         self.union_fields.extend(other.union_fields);
         self.rust_objects.extend(other.rust_objects);

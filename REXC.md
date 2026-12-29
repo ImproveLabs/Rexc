@@ -443,6 +443,40 @@ of getting there (the source is parsed, not compiled). The derive expands to not
 - A type can derive `rexc::Record`, `rexc::Enum` or `rexc::Union` as well: `types.gen.ts` has the value that crosses in
   calls, and `json.gen.ts` the JSON.
 
+#### Commands
+
+An app whose TypeScript runs apart from its Rust, such as a page in a desktop window or one on the other side of a socket,
+sends messages. `#[rexc::commands]` on an impl (the `commands` feature of `rexc`) makes its functions the messages, with JSON
+arguments and results:
+
+```rust
+struct Files { window: Window }
+
+#[rexc::commands]
+impl Files {
+    /// The names in a folder.
+    async fn names(&self, folder: String) -> Result<Vec<String>, String> { ... }
+}
+```
+
+The generator writes `commands.gen.ts`, from the source like every file: an interface `Files`, and `createFiles(call)`, which
+makes one of a function that carries a command's name and arguments. The macro writes the other end,
+`Files::call(&self, command, arguments)`, and the names as `Files::COMMANDS`. What is between them is the app's: it hands
+`call` the two parts of a message, and sends the answer back. In Tauri that is one command that spawns the call, and
+`createFiles((command, args) => invoke("files", { command, args }))`.
+
+- **The receiver is the context.** A command takes `&self`, and the app makes one for each message or keeps one, so what a
+  command needs from Rust (the window that calls) never shows in TypeScript.
+- **Types are JSON types**, as above: arguments have the type that Rust accepts (`RexcInputs`) and results the one that it
+  writes. A function that returns nothing gives `Promise<void>`. An argument that is an `Option` may be left out of a message.
+- **A `Result` rejects.** Its error, as JSON, is what the promise is rejected with. A command that does not exist and an
+  argument that serde refuses reject with a sentence that names them.
+- Names are in camel case, or what `#[rexc(name = "...")]` says. Every function of the impl is a command: others go in
+  another impl. Parameters are owned, and there are no type parameters (`REXC0222`).
+
+The shape of it is TauRPC's (an impl, a proxy with its types), without its two ties: nothing is compiled to write the client,
+and nothing in it is Tauri's. For Kotlin and Swift, or a JavaScript engine in the same process, use a module (5.1).
+
 #### Constants
 
 A public Rust constant can also be read from generated source. List the languages that need the value.
@@ -1072,6 +1106,7 @@ error[REXC0203]: `Counter::greet`: a parameter takes `String` borrowed
 | `REXC0219` | generator | a Rust object has unsupported ownership or placement, or a listener appears outside a direct parameter |
 | `REXC0220` | macro | a `rexc::SharedRef` inside another type, or in an async closure |
 | `REXC0221` | generator | the source of a type with `rexc::Json` does not tell its JSON: a function or a hand-written impl decides it, or a type is unknown |
+| `REXC0222` | macro | the functions of an impl with `#[rexc::commands]` take `&self` and then owned values that JSON can carry, and have no type parameters. |
 | `REXC0301` | generator | a shared output name, or a type reference with more than one candidate crate |
 | `REXC0302` | macro | two members that would share a generated name |
 | `REXC0303` | macro, generator | a reserved name or a hard keyword of an implementing language |

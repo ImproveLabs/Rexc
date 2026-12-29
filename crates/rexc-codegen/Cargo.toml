@@ -27,5 +27,5 @@ libc = "0.2"
 
 [dev-dependencies]
 # What `tests/json.rs` checks the TypeScript against.
-rexc = { path = "../rexc" }
+rexc = { path = "../rexc", features = ["commands"] }
 serde = { version = "1", features = ["derive"] }

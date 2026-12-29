@@ -1,7 +1,8 @@
 //! The TypeScript of what serde makes of a crate's types (REXC.md, "JSON types"): `json.gen.ts`, for the types with
-//! `#[derive(rexc::Json)]`. The types are read from source, as every declaration is, and `serde_derive_internals`,
+//! `#[derive(rexc::Json)]`, and `commands.gen.ts`, the client of its `#[rexc::commands]`. The types are read from source, as every declaration is, and `serde_derive_internals`,
 //! the parser of serde's own derives, says what their attributes mean.
 
+mod commands;
 mod fields;
 mod names;
 mod typescript;
@@ -39,18 +40,19 @@ pub(crate) struct Reader<'a> {
     pending: Vec<(&'a Project, &'a JsonDecl)>,
 }
 
-/// The text of the crate's `json.gen.ts`: its types with `rexc::Json` and those of its dependencies that they name.
-/// `None` for a crate with none.
-pub(crate) fn file<'a>(
+/// The crate's `json.gen.ts` and `commands.gen.ts`, by the name in them: its types with `rexc::Json` and those of its
+/// dependencies that these or its commands name, and the client of the commands. A crate with neither has no files.
+pub(crate) fn files<'a>(
     project: &'a Project,
     projects: &'a BTreeMap<&'a Path, &'a Project>,
     header: &str,
-) -> Result<Option<String>, String> {
-    if project.declarations.json_types.is_empty() {
-        return Ok(None);
+) -> Result<Vec<(&'static str, String)>, String> {
+    if project.declarations.json_types.is_empty() && project.declarations.commands.is_empty() {
+        return Ok(Vec::new());
     }
     let pending = project.declarations.json_types.iter().rev().map(|decl| (project, decl)).collect();
     let mut reader = Reader { projects, pending };
+    let clients = commands::read(project, &mut reader)?;
     let mut types: BTreeMap<String, Described> = BTreeMap::new();
     while let Some((owner, decl)) = reader.pending.pop() {
         let name = decl.item.ident.to_string();
@@ -69,10 +71,15 @@ pub(crate) fn file<'a>(
         let described = reader.describe(owner, decl).map_err(|error| error.within(name.clone()).in_file(&decl.file))?;
         types.insert(name, described);
     }
-    write(&types, header).map(Some)
+    write(&types, &clients, header, &project.typescript_file)
 }
 
-fn write(types: &BTreeMap<String, Described>, header: &str) -> Result<String, String> {
+fn write(
+    types: &BTreeMap<String, Described>,
+    clients: &[commands::Client],
+    header: &str,
+    template: &str,
+) -> Result<Vec<(&'static str, String)>, String> {
     // The types that accept something else than they write, themselves or through one they name.
     let mut inputs: BTreeSet<String> = types
         .iter()
@@ -97,7 +104,7 @@ fn write(types: &BTreeMap<String, Described>, header: &str) -> Result<String, St
     let every = || types.values().flat_map(|ty| ty.out.iter().chain(&ty.input));
     let mut partial = false;
     every().for_each(|ty| ty.each(&mut |part| partial |= matches!(part, Ts::Partial(_))));
-    let any = every().any(|ty| ty.mentions(JSON_VALUE));
+    let any = every().chain(clients.iter().flat_map(commands::Client::types)).any(|ty| ty.mentions(JSON_VALUE));
     for (used, name) in [(any, JSON_VALUE), (partial, "Partial")] {
         if used && types.contains_key(name) {
             return Err(coded(
@@ -114,8 +121,10 @@ fn write(types: &BTreeMap<String, Described>, header: &str) -> Result<String, St
     if any {
         out.push_str(&format!("\n/** Any JSON. */\n{JSON_VALUE_TYPE}\n"));
     }
-    let (written, accepted) =
-        (Printer { inputs: &none, namespace: &namespace }, Printer { inputs: &inputs, namespace: &namespace });
+    let (written, accepted) = (
+        Printer { inputs: &none, namespace: &namespace, from: "" },
+        Printer { inputs: &inputs, namespace: &namespace, from: "" },
+    );
     let docs = |ty: &Described| rexc_decl::doc_text(&ty.decl.item.attrs);
     for (name, ty) in types {
         out.push('\n');
@@ -142,7 +151,18 @@ fn write(types: &BTreeMap<String, Described>, header: &str) -> Result<String, St
         }
         out.push_str("}\n");
     }
-    Ok(out)
+    let mut files = Vec::new();
+    let has_types = any || !types.is_empty();
+    if has_types {
+        files.push(("json", out));
+    }
+    if !clients.is_empty() {
+        let import = has_types.then(|| crate::typescript::file_names::import(template, "json"));
+        let written = Printer { inputs: &none, namespace: &namespace, from: "Json." };
+        let accepted = Printer { inputs: &inputs, namespace: &namespace, from: "Json." };
+        files.push(("commands", commands::file(clients, header, import.as_deref(), &written, &accepted)));
+    }
+    Ok(files)
 }
 
 impl<'a> Reader<'a> {

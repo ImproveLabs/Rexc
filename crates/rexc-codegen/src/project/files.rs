@@ -354,13 +354,13 @@ pub fn files(project: &Project) -> Result<BTreeMap<String, String>, String> {
             ));
         }
     }
-    if let Some(text) = crate::json::file(project, &projects, &header)? {
-        let path = format!("typescript/{}", crate::typescript::file_names::file(&project.typescript_file, "json"));
+    for (name, text) in crate::json::files(project, &projects, &header)? {
+        let path = format!("typescript/{}", crate::typescript::file_names::file(&project.typescript_file, name));
         if out.insert(path.clone(), text).is_some() {
             return Err(coded(
                 rexc_decl::codes::OUTPUT_COLLISION,
                 &path,
-                "JSON types and another declaration would share this output filename",
+                "JSON types or commands and another declaration would share this output filename",
                 "rename the declaration that shares the filename",
             ));
         }

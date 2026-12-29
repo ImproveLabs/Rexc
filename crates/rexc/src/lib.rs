@@ -31,6 +31,9 @@ mod backend;
 mod backend_macros;
 mod bound;
 mod closure;
+#[cfg(feature = "commands")]
+#[doc(hidden)]
+pub mod commands;
 pub mod codec;
 mod error;
 mod error_codes;
@@ -97,6 +100,25 @@ pub use rexc_macros::Constant;
 /// pub struct Color(pub u32);
 /// ```
 pub use rexc_macros::Json;
+/// The functions of an impl as commands: `rexc-codegen` writes a TypeScript client for them (`commands.gen.ts`), and the impl
+/// gets `COMMANDS` and `call`, for whatever carries the messages between the two.
+///
+/// ```
+/// struct Files { root: String }
+///
+/// #[rexc::commands]
+/// impl Files {
+///     async fn path_of(&self, name: String) -> Result<String, String> {
+///         if name.is_empty() { Err("It has no name.".into()) } else { Ok(format!("{}/{name}", self.root)) }
+///     }
+/// }
+///
+/// let files = Files { root: "/srv".into() };
+/// let answer = rexc::block_on(files.call("pathOf", serde_json::json!({ "name": "a" })));
+/// assert_eq!(answer, Ok(serde_json::json!("/srv/a")));
+/// ```
+#[cfg(feature = "commands")]
+pub use rexc_macros::commands;
 pub use wire::Wire;
 
 #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]

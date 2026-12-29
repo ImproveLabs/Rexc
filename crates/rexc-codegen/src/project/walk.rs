@@ -69,6 +69,10 @@ pub(super) fn walk(
         ty.module.insert_str(0, namespace);
         ty.file = relative.clone();
     }
+    for commands in &mut declarations.commands {
+        commands.module.insert_str(0, namespace);
+        commands.file = relative.clone();
+    }
     for alias in &mut declarations.aliases {
         alias.module.insert_str(0, namespace);
     }

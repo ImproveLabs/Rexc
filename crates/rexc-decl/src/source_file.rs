@@ -245,6 +245,17 @@ fn read_items(
                     out.providers.push(crate::linked::read_provider(item, &args, &imports)?);
                     continue;
                 }
+                if let Some(attr) = conditional_contains(&item.attrs, crate::is_commands_attribute) {
+                    return Err(conditional(attr).within(place()));
+                }
+                // A `cfg` on it or its module does not change what a client calls.
+                if item.attrs.iter().any(|attr| crate::is_commands_attribute(&attr.meta)) {
+                    let mut commands = crate::read_commands(item)?;
+                    commands.module = prefix.to_string();
+                    commands.imports = imports.clone();
+                    out.commands.push(commands);
+                    continue;
+                }
                 if let Some(attr) =
                     conditional_contains(&item.attrs, |meta| is_module_attribute(meta) || has_attribute(meta, "object"))
                 {

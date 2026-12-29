@@ -130,6 +130,8 @@ impl Ts {
 pub(super) struct Printer<'a> {
     pub inputs: &'a BTreeSet<String>,
     pub namespace: &'a str,
+    /// What the declared types are in, with its dot, for a file that imports them.
+    pub from: &'a str,
 }
 
 impl Printer<'_> {
@@ -155,11 +157,17 @@ impl Printer<'_> {
     }
 
     /// `ty`, whose further lines start with `indent`.
-    fn ty(&self, ty: &Ts, indent: &str) -> String {
+    pub fn ty(&self, ty: &Ts, indent: &str) -> String {
         match ty {
+            Ts::Text(text) if text == JSON_VALUE => format!("{}{text}", self.from),
             Ts::Text(text) => text.clone(),
             Ts::Named(name, arguments) => {
-                let name = if self.inputs.contains(name) { format!("{}.{name}", self.namespace) } else { name.clone() };
+                let from = self.from;
+                let name = if self.inputs.contains(name) {
+                    format!("{from}{}.{name}", self.namespace)
+                } else {
+                    format!("{from}{name}")
+                };
                 if arguments.is_empty() {
                     return name;
                 }

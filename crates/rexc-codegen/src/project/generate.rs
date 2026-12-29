@@ -273,6 +273,10 @@ fn changed_declarations(project: &Project, old: &str, new: &str) -> Vec<String> 
         names.extend(declarations.types.iter().map(|t| t.name()).filter(|n| words.contains(n)).map(str::to_string));
         let json = declarations.json_types.iter().map(|ty| ty.item.ident.to_string());
         names.extend(json.filter(|name| words.contains(name.as_str())));
+        for commands in &declarations.commands {
+            let changed = commands.commands.iter().filter(|command| words.contains(command.js_name.as_str()));
+            names.extend(changed.map(|command| format!("{}::{}", commands.name, command.name)));
+        }
         names.extend(
             declarations
                 .constants

@@ -6,6 +6,7 @@
 
 pub mod canonical;
 pub mod codes;
+mod commands;
 mod conditional;
 mod constants;
 mod declarations;
@@ -24,6 +25,7 @@ mod ty;
 mod types;
 
 pub(crate) use conditional::conditional_contains;
+pub use commands::{is_commands_attribute, read_commands, Command, CommandParameter, CommandsDecl};
 pub use conditional::{conditional, conditional_attribute, test_only};
 pub use constants::{
     constant_export, constant_type, option_inner, Constant, ConstantExport, ConstantImports, ConstantLanguage,

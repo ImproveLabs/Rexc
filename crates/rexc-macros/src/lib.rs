@@ -5,6 +5,7 @@
 //! The trait becomes the module's caller API and mock (`module`); the derives write the codec and canonical text of a
 //! type (`derive`).
 
+mod commands;
 mod constant;
 mod derive;
 mod entry;
@@ -72,6 +73,12 @@ pub fn constant_type(input: TokenStream) -> TokenStream {
 #[proc_macro_derive(Json, attributes(rexc, serde))]
 pub fn json(input: TokenStream) -> TokenStream {
     entry::json(input)
+}
+
+/// Commands: the functions of an impl, which a generated TypeScript client calls by name with JSON arguments and results.
+#[proc_macro_attribute]
+pub fn commands(args: TokenStream, item: TokenStream) -> TokenStream {
+    commands::commands(args, item)
 }
 
 /// Declared codes and messages for a Rust module's fallible functions.
