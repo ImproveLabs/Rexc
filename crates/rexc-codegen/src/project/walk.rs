@@ -65,6 +65,13 @@ pub(super) fn walk(
         .into_iter()
         .map(|(module, imports)| (format!("{namespace}{module}"), imports))
         .collect();
+    for ty in &mut declarations.json_types {
+        ty.module.insert_str(0, namespace);
+        ty.file = relative.clone();
+    }
+    for alias in &mut declarations.aliases {
+        alias.module.insert_str(0, namespace);
+    }
     for layout in &mut declarations.layouts {
         layout.module.insert_str(0, namespace);
         layout.file = relative.clone();
@@ -183,7 +190,7 @@ pub(super) fn stripped_source(file: &Path) -> Result<Option<Arc<str>>, String> {
 }
 
 /// Scans `source` lexically to:
-/// 1. Return `None` immediately if the file has no `#` attributes, no `const` items, no `layout!` and no `mod` items.
+/// 1. Return `None` immediately if the file has no `#` attributes, no `const` or `type` items, no `layout!` and no `mod` items.
 /// 2. Otherwise, replace the interior of `fn <ident> ... { ... }` bodies with spaces (preserving all `\n`
 ///    newlines so line/column spans stay identical) so `syn::parse_file` skips parsing function bodies. The same for
 ///    the body of an `impl` with no attribute: it declares nothing to Rexc, which looks at an `impl` for its attributes.
@@ -232,7 +239,7 @@ fn preprocess_rust_source(source: &str) -> Option<String> {
                 }
                 continue;
             }
-            if word == b"mod" || word == b"const" || (word == b"layout" && bytes.get(i) == Some(&b'!')) {
+            if word == b"mod" || word == b"const" || word == b"type" || (word == b"layout" && bytes.get(i) == Some(&b'!')) {
                 has_relevant = true;
             }
             if word == b"fn" && !in_fn_sig {

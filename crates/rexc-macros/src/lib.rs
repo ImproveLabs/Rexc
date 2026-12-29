@@ -67,6 +67,13 @@ pub fn constant_type(input: TokenStream) -> TokenStream {
     }
 }
 
+/// A type whose serde JSON gets a generated TypeScript type. It expands to nothing: `rexc-codegen` reads the source.
+/// `serde` is among its attributes for a type that implements serde's traits by hand.
+#[proc_macro_derive(Json, attributes(rexc, serde))]
+pub fn json(input: TokenStream) -> TokenStream {
+    entry::json(input)
+}
+
 /// Declared codes and messages for a Rust module's fallible functions.
 #[proc_macro_derive(ErrorCodes, attributes(rexc))]
 pub fn error_codes(input: TokenStream) -> TokenStream {

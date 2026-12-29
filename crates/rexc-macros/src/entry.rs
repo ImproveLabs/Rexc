@@ -68,11 +68,8 @@ fn expand(
     Ok(module::expand(&item, &decl))
 }
 
-pub(super) fn derive(input: TokenStream, kind: rexc_decl::Derive) -> TokenStream {
-    let input: syn::DeriveInput = match syn::parse(input) {
-        Ok(input) => input,
-        Err(error) => return error.to_compile_error().into(),
-    };
+/// `REXC0106` for a type that another macro produced.
+fn type_written_out(input: &syn::DeriveInput) -> Result<(), rexc_decl::Diagnostic> {
     let keyword = match &input.data {
         syn::Data::Struct(data) => (data.struct_token.span, "struct"),
         syn::Data::Enum(data) => (data.enum_token.span, "enum"),
@@ -80,7 +77,24 @@ pub(super) fn derive(input: TokenStream, kind: rexc_decl::Derive) -> TokenStream
     };
     let texts =
         [(input.ident.span().source_text(), input.ident.to_string()), (keyword.0.source_text(), keyword.1.into())];
-    if let Err(error) = written_out(&input.ident, texts) {
+    written_out(&input.ident, texts)
+}
+
+pub(super) fn json(input: TokenStream) -> TokenStream {
+    let check = || -> syn::Result<()> {
+        let input: syn::DeriveInput = syn::parse(input)?;
+        type_written_out(&input).and_then(|()| rexc_decl::check_json(&input)).map_err(|error| error.to_syn())?;
+        rexc_decl::json_attribute(&input.attrs).map(|_| ()).map_err(|e| e.within(input.ident.to_string()).to_syn())
+    };
+    check().map_or_else(|error| error.to_compile_error().into(), |()| TokenStream::new())
+}
+
+pub(super) fn derive(input: TokenStream, kind: rexc_decl::Derive) -> TokenStream {
+    let input: syn::DeriveInput = match syn::parse(input) {
+        Ok(input) => input,
+        Err(error) => return error.to_compile_error().into(),
+    };
+    if let Err(error) = type_written_out(&input) {
         return error.to_syn().to_compile_error().into();
     }
     match derive::expand(&input, kind).and_then(|codec| {

@@ -23,7 +23,7 @@ pub fn read_union_tag(input: &DeriveInput) -> Result<UnionTag> {
     let mut tag = None;
     for attr in input.attrs.iter().filter(|attr| attr.path().is_ident("rexc")) {
         let Meta::List(list) = &attr.meta else { return Err(tag_error(attr.span()).within(&owner)) };
-        for arg in read_args(list.tokens.clone())? {
+        for arg in read_args(list.tokens.clone())?.into_iter().filter(|arg| arg.name != "json") {
             match (arg.name.as_str(), arg.value.filter(|s| !s.is_empty()), &tag) {
                 ("tag", Some(name), None) => tag = Some((name, arg.span)),
                 _ => return Err(tag_error(arg.span).within(&owner)),

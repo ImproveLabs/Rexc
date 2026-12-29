@@ -19,6 +19,10 @@ pub struct Declarations {
     pub constant_imports: BTreeMap<String, crate::ConstantImports>,
     /// The structs of `rexc_buffer::layout!`, with or without a generated view.
     pub layouts: Vec<crate::LayoutDecl>,
+    /// The types with `#[derive(rexc::Json)]`.
+    pub json_types: Vec<crate::JsonDecl>,
+    /// Every `type` item, for the types that name one.
+    pub aliases: Vec<crate::AliasDecl>,
     pub record_fields: BTreeMap<String, Vec<syn::Field>>,
     pub union_fields: BTreeMap<String, Vec<syn::Field>>,
     pub rust_objects: Vec<RustModuleDecl>,
@@ -55,6 +59,8 @@ impl Declarations {
         self.constant_types.extend(other.constant_types);
         self.constant_imports.extend(other.constant_imports);
         self.layouts.extend(other.layouts);
+        self.json_types.extend(other.json_types);
+        self.aliases.extend(other.aliases);
         self.record_fields.extend(other.record_fields);
         self.union_fields.extend(other.union_fields);
         self.rust_objects.extend(other.rust_objects);

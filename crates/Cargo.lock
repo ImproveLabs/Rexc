@@ -402,8 +402,11 @@ dependencies = [
  "libc",
  "proc-macro2",
  "rayon",
+ "rexc",
  "rexc-buffer",
  "rexc-decl",
+ "serde",
+ "serde_derive_internals",
  "serde_json",
  "syn",
 ]
@@ -472,6 +475,17 @@ name = "serde_derive"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+]
+
+[[package]]
+name = "serde_derive_internals"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f852137cce035d6a4df67ccce505ff6b3e9fd3a10e3e52b24dc71e650bb1a9bd"
 dependencies = [
  "proc-macro2",
  "quote",

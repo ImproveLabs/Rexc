@@ -1,5 +1,5 @@
 //! Leaves out the items that declare nothing to Rexc before `syn` parses a file, which is most of what it would parse.
-//! [`rexc_decl::read_source()`] reads `mod`, `use`, `const` and `layout!` items, and others for their attributes alone.
+//! [`rexc_decl::read_source()`] reads `mod`, `use`, `const`, `type` and `layout!` items, and others for their attributes alone.
 
 use super::walk::{is_ident_continue, is_ident_start, skip_non_code};
 
@@ -35,7 +35,7 @@ const PLAIN: &[&str] = &[
 const DERIVES: &[&str] =
     &["Clone", "Copy", "Debug", "Default", "Deserialize", "Eq", "Hash", "Ord", "PartialEq", "PartialOrd", "Serialize"];
 
-/// Blanks each function, type, trait, `impl`, `static` and `macro_rules!` of `code`, and keeps every line where it is. One
+/// Blanks each function, struct, enum, trait, `impl`, `static` and `macro_rules!` of `code`, and keeps every line where it is. One
 /// with an attribute that this does not know is kept, and so is all that follows an item it cannot follow.
 pub(super) fn blank_undeclared(code: &mut [u8]) {
     let mut at = 0;
@@ -112,8 +112,8 @@ fn next_item(code: &[u8], from: usize) -> Option<Item> {
             b"const" if matches!(word_at(code, i), Some((b"fn" | b"unsafe" | b"async" | b"extern", _))) => {
                 constant = true;
             }
-            b"const" | b"use" | b"crate" if !constant => return item(past_semicolon(code, i)?, false),
-            b"static" | b"type" => return item(past_semicolon(code, i)?, plain),
+            b"const" | b"use" | b"crate" | b"type" if !constant => return item(past_semicolon(code, i)?, false),
+            b"static" => return item(past_semicolon(code, i)?, plain),
             b"fn" | b"struct" | b"enum" | b"trait" | b"impl" => return item(past_header(code, i)?, plain),
             b"mod" => {
                 let end = past_space(code, word_at(code, i)?.1);
@@ -253,7 +253,7 @@ mod tests {
         let source = "//! The file.\n#![allow(dead_code)]\nuse a::B;\n/// Docs.\n#[derive(Debug, Clone, serde::Serialize)]\npub struct S<T: Fn() -> u8> { a: T }\nstruct U(u8);\nstruct V;\npub(crate) const fn f(a: [u8; { 1 }]) -> u8 { 1 }\npub unsafe extern \"C\" fn g() {}\nimpl<const N: usize> T<{ N + 1 }> for U where U: Sized {}\nstatic X: S = S { a: 1 };\ntype Y = Vec<u8>;\nmacro_rules! m { () => { ; } }\npub const K: S = S { a: 1 };\nmod inside { trait No { fn a(&self); } const IN: u8 = 1; }\nmod file;";
         assert_eq!(
             left(source),
-            "//! The file. #![allow(dead_code)] use a::B; pub const K: S = S { a: 1 }; mod inside { const IN: u8 = 1; } mod file;"
+            "//! The file. #![allow(dead_code)] use a::B; type Y = Vec<u8>; pub const K: S = S { a: 1 }; mod inside { const IN: u8 = 1; } mod file;"
         );
     }
 

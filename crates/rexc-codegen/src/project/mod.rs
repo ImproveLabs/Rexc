@@ -11,7 +11,7 @@ mod javascript_unions;
 mod lifetimes;
 mod read;
 mod rust_exports;
-mod types;
+pub(crate) mod types;
 mod undeclared;
 mod walk;
 

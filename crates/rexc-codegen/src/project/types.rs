@@ -25,7 +25,7 @@ pub(super) fn names(ty: &TypeRef, out: &mut Vec<String>) {
     }
 }
 
-pub(super) fn projects_in_scope(project: &Project) -> Result<BTreeMap<&Path, &Project>, String> {
+pub(crate) fn projects_in_scope(project: &Project) -> Result<BTreeMap<&Path, &Project>, String> {
     fn add<'a>(project: &'a Project, projects: &mut BTreeMap<&'a Path, &'a Project>) -> Result<(), String> {
         if projects.insert(&project.root, project).is_some() {
             return Ok(());

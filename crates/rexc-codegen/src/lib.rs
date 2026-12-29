@@ -6,6 +6,7 @@
 mod constants;
 mod error;
 mod error_types;
+mod json;
 mod layouts;
 pub mod native_files;
 pub mod project;

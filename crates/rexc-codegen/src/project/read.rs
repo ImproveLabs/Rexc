@@ -142,6 +142,7 @@ impl Project {
             || !self.declarations.services.is_empty()
             || !self.declarations.providers.is_empty()
             || !self.declarations.starts.is_empty()
+            || !self.declarations.json_types.is_empty()
             || self.declarations.constants.iter().any(|c| !c.export.languages.is_empty())
             || self.declarations.layouts.iter().any(|layout| !layout.languages.is_empty())
     }

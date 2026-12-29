@@ -13,6 +13,8 @@ serde_json = "1"
 # Reads a crate's source files, to find its declarations.
 syn = { version = "3", features = ["full", "visit-mut"] }
 proc-macro2 = "1"
+# Serde's own reading of `#[serde(...)]`, for the types with `rexc::Json`.
+serde_derive_internals = "0.30"
 # Reads and renders the crates of one run in parallel.
 rayon = "1"
 # Writes the views of `rexc_buffer::layout!`.
@@ -22,3 +24,8 @@ rexc-decl = { version = "0.22.1", path = "../rexc-decl", features = ["codegen"] 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Raises the thread's priority (`REXC_CODEGEN_INTERACTIVE`).
 libc = "0.2"
+
+[dev-dependencies]
+# What `tests/json.rs` checks the TypeScript against.
+rexc = { path = "../rexc" }
+serde = { version = "1", features = ["derive"] }

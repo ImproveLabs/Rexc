@@ -88,6 +88,15 @@ pub use rexc_macros::constant;
 /// pub const CONTROLS: &[Control] = &[Control::Toggle { default: true }, Control::Choice { values: &["a", "b"] }];
 /// ```
 pub use rexc_macros::Constant;
+/// Derive beside serde's derives to have `rexc-codegen` write the type's JSON as a TypeScript type (`json.gen.ts`), from the
+/// source and with no compiled crate. It follows the `#[serde(...)]` attributes, and adds nothing to the program.
+///
+/// ```
+/// #[derive(rexc::Json)]
+/// #[rexc(json = "String")] // what the hand-written `Serialize` writes
+/// pub struct Color(pub u32);
+/// ```
+pub use rexc_macros::Json;
 pub use wire::Wire;
 
 #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]

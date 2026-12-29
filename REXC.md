@@ -399,6 +399,49 @@ Every type that crosses implements `rexc::Wire`, either built in or by a derive.
   `rs`, or change the cases. - **Aliases and generics.** A signature names its types directly: a type alias, a generic parameter or a type from a
   crate that is not a Rexc crate is an error at the declaration (`REXC0202`).
 
+#### JSON types
+
+A type that leaves Rust as JSON, over a socket or in a file, has the shape its serde attributes give it, which is not
+that of a value that crosses in a call. `#[derive(rexc::Json)]` has the generator write that shape for TypeScript, from the
+source and with nothing compiled:
+
+```rust
+#[derive(Serialize, Deserialize, rexc::Json)]
+#[serde(rename_all = "camelCase")]
+pub struct Window {
+    pub window_title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<Color>,
+    #[serde(with = "hex")]
+    #[rexc(json = "String")]
+    pub digest: [u8; 32],
+}
+
+#[derive(rexc::Json)]
+#[rexc(json = "String")] // what its hand-written `Serialize` writes
+pub struct Color(u32);
+```
+
+The idea is specta's and ts-rs's (a derive, serde's attributes, a type named in place of another) with typeshare's way
+of getting there (the source is parsed, not compiled). The derive expands to nothing.
+
+- **Serde's own reading.** The generator gets the attributes from `serde_derive_internals`, the parser of serde's
+  derives, so a name, a tag or a default means what it means to serde: `rename`, `rename_all`, `rename_all_fields`,
+  `default`, `skip`, `skip_serializing_if`, `flatten`, `transparent`, `from`, `try_from`, `into`, and all four
+  representations of an enum.
+- **Every type it names** derives `rexc::Json` too, in the crate or in one it depends on by path, or is one that Rexc
+  knows: numbers, `bool`, text, paths, IP addresses, `Option`, `Result`, `Box`, `Rc`, `Arc`, `Cow`, lists, sets, maps, tuples, arrays and
+  `serde_json`'s `Value` and `Map`. `type` aliases without parameters are followed. Types may have type parameters.
+- **`#[rexc(json = "Type")]`**, on a field, a variant or a whole type, names the Rust type whose JSON it has. It is
+  needed where code decides (`with`, `serialize_with`, `deserialize_with`, a hand-written `Serialize`) and for types of
+  other crates (`uuid::Uuid`). `#[rexc(json)]` on a type whose serde traits are written by hand says that they do what
+  its fields and `#[serde(...)]` attributes say.
+- **Nothing is guessed.** What the source does not tell is an error at the declaration (`REXC0221`), and so is a `cfg`
+  on a field or an attribute that would change the JSON (`REXC0105`). A type with `rexc::Json` written by a macro is not seen, like
+  every declaration (section 7).
+- A type can derive `rexc::Record`, `rexc::Enum` or `rexc::Union` as well: `types.gen.ts` has the value that crosses in
+  calls, and `json.gen.ts` the JSON.
+
 #### Constants
 
 A public Rust constant can also be read from generated source. List the languages that need the value.
@@ -758,6 +801,12 @@ Everything Rexc writes for other languages lives in one folder per crate, commit
   camel-cased case names; a union the union of its cases as JavaScript passes them (a case with no value is its
   camel-cased name, a case of one value is that value, a case of several an object of them). Dictionaries inside a
   union case use a TypeScript index signature, which allows a value to refer back to the union.
+- `json.gen.ts` has the JSON of every type with `rexc::Json` (section 5.4), and of those of other crates that they
+  name. `Window` is what Rust writes, or what it accepts for a type that only derives `Deserialize`. Where a type
+  accepts something else than it writes (a `default` may be left out, an `Option` may be `null`), `RexcInputs.Window` is
+  what it accepts; a type that is not in `RexcInputs` accepts what it writes. Every number is a `number`, as `JSON.parse` gives it:
+  integers past 2^53 lose precision there. A float that is not finite is written as `null` by `serde_json`, which the
+  type does not say. `alias` is not shown.
 - `rs` modules, members and events are left out, and so is a union JavaScript cannot tell the cases of apart
   (section 5.4) and every type that reaches one: only Rust passes them. `i64` is `number` (Expo passes a `Long` as a
   double; values past 2^53 lose precision, which the TSDoc of such a member or field says); `u64` is `bigint`.
@@ -923,7 +972,7 @@ rexc-codegen explain  REXC0210                                                  
 - **Finding declarations.** The generator asks `cargo metadata` for the package's library target and walks its
   module tree from the root file, following Rust's path rules for inline modules, module files and `#[path]`. It skips `#[cfg(test)]` modules and collects every
   `#[rexc::module]` trait and impl, every `#[rexc::object]` impl and `#[rexc::listener]`, every type with a Rexc derive
-  (`ErrorCodes` included), every constant, service, provider and start hook, and every buffer layout. It reads
+  (`ErrorCodes` and `Json` included), every constant, service, provider and start hook, and every buffer layout. It reads
   source text with `syn`; it does not compile the crate, so it works on a crate that does not build yet. Flatcap's
   packages, the modules of one generated crate, are read as a crate each, with their `package.json` for a manifest
   (docs/AUTOLINKING.md, "Flatcap packages").
@@ -1021,6 +1070,7 @@ error[REXC0203]: `Counter::greet`: a parameter takes `String` borrowed
 | `REXC0218` | generator | a constant cannot be exported exactly to a requested language |
 | `REXC0219` | generator | a Rust object has unsupported ownership or placement, or a listener appears outside a direct parameter |
 | `REXC0220` | macro | a `rexc::SharedRef` inside another type, or in an async closure |
+| `REXC0221` | generator | the source of a type with `rexc::Json` does not tell its JSON: a function or a hand-written impl decides it, or a type is unknown |
 | `REXC0301` | generator | a shared output name, or a type reference with more than one candidate crate |
 | `REXC0302` | macro | two members that would share a generated name |
 | `REXC0303` | macro, generator | a reserved name or a hard keyword of an implementing language |

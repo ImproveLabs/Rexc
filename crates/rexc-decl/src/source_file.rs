@@ -87,6 +87,15 @@ fn read_items(
     let imports = type_imports(items);
     let constant_imports = crate::constants::constant_imports(items);
     for input in items.iter().filter_map(type_input) {
+        if !crate::test_only(&input.attrs) && crate::is_json(&input.attrs).map_err(|e| e.within(input.ident.to_string()))? {
+            crate::check_json(&input)?;
+            out.json_types.push(crate::JsonDecl {
+                item: input.clone(),
+                module: prefix.to_string(),
+                file: String::new(),
+                imports: imports.clone(),
+            });
+        }
         let gate = parent.or_else(|| input.attrs.iter().find(|attr| attr.path().is_ident("cfg")));
         if let Some(gate) = gate.filter(|_| {
             derived(&input.attrs).is_some()
@@ -279,6 +288,10 @@ fn read_items(
                 {
                     out.starts.push(crate::linked::read_start(item, &args)?);
                 }
+            }
+            syn::Item::Type(item) => {
+                let (item, module, imports) = (item.clone(), prefix.to_string(), imports.clone());
+                out.aliases.push(crate::AliasDecl { item, module, imports });
             }
             syn::Item::Macro(item) => {
                 out.layouts.extend(crate::layouts::read_layouts(item, &constant_imports.names, parent, prefix)?);

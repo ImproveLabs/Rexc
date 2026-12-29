@@ -321,7 +321,7 @@ fn field_type(ty: &Shape, input: bool, in_union: bool) -> (&'static str, String)
     }
 }
 
-fn property(name: &str) -> String {
+pub(crate) fn property(name: &str) -> String {
     if !name.is_empty()
         && name
             .chars()
@@ -334,6 +334,6 @@ fn property(name: &str) -> String {
     }
 }
 
-fn literal(text: &str) -> String {
+pub(crate) fn literal(text: &str) -> String {
     serde_json::to_string(text).expect("a string serializes")
 }

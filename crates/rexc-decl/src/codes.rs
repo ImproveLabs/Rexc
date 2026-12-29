@@ -19,6 +19,7 @@ pub const UNION_TAG: &str = "REXC0212";
 pub const TAGGED_CASE: &str = "REXC0213";
 pub const ERROR_CODES: &str = "REXC0214";
 pub const UNION_JS_SHAPES: &str = "REXC0215";
+pub const JSON_SHAPE: &str = "REXC0221";
 
 pub const NO_FORM: &str = "REXC0201";
 pub const UNKNOWN_TYPE: &str = "REXC0202";
@@ -105,6 +106,7 @@ pub const ALL: &[(&str, &str)] = &[
     (TAGGED_CASE, "A tagged union case has named fields or carries one record, and cannot reuse the tag as a field name."),
     (ERROR_CODES, "A declared error enum uses unit or named-field variants with distinct, non-empty `#[rexc(code = \"…\")]` values."),
     (UNION_JS_SHAPES, "One union reaches JavaScript through both a Rust implementation and a platform implementation. Give each shape a separate union or keep the platform member Rust-only."),
+    (JSON_SHAPE, "Rexc can't tell the JSON of a type with `rexc::Json` from its source: name the type whose JSON it has with `#[rexc(json = \"...\")]`."),
     (NO_FORM, "The type has no Kotlin, Swift and JavaScript form."),
     (UNKNOWN_TYPE, "A named type that no Rexc derive declares in the crate or a Rexc crate it depends on."),
     (BORROWING, "Parameters borrow (`&str`, `&[T]`, `&Record`); results and nested types are owned; never `&mut`."),
