@@ -4,7 +4,7 @@
  */
 import { openSession } from "./session.ts";
 
-export { type KotlinError, type KotlinTests, openKotlin } from "./kotlin.ts";
+export { type KotlinError, type KotlinTests, openKotlin, type SharedKotlin, shareKotlin } from "./kotlin.ts";
 
 /** Has the program run a command, and rejects with what it answers as an error. */
 export type RexcCall = (command: string, args: { [name: string]: unknown }) => Promise<unknown>;

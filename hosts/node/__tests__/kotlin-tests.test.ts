@@ -24,7 +24,8 @@ async function gradle(...args: string[]) {
 }
 
 beforeAll(async () => {
-  const { code, output } = await gradle("jar", "rexcTestingPrepare", "rexcTestingCheck");
+  // `test` finds none, and must not take what serves the calls for one.
+  const { code, output } = await gradle("jar", "test", "rexcTestingPrepare", "rexcTestingCheck");
   if (code !== 0) throw new Error(output);
 }, buildTimeout);
 

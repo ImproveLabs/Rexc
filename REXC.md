@@ -1277,7 +1277,8 @@ the project's.
 #### Kotlin
 
 `@RexcTest` opens an internal declaration, where it is or in a helper of the test source set. The Gradle plugin
-`dev.improve.rexc.testing` (`packages/dev/improve/rexc/android/testing`; for now for `org.jetbrains.kotlin.jvm` projects only) does the rest:
+`dev.improve.rexc.testing` (`packages/dev/improve/rexc/android/testing`) does the rest, in projects with `org.jetbrains.kotlin.jvm`,
+`com.android.library` or `com.android.application` (made with Android Gradle Plugin 9.2.1, with its own Kotlin or with Kotlin's plugin):
 
 ```kotlin
 @RexcTest
@@ -1302,7 +1303,7 @@ test("a till counts", async () => {
 | --- | --- |
 | `rexcTestingTypes` | Writes the client of each Kotlin file beside it (`rexcTesting { typescriptFile }` names it), to be committed: TypeScript is checked without Gradle. |
 | `rexcTestingCheck` | Fails if a client is missing, differs or has no Kotlin any more. Part of `check`. |
-| `rexcTestingPrepare` | Compiles the tests and writes `launch.json`, which says how to start them. |
+| `rexcTestingPrepare` | Compiles the unit tests and writes `launch.json`, which says how to start them. |
 
 - **Marks.** A function or property of a file or an `object`; an `object` with all that it declares; a class, whose objects stay
   in Kotlin while the test holds a handle. A marked class opens its primary constructor and all that it declares and that isn't
@@ -1322,16 +1323,46 @@ test("a till counts", async () => {
   `main`'s marks only while it compiles `main`, whose output would then have to carry them, and a plugin would also be tied to the
   project's compiler.
 
-Each Kotlin file with marks gets a class `<File>RexcTests` with a `main`. `serve(commands, requests, answers)` of the runtime has the
-protocol, and knows neither process nor socket; `serveJvm` adds those of a desktop. Two other starts are designed and not built. Both
-first need the plugin to read an Android variant: its sources, its compile classpath with `android.jar`, and its test compilations.
+A test's process starts as the project's own unit tests do: `launch.json` has the class path, JVM arguments, system properties and
+environment of their Gradle task (`test`, `testDebugUnitTest`), and `rexcTesting { jvmArguments }` adds more.
 
-- **Robolectric**: generate a test class per file, `@RunWith(RobolectricTestRunner::class)`, whose one `@Test` calls `serveJvm(<File>RexcTests())`, and
-  have `launch.json` start JUnit's `JUnitCore` with it. Calls then run on Robolectric's main thread, in its sandbox. A suspend function that needs
-  that thread has to have its looper run while it is waited for (`await` in `Serve.kt`).
-- **A device**: generate the same into `androidTest`, whose one test calls `serve` with the streams of a `LocalSocket`, named by an
-  instrumentation argument. `openKotlin` gets a second kind of `launch`, which starts `adb shell am instrument` after `adb reverse localabstract:…` to
-  its own socket, and stops the app's process at the end. Work for the main thread goes through `runOnMainSync`.
+**Android modules.** `rexcTesting { variant }` is `debug` unless it is set. The generator reads the variant's source folders and
+generated sources, and those of its unit tests, into which what serves the calls is compiled. The TypeScript is the same for each
+variant, except that a file which only some variants have gets its client from those. Without Robolectric, Android's classes do what
+`testOptions.unitTests` says: throw, or return defaults with `isReturnDefaultValues`.
+
+**Robolectric.** `@RexcTest(robolectric = true)` on one declaration has its whole file run under the Robolectric that the project has as a
+`testImplementation`. It is the mark's and not the project's choice, since only a helper for a view needs it, and the other files
+of a module start 15 times faster without it.
+
+- Calls run on the main thread. What they post to it runs before the next call, and while a suspend function is waited for. A delayed
+  task runs only in such a wait, during which Robolectric's clock goes on with the real one. A task that throws ends the process.
+- `robolectric.properties` in the test resources sets SDK, qualifiers, graphics and the rest, also for one package.
+- Robolectric downloads Android's classes when a test first needs them, into `~/.m2` or the unit tests' system property `maven.repo.local`.
+  That can take longer than a test may: open a client once in `beforeAll`, with a long timeout.
+- One `openKotlin` takes about 1.7 seconds. 0.45 of them are SQLite's native library, which `sqliteMode=LEGACY` in `robolectric.properties`
+  leaves out, and the rest is mostly Android's classes. The tests of a file can share that:
+
+```ts
+const pictures = shareKotlin(createPictures, { launch, serves: servesPictures });
+afterAll(() => pictures.close());
+
+test("a picture is laid out", async () => {
+  await using client = await pictures.open(); // 8 ms after the first
+});
+```
+
+  Each `open` has handles, an application and a main looper of its own, as each test of JUnit has. What Kotlin keeps in an `object` or a
+  file stays from the test before, as do threads, so this is never the default. A crash fails its test, and the next `open` starts again.
+
+**A device** can't be used yet. Each Kotlin file with marks gets a class `<File>RexcTests`, and `serve(commands, requests, answers, loop)` of the
+runtime has the protocol and knows neither process nor socket. Missing are:
+
+- compiling the same classes into `androidTest`, with one instrumented test that picks one by an argument and calls `serve` with the streams of
+  a `LocalSocket`, and with a `loop` or `runOnMainSync` for the main thread;
+- a `launch.json` for it, with the APKs to install and the instrumentation to start;
+- in `openKotlin`, `adb reverse` from an abstract socket to the test's, `am instrument`, the log as the output of a crash, and
+  the end of the app's process with the test.
 
 ## 12. Platform differences kept visible
 

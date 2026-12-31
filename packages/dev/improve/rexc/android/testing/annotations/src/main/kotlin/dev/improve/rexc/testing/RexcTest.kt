@@ -8,7 +8,9 @@ package dev.improve.rexc.testing
  * - On an `object`: all that it declares and that isn't private.
  * - On another class: its objects stay in Kotlin, and the test holds a handle. All that it declares and that isn't private is
  *   opened, with its primary constructor; if members or a constructor have the mark too, those alone are.
+ *
+ * With `robolectric` on one declaration, all of its file is called on the main thread of Robolectric, which starts slower.
  */
 @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY, AnnotationTarget.CONSTRUCTOR)
 @Retention(AnnotationRetention.SOURCE)
-public annotation class RexcTest
+public annotation class RexcTest(val robolectric: Boolean = false)
