@@ -14,6 +14,7 @@ The Gradle build is the repository's root (`settings.gradle.kts`): `./gradlew` t
 | `gradle-plugin/` | `src/`: the `expoModulesTypegen` task | added to `:gradle-plugin` |
 | `rexc-test/`, `rexc-test-extra/` | the JVM tests of Rexc on Android, and a module in a project of its own for the auto-registration test | Gradle projects `:rexc-test`, `:rexc-test-extra` |
 | `rexc-android-extra/`, `rexc-device/` | a library with an `android.*` module, and the instrumentation test app | Gradle projects `:rexc-android-extra`, `:rexc-device` |
+| `testing/` | `@RexcTest`, which opens internal Kotlin to tests in TypeScript (REXC.md, "Tests in TypeScript"): the annotation, the runtime of the test compilation, the generator (KSP) and the Gradle plugin | a Gradle build of its own, which needs nothing of `repos.gen/` |
 | `rexc-expo-app/` | scripts that build an Expo app on Rexc's Maven repository and run its tests on a device | `create-app.sh` (not part of the Gradle build or the workspace) |
 
 ```sh

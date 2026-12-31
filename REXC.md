@@ -1274,6 +1274,65 @@ the project's.
 - Two files of tests may each have a type of one name: a client has only the types that its own commands reach.
 - What carries the calls is the test runner's, as for other commands.
 
+#### Kotlin
+
+`@RexcTest` opens an internal declaration, where it is or in a helper of the test source set. The Gradle plugin
+`dev.improve.rexc.testing` (`packages/dev/improve/rexc/android/testing`; for now for `org.jetbrains.kotlin.jvm` projects only) does the rest:
+
+```kotlin
+@RexcTest
+internal class Till(private val limit: Int) : AutoCloseable {
+    fun pay(coins: Int): Int { ... }
+    override fun close() { ... }
+}
+```
+
+```ts
+import { openKotlin } from "@improvelabs/rexc/test";
+import { createTill, servesTill } from "../src/main/kotlin/example/till-tests.gen";
+
+test("a till counts", async () => {
+  await using client = await openKotlin(createTill, { launch: "build/rexc-testing/launch.json", serves: servesTill });
+  await using till = await client.Till(10);
+  expect(await till.pay(2)).toBe(2);
+});
+```
+
+| Task | What it does |
+| --- | --- |
+| `rexcTestingTypes` | Writes the client of each Kotlin file beside it (`rexcTesting { typescriptFile }` names it), to be committed: TypeScript is checked without Gradle. |
+| `rexcTestingCheck` | Fails if a client is missing, differs or has no Kotlin any more. Part of `check`. |
+| `rexcTestingPrepare` | Compiles the tests and writes `launch.json`, which says how to start them. |
+
+- **Marks.** A function or property of a file or an `object`; an `object` with all that it declares; a class, whose objects stay
+  in Kotlin while the test holds a handle. A marked class opens its primary constructor and all that it declares and that isn't
+  private, or only what in it is marked too. A companion is `TillCompanion`. Private Kotlin can't be opened.
+- **Values.** Numbers, `Boolean`, `Char`, `String`, enums, data classes, `List`, `Set`, primitive arrays, `Map` with strings or an enum
+  as keys, and nullable ones. A `Long` that JavaScript doesn't hold exactly is refused on both sides. Anything else (a function, a
+  sealed or generic class, a platform's class) is an error at the declaration: a helper in the test source set takes plain values
+  instead. Arguments with a default have to be given.
+- **Handles** can be answers and arguments, also in lists. The end of `await using` forgets the object and calls its `close`.
+- **Errors.** What Kotlin throws rejects its call, with `type`, `message`, `stack` and `cause` in the error's `cause`. An error that no
+  thread catches, or a full stack or heap, ends the JVM and rejects with what it printed.
+- **Suspend functions** are waited for, one call at a time. A call can't wait for a later one of the same test.
+- **An app gets nothing of it.** The annotation isn't in the class file. What serves the calls is generated into the test compilation,
+  which Kotlin associates with `main`, so nothing is opened by reflection. The runtime needs only kotlinx.serialization's JSON tree,
+  as a dependency of the tests.
+- **The generator** reads the source with KSP, run as a program over `main` and `test` together. In the compiler, KSP or a plugin would see
+  `main`'s marks only while it compiles `main`, whose output would then have to carry them, and a plugin would also be tied to the
+  project's compiler.
+
+Each Kotlin file with marks gets a class `<File>RexcTests` with a `main`. `serve(commands, requests, answers)` of the runtime has the
+protocol, and knows neither process nor socket; `serveJvm` adds those of a desktop. Two other starts are designed and not built. Both
+first need the plugin to read an Android variant: its sources, its compile classpath with `android.jar`, and its test compilations.
+
+- **Robolectric**: generate a test class per file, `@RunWith(RobolectricTestRunner::class)`, whose one `@Test` calls `serveJvm(<File>RexcTests())`, and
+  have `launch.json` start JUnit's `JUnitCore` with it. Calls then run on Robolectric's main thread, in its sandbox. A suspend function that needs
+  that thread has to have its looper run while it is waited for (`await` in `Serve.kt`).
+- **A device**: generate the same into `androidTest`, whose one test calls `serve` with the streams of a `LocalSocket`, named by an
+  instrumentation argument. `openKotlin` gets a second kind of `launch`, which starts `adb shell am instrument` after `adb reverse localabstract:…` to
+  its own socket, and stops the app's process at the end. Work for the main thread goes through `runOnMainSync`.
+
 ## 12. Platform differences kept visible
 
 One declaration does not pretend the platforms are the same:
