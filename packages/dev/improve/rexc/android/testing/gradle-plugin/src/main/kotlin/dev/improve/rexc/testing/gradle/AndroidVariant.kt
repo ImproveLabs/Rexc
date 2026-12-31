@@ -38,6 +38,8 @@ internal fun androidVariant(project: Project, extension: RexcTestingExtension, u
     )
   }
   project.afterEvaluate {
+    // What failed says more than that there are no variants then.
+    if (project.state.failure != null) return@afterEvaluate
     check(extension.variant.get() in names) { "${project.path} has no variant ${extension.variant.get()}: set rexcTesting { variant } to one of ${names.joinToString()}" }
     val missing = extension.otherVariants.get() - names
     check(missing.isEmpty()) { "${project.path} has no variant ${missing.joinToString()}: rexcTesting { otherVariants } can have ${names.joinToString()}" }
