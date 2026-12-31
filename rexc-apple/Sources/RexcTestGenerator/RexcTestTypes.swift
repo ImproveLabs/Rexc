@@ -9,6 +9,8 @@ struct RexcTestShape {
   var object: RexcTestType?
   var isOptional = false
   var isVoid = false
+  /// The names of a tuple's values, or their places. Only an answer by itself can be one.
+  var tuple: (names: [String], isLabelled: Bool)?
 
   var optional: RexcTestShape {
     var shape = self
@@ -35,19 +37,23 @@ final class RexcTestTypes {
   private let sources: RexcTestSources
   /// The types that a test holds by a handle, by their Swift names.
   let objects: Set<String>
+  /// What gives types their JSON that have none of their own, for this client's Swift.
+  private(set) var conformances: [String] = []
+  private let conformers: RexcTestConformers
   /// The TypeScript of each type in JSON, in the order of their first use.
   private(set) var written: [(name: String, text: String)] = []
   private var names: [String: String] = [:]
   private var checked: Set<String> = []
 
-  init(sources: RexcTestSources, objects: Set<String>) {
+  init(sources: RexcTestSources, objects: Set<String>, conformers: RexcTestConformers) {
     self.sources = sources
+    self.conformers = conformers
     self.objects = objects
   }
 
   private static let numbers: Set<String> = [
     "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16", "UInt32", "UInt64", "Double", "Float", "CGFloat",
-    "TimeInterval",
+    "TimeInterval", "CGWindowID", "CGDirectDisplayID", "CGKeyCode", "CGEventFlags.RawValue", "OSType", "OSStatus", "pid_t",
   ]
   /// Types of Apple's whose JSON is known.
   private static let known: [String: String] = [
@@ -83,7 +89,7 @@ final class RexcTestTypes {
     if let tuple = type.as(TupleTypeSyntax.self) {
       if tuple.elements.isEmpty { return RexcTestShape(swift: "Void", typescript: "void", isVoid: true) }
       if tuple.elements.count == 1, let only = tuple.elements.first { return try shape(only.type, from: scope, in: file, direction) }
-      throw refused("JSON has no tuples", fix: "return an array or a `Codable` struct from a function in the test target")
+      return try self.tuple(tuple, scope, file, direction)
     }
     if type.is(FunctionTypeSyntax.self) {
       throw refused(
@@ -144,7 +150,31 @@ final class RexcTestTypes {
         fix: "write a function in the test target that takes or returns one")
     }
     if shape.isVoid { throw file.problem(at: type, "`Void` is no value", fix: "leave it out") }
+    if shape.tuple != nil { throw tupleProblem(type, file) }
     return shape
+  }
+
+  private func tupleProblem(_ type: TypeSyntax, _ file: RexcTestFile) -> RexcTestProblem {
+    file.problem(at: type, "a tuple is an answer by itself, and nothing else", fix: "use an array or a struct in a function of the test target")
+  }
+
+  private func tuple(
+    _ tuple: TupleTypeSyntax, _ scope: [String], _ file: RexcTestFile, _ direction: RexcTestDirection
+  ) throws -> RexcTestShape {
+    if direction == .argument { throw tupleProblem(TypeSyntax(tuple), file) }
+    let names = tuple.elements.compactMap { $0.firstName.map(rexcTestName) }.filter { $0 != "_" }
+    guard names.isEmpty || names.count == tuple.elements.count else {
+      throw file.problem(at: tuple, "only some of this tuple's values have a name", fix: "name all of them, or none")
+    }
+    let shapes = try tuple.elements.map { try value($0.type, from: scope, in: file, direction) }
+    let isLabelled = !names.isEmpty
+    let typescript = isLabelled
+      ? "{ \(zip(names, shapes).map { "\($0): \($1.typescript)" }.joined(separator: "; ")) }"
+      : "[\(shapes.map(\.typescript).joined(separator: ", "))]"
+    let swift = isLabelled ? zip(names, shapes).map { "\($0): \($1.swift)" } : shapes.map(\.swift)
+    return RexcTestShape(
+      swift: "(\(swift.joined(separator: ", ")))", typescript: typescript,
+      tuple: (isLabelled ? names : shapes.indices.map(String.init), isLabelled))
   }
 
   private func optional(
@@ -154,6 +184,7 @@ final class RexcTestTypes {
     if shape.isOptional || shape.isVoid {
       throw file.problem(at: type, "JSON has one null, so `\(type.trimmedDescription)` would lose which it is", fix: "return an enum of your own")
     }
+    if shape.tuple != nil { throw tupleProblem(type, file) }
     if let object = shape.object, direction == .argument {
       throw file.problem(at: type, "a handle to `\(object.swift)` can't be left out", fix: "write a function in the test target without it")
     }
@@ -202,14 +233,11 @@ final class RexcTestTypes {
         at: use, "`\(type.swift)` is an enum without `String` raw values",
         fix: "write a function in the test target that has a `String` or a `Codable` struct for it")
     }
-    guard sources.conforms(type, to: direction.conformances) else {
-      throw file.problem(
-        at: use, "`\(type.swift)` is not `Codable`",
-        fix: isEnum
-          ? "add `extension \(type.swift): Codable {}` to the test target"
-          : "make it `Codable`, pass a `Codable` struct of the test target, or open it with `@RexcTest extension \(type.swift) {}`")
+    if type.decl.as(StructDeclSyntax.self)?.genericParameterClause != nil {
+      throw file.problem(at: use, "a generic type can't be opened to a test", fix: "write a function in the test target that has a type of its own")
     }
-    for member in type.members {
+    let isWritten = sources.conforms(type, to: direction.conformances)
+    for member in type.members where isWritten {
       let own =
         member.decl.as(InitializerDeclSyntax.self)?.signature.parameterClause.parameters.first?.firstName.text == "from"
         || member.decl.as(FunctionDeclSyntax.self).map {
@@ -221,6 +249,7 @@ final class RexcTestTypes {
           fix: "pass a `Codable` struct of the test target")
       }
     }
+    if !isWritten { try conform(type, direction, isEnum: isEnum, at: use, in: file) }
     if let other = names.updateValue(type.swift, forKey: type.typescript) {
       if other == type.swift { return shape }
       throw file.problem(at: use, "`\(other)` and `\(type.swift)` have one name in TypeScript", fix: "rename one of them")
@@ -230,6 +259,55 @@ final class RexcTestTypes {
     written.append((type.typescript, ""))
     written[place].text = isEnum ? try cases(of: type) : try fields(of: type, direction)
     return shape
+  }
+
+  /// Writes the JSON of a type that has none: in the test target, so that nothing of it is in what is tested.
+  private func conform(
+    _ type: RexcTestType, _ direction: RexcTestDirection, isEnum: Bool, at use: TypeSyntax, in file: RexcTestFile
+  ) throws {
+    let name = direction == .argument ? "Decodable" : "Encodable"
+    let head = "extension \(type.swift): \(name) {"
+    guard !isEnum else {
+      // Swift has the rest for what has raw values.
+      if conformers.claim(type, direction) { conformances.append("\(head)}") }
+      return
+    }
+    let fields = try storedProperties(of: type).filter { !$0.isStatic && !($0.isConstant && $0.binding.initializer != nil && direction == .argument) }
+    if let hidden = fields.first(where: { rexcTestIsPrivate(DeclSyntax($0.decl)) }) {
+      throw file.problem(
+        at: use, "`\(type.swift)` is not `Codable`, and its `\(hidden.name)` is private",
+        fix: "make it `Codable`, pass a struct of the test target, or open it with `@RexcTest extension \(type.swift) {}`")
+    }
+    let isOwn = { (member: RexcTestSourceMember) in type.decl.as(StructDeclSyntax.self)?.memberBlock.members.contains { $0.decl.id == member.decl.id } ?? false }
+    let initializers = type.members.filter(isOwn).compactMap { $0.decl.as(InitializerDeclSyntax.self) }
+    let isMade = initializers.isEmpty || initializers.contains { initializer in
+      initializer.optionalMark == nil
+        && initializer.signature.parameterClause.parameters.map { rexcTestName($0.firstName) } == fields.map(\.name)
+    }
+    if direction == .argument, !isMade {
+      throw file.problem(
+        at: use, "`\(type.swift)` is not `Codable`, and no initializer takes just its properties",
+        fix: "make it `Codable`, or pass a struct of the test target")
+    }
+    guard conformers.claim(type, direction) else { return }
+    var lines: [String] = [head]
+    let shapes = try fields.map { try value(try $0.type(), from: type.path, in: $0.file, direction) }
+    if direction == .answer {
+      lines.append("  public func encode(to encoder: any Encoder) throws {")
+      lines.append("    \(fields.isEmpty ? "_" : "var values") = encoder.container(keyedBy: RexcTestKey.self)")
+      lines += zip(fields, shapes).map { field, shape in
+        "    try values.encode\(shape.isOptional ? "IfPresent" : "")(`\(field.name)`, forKey: \(rexcTestQuoted(field.name)))"
+      }
+    } else {
+      lines.append("  public init(from decoder: any Decoder) throws {")
+      if !fields.isEmpty { lines.append("    let values = try decoder.container(keyedBy: RexcTestKey.self)") }
+      let arguments = zip(fields, shapes).map { field, shape in
+        let type = shape.isOptional ? String(shape.swift.dropLast()) : shape.swift
+        return "      \(field.name): \(shape.isOptional ? "values.decodeIfPresent" : "values.decode")(\(type).self, forKey: \(rexcTestQuoted(field.name)))"
+      }
+      lines.append(arguments.isEmpty ? "    self.init()" : "    try self.init(\n\(arguments.joined(separator: ",\n")))")
+    }
+    conformances.append((lines + ["  }", "}"]).joined(separator: "\n"))
   }
 
   private func cases(of type: RexcTestType) throws -> String {
@@ -279,6 +357,15 @@ final class RexcTestTypes {
     try type.members.flatMap { member in
       try member.decl.as(VariableDeclSyntax.self).map { try rexcTestProperties($0, in: member.file) } ?? []
     }.filter(\.isStored)
+  }
+}
+
+/// Which types have been given their JSON in a test target, where each can have it once.
+final class RexcTestConformers {
+  private var claimed: Set<String> = []
+
+  func claim(_ type: RexcTestType, _ direction: RexcTestDirection) -> Bool {
+    claimed.insert("\(direction) \(type.swift)").inserted
   }
 }
 

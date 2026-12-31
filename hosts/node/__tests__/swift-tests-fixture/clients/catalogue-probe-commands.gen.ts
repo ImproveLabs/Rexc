@@ -3,6 +3,19 @@
 /** Carries a command and its arguments to Swift, and its answer back. */
 export type RexcCall = (command: string, args: { [name: string]: unknown }) => Promise<unknown>;
 
+export type RouteStop = {
+  name: string;
+  at: [number, number];
+};
+
+export type RouteWay = "left" | "right";
+
+export type Route = {
+  stops: RouteStop[];
+  way?: RouteWay | null;
+  isOpen: boolean;
+};
+
 /** A `Notice` that Swift keeps until this is disposed: `await using`. */
 export interface Notice extends AsyncDisposable {
   show: (changed: string[]) => Promise<void>;
@@ -21,6 +34,12 @@ export interface CatalogueProbeClient {
   readonly Notice: {
     text: (changed: string[]) => Promise<string>;
     create: () => Promise<Notice>;
+  };
+  /** Nothing here has a form in JSON of its own. */
+  readonly Route: {
+    reversed: (route: Route) => Promise<Route>;
+    bounds: (route: Route) => Promise<{ width: number; stops: number; first: string | null }>;
+    ends: (route: Route) => Promise<[string | null, RouteStop | null]>;
   };
 }
 
@@ -47,6 +66,11 @@ export function createCatalogueProbe(call: RexcCall): CatalogueProbeClient {
     Notice: {
       text: (changed) => $run("Notice.text", { changed }),
       create: () => $run<number>("Notice.init", {}).then($Notice),
+    },
+    Route: {
+      reversed: (route) => $run("Route.reversed", { route }),
+      bounds: (route) => $run("Route.bounds", { route }),
+      ends: (route) => $run("Route.ends", { route }),
     },
   };
 }

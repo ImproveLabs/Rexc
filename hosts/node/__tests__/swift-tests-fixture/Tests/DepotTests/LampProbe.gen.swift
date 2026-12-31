@@ -8,7 +8,7 @@ import XCTest
 final class RexcServes_DepotTests_LampProbe: XCTestCase {
   @MainActor func testServes() async throws {
     guard RexcTestServer.isAsked else { throw XCTSkip("a test in TypeScript starts this") }
-    await RexcTestServer.serve(answerRexcServes_DepotTests_LampProbe)
+    await RexcTestServer.serve { try await answerRexcServes_DepotTests_LampProbe($0) }
   }
 }
 

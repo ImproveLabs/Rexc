@@ -26,7 +26,7 @@ extension RexcTestClient {
       final class \(name): XCTestCase {
         @MainActor func testServes() async throws {
           guard RexcTestServer.isAsked else { throw XCTSkip("a test in TypeScript starts this") }
-          await RexcTestServer.serve(answer\(name))
+          await RexcTestServer.serve { try await answer\(name)($0) }
         }
       }
 
@@ -36,7 +36,7 @@ extension RexcTestClient {
         default:
           throw call.unknown()
         }
-      }\(condition == nil ? "" : "\n#endif")
+      }\(types.conformances.map { "\n\n\($0)" }.joined())\(condition == nil ? "" : "\n#endif")
 
       """
   }
@@ -51,7 +51,12 @@ extension RexcTestClient {
     // `try` and `await` cover all that is to the right of them.
     let waits = call.swift.hasPrefix("await ")
     let code = waits ? String(call.swift.dropFirst(6)) : call.swift
-    return label + "    return try \(waits ? "await " : "")call.answer(\(call.answer.object == nil ? "" : "object: ")\(code))"
+    let head = label + "    return try \(waits ? "await " : "")call.answer("
+    if let tuple = call.answer.tuple {
+      let values = tuple.names.map { tuple.isLabelled ? "(\(rexcTestQuoted($0)), $0.\($0))" : "$0.\($0)" }.joined(separator: ", ")
+      return head + "{ (it: \(call.answer.swift)) in \(tuple.isLabelled ? "RexcTestFields" : "RexcTestList")([\(values.replacing("$0", with: "it"))]) }(\(code)))"
+    }
+    return head + "\(call.answer.object == nil ? "" : "object: ")\(code))"
   }
 
   private func collectImports(_ node: Syntax, _ imports: inout Set<String>) {

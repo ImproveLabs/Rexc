@@ -106,17 +106,43 @@ struct RexcTestRequest: Decodable {
 }
 
 struct RexcTestArguments: Decodable {
-  struct Name: CodingKey {
-    let stringValue: String
-    var intValue: Int? { nil }
+  let values: KeyedDecodingContainer<RexcTestKey>
 
-    init(stringValue: String) { self.stringValue = stringValue }
-    init?(intValue: Int) { nil }
+  init(from decoder: any Decoder) throws { values = try decoder.container(keyedBy: RexcTestKey.self) }
+}
+
+/// The name of an argument or a field.
+public struct RexcTestKey: CodingKey, ExpressibleByStringLiteral {
+  public let stringValue: String
+  public var intValue: Int? { nil }
+
+  public init(stringValue: String) { self.stringValue = stringValue }
+  public init(stringLiteral value: String) { stringValue = value }
+  public init?(intValue: Int) { nil }
+}
+
+/// A tuple whose values have names, as an object.
+public struct RexcTestFields: Encodable {
+  let fields: [(name: String, value: any Encodable)]
+
+  public init(_ fields: [(String, any Encodable)]) { self.fields = fields.map { ($0.0, $0.1) } }
+
+  public func encode(to encoder: any Encoder) throws {
+    var values = encoder.container(keyedBy: RexcTestKey.self)
+    for (name, value) in fields { try values.encode(value, forKey: RexcTestKey(stringValue: name)) }
   }
+}
 
-  let values: KeyedDecodingContainer<Name>
+/// A tuple whose values have none, as an array.
+public struct RexcTestList: Encodable {
+  let list: [any Encodable]
 
-  init(from decoder: any Decoder) throws { values = try decoder.container(keyedBy: Name.self) }
+  public init(_ list: [any Encodable]) { self.list = list }
+
+  public func encode(to encoder: any Encoder) throws {
+    var values = encoder.unkeyedContainer()
+    for value in list { try values.encode(value) }
+  }
 }
 
 /// The values that a test holds by a handle.

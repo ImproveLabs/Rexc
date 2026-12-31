@@ -1289,7 +1289,8 @@ import RexcTesting // a product of Rexc's Swift package, for test targets only
 ```
 
 `rexc swift-tests --tests Tests/DepotTests --sources Sources/Depot` reads the sources with swift-syntax and writes, for
-`ShelfProbe.swift`, `ShelfProbe.gen.swift` beside it and `shelf-probe-commands.gen.ts` (`--typescript` names another folder).
+`ShelfProbe.swift`, `ShelfProbe.gen.swift` beside it and `shelf-probe-commands.gen.ts` (`--typescript` names another
+folder, and `--swift-file "-{name}.swift"` and `--typescript-file "-{name}.ts"` other names).
 Both are committed, and `--check` compares them. `swift build --build-tests` builds the program.
 
 ```ts
@@ -1307,14 +1308,16 @@ test("a shelf that is full", async () => {
   `setNote(value)` sets one. An initializer is `create`. Two of one name need `@RexcTest(name: "other")`. A default isn't used: the
   test passes the argument.
 - **Values** are numbers, `Bool`, `String`, `URL`, `UUID`, `Data` (base64), Core Graphics' points, sizes and rectangles (arrays, as
-  `Codable` writes them), `Codable` structs, enums with `String` raw values, and optionals, arrays, sets and dictionaries of these.
+  `Codable` writes them), structs, enums with `String` raw values, and optionals, arrays, sets and dictionaries of these. A struct or
+  an enum that isn't `Codable` is given its JSON in the generated Swift, if its stored properties aren't private. An answer can
+  also be a tuple: an object if its values have names, else an array.
 - **A type with open members that aren't static is a handle.** Swift keeps the object, or the struct in place, until the test
   disposes it. A handle can be an argument or an answer, but not inside another value.
 - **What Swift throws** is the `cause` of the rejection: the JSON of an `Encodable` error, else its text. An integer that JavaScript
   doesn't hold exactly is refused in both directions.
 - **Calls run one after another on the main actor**, which is free while an `async` one waits. As in an XCTest, a function that
   isn't `async` and waits for the main thread waits forever.
-- Closures, tuples, generics, `inout`, `Date` and structs that write their own JSON are errors at their declaration. A function in
+- Closures, generics, `inout`, `Date` and structs that write their own JSON are errors at their declaration. A function in
   the test target says what to do with them.
 - **An app gets nothing of it**: the marks, the generated Swift and `RexcTesting` are only in the test target.
 

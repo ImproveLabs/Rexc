@@ -9,7 +9,7 @@ import XCTest
 final class RexcServes_DepotTests_CatalogueProbe: XCTestCase {
   @MainActor func testServes() async throws {
     guard RexcTestServer.isAsked else { throw XCTSkip("a test in TypeScript starts this") }
-    await RexcTestServer.serve(answerRexcServes_DepotTests_CatalogueProbe)
+    await RexcTestServer.serve { try await answerRexcServes_DepotTests_CatalogueProbe($0) }
   }
 }
 
@@ -27,8 +27,53 @@ final class RexcServes_DepotTests_CatalogueProbe: XCTestCase {
     return try call.answer(call.object(Notice.self).value.`show`(call.argument("changed", as: [String].self)))
   case "Notice.$self.settled":
     return try await call.answer(call.object(Notice.self).value.`settled`())
+  case "Route.reversed":
+    return try call.answer(Route.`reversed`(call.argument("route", as: Route.self)))
+  case "Route.bounds":
+    return try call.answer({ (it: (width: Double, stops: Int, first: String?)) in RexcTestFields([("width", it.width), ("stops", it.stops), ("first", it.first)]) }(Route.`bounds`(of: call.argument("route", as: Route.self))))
+  case "Route.ends":
+    return try call.answer({ (it: (String?, Route.Stop?)) in RexcTestList([it.0, it.1]) }(Route.`ends`(of: call.argument("route", as: Route.self))))
   default:
     throw call.unknown()
+  }
+}
+
+extension Route.Stop: Decodable {
+  public init(from decoder: any Decoder) throws {
+    let values = try decoder.container(keyedBy: RexcTestKey.self)
+    try self.init(
+      name: values.decode(String.self, forKey: "name"),
+      at: values.decode(CGPoint.self, forKey: "at"))
+  }
+}
+
+extension Route.Way: Decodable {}
+
+extension Route: Decodable {
+  public init(from decoder: any Decoder) throws {
+    let values = try decoder.container(keyedBy: RexcTestKey.self)
+    try self.init(
+      stops: values.decode([Route.Stop].self, forKey: "stops"),
+      way: values.decodeIfPresent(Route.Way.self, forKey: "way"))
+  }
+}
+
+extension Route.Stop: Encodable {
+  public func encode(to encoder: any Encoder) throws {
+    var values = encoder.container(keyedBy: RexcTestKey.self)
+    try values.encode(`name`, forKey: "name")
+    try values.encode(`at`, forKey: "at")
+  }
+}
+
+extension Route.Way: Encodable {}
+
+extension Route: Encodable {
+  public func encode(to encoder: any Encoder) throws {
+    var values = encoder.container(keyedBy: RexcTestKey.self)
+    try values.encode(`stops`, forKey: "stops")
+    try values.encodeIfPresent(`way`, forKey: "way")
+    try values.encode(`isOpen`, forKey: "isOpen")
   }
 }
 #endif

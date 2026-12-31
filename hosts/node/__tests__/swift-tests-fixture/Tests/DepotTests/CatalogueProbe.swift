@@ -4,4 +4,5 @@
 
   @RexcTest extension Catalogue {}
   @RexcTest extension Notice {}
+  @RexcTest(only: "reversed", "bounds", "ends") extension Route {}
 #endif
