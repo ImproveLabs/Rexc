@@ -53,6 +53,8 @@ abstract class GenerateTests @Inject constructor(private val exec: ExecOperation
     val output = kotlin.get().asFile
     output.deleteRecursively()
     output.mkdirs()
+    // Most modules of a large project have no marks, and to read their Kotlin takes seconds.
+    if (read.none { it.extension == "kt" && "RexcTest" in it.readText() }) return clients.get().asFile.writeText("{}")
     fun existing(files: Iterable<File>) = files.filter(File::exists).map(File::getAbsolutePath).distinct()
     val request = File(temporaryDir, "request.json")
     request.writeText(
@@ -127,7 +129,8 @@ abstract class WriteClients : DefaultTask() {
 
 @DisableCachingByDefault(because = "It has paths of this machine")
 abstract class WriteLaunch : DefaultTask() {
-  @get:Classpath abstract val classpath: ConfigurableFileCollection
+  /** With its paths, which are what this writes: the same jar elsewhere is a change. */
+  @get:InputFiles @get:PathSensitive(PathSensitivity.ABSOLUTE) abstract val classpath: ConfigurableFileCollection
   @get:Input abstract val java: Property<String>
   @get:Input abstract val jvmArguments: ListProperty<String>
   /** What differs from Gradle's own. */

@@ -47,6 +47,7 @@ export const stageJob = {
         test -f dist/apple/RexcNodeAPI/Runtime.swift
         test -f dist/apple/RexcCNodeAPI/module.modulemap
         test -f dist/android/cpp/CMakeLists.txt
+        test -f dist/android/testing/settings.gradle.kts
         npm pack ./dist --dry-run
         for dir in dist/platforms/*; do
           test -f "$dir/package.json"

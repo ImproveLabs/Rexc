@@ -11,6 +11,7 @@ bench/results/*.raw.json
 bench/results/latest.md
 bench/results/quick.md
 /dist/
+/dist-packed/
 __tests__/autolinking/app-owned/.rexc/
 __tests__/autolinking/app-owned/node_modules/
 __tests__/autolinking/app-owned/android/.gradle/

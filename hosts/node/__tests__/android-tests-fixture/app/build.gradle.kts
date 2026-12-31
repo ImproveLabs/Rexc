@@ -17,4 +17,7 @@ android {
 
 dependencies { implementation(project(":")) }
 
-rexcTesting { variant = "paidDebug" }
+rexcTesting {
+  variant = "paidDebug"
+  otherVariants = listOf("freeDebug")
+}
