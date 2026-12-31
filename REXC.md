@@ -1109,7 +1109,7 @@ error[REXC0203]: `Counter::greet`: a parameter takes `String` borrowed
 | `REXC0219` | generator | a Rust object has unsupported ownership or placement, or a listener appears outside a direct parameter |
 | `REXC0220` | macro | a `rexc::SharedRef` inside another type, or in an async closure |
 | `REXC0221` | generator | the source of a type with `rexc::Json` does not tell its JSON: a function or a hand-written impl decides it, or a type is unknown |
-| `REXC0222` | macro | the functions of an impl with `#[rexc::commands]` take `&self` and then owned values that JSON can carry, and have no type parameters. |
+| `REXC0222` | macro | the functions of an impl with `#[rexc::commands]` take `&self` and then owned values that JSON can carry, and have no type parameters. One with `#[rexc::test_export]` has no `self`, and may borrow with `&`. |
 | `REXC0301` | generator | a shared output name, or a type reference with more than one candidate crate |
 | `REXC0302` | macro | two members that would share a generated name |
 | `REXC0303` | macro, generator | a reserved name or a hard keyword of an implementing language |
@@ -1236,6 +1236,20 @@ mod probe {
     }
 }
 ```
+
+A function that JSON can carry the parameters and the answer of needs no such module. It is opened where it is, private or not
+(the `testing` feature of `rexc`, in `[dev-dependencies]`):
+
+```rust
+#[cfg_attr(test, rexc::test_export)]
+fn strokes(text: &str) -> Option<Vec<Key>> { ... }
+```
+
+The exported functions of a module are one client, named after the module: `createTyping(call)` in
+`typing-commands.gen.ts` beside `typing.rs`. Parameters may borrow (`&str`, `&[T]`, `&T`, and `Option`s of them), but not
+as `&mut`. The attribute also writes an ignored `#[test]` that serves the module, whose path is `servesTyping`. The test
+starts the test program with `--ignored --exact` and that path, and with a Unix socket in `REXC_TEST_SOCKET`. A line
+`{"command", "arguments"}` gets a line `{"answer"}` or `{"error"}`, in order.
 
 - **The module is read where it is**, so its commands take and answer the crate's own types with `rexc::Json`, and those of the
   crates that it or its tests depend on.

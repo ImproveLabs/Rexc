@@ -44,6 +44,9 @@ mod host;
 mod js_types;
 mod report;
 pub mod services;
+#[cfg(feature = "testing")]
+#[doc(hidden)]
+pub mod testing;
 pub mod wire;
 
 pub use activity::{on_activity, ActivityChange, ActivityId};
@@ -119,6 +122,17 @@ pub use rexc_macros::Json;
 /// ```
 #[cfg(feature = "commands")]
 pub use rexc_macros::commands;
+
+/// Opens a function to the tests in TypeScript, private or not, with the `testing` feature: `rexc-codegen generate --tests`
+/// writes a client with the exported functions of each module, and the test program serves them. It takes and answers what
+/// `#[rexc::commands]` does, and may borrow its parameters.
+///
+/// ```ignore
+/// #[cfg_attr(test, rexc::test_export)]
+/// fn strokes(text: &str) -> Option<Vec<Key>> { ... }
+/// ```
+#[cfg(feature = "testing")]
+pub use rexc_macros::test_export;
 pub use wire::Wire;
 
 #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]

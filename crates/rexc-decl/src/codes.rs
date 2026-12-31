@@ -108,7 +108,7 @@ pub const ALL: &[(&str, &str)] = &[
     (ERROR_CODES, "A declared error enum uses unit or named-field variants with distinct, non-empty `#[rexc(code = \"…\")]` values."),
     (UNION_JS_SHAPES, "One union reaches JavaScript through both a Rust implementation and a platform implementation. Give each shape a separate union or keep the platform member Rust-only."),
     (JSON_SHAPE, "Rexc can't tell the JSON of a type with `rexc::Json` from its source: name the type whose JSON it has with `#[rexc(json = \"...\")]`."),
-    (COMMAND_SHAPE, "The functions of an impl with `#[rexc::commands]` take `&self` and then owned values that JSON can carry, and have no type parameters."),
+    (COMMAND_SHAPE, "The functions of an impl with `#[rexc::commands]` take `&self` and then owned values that JSON can carry, and have no type parameters. One with `#[rexc::test_export]` has no `self`, and may borrow with `&`."),
     (NO_FORM, "The type has no Kotlin, Swift and JavaScript form."),
     (UNKNOWN_TYPE, "A named type that no Rexc derive declares in the crate or a Rexc crate it depends on."),
     (BORROWING, "Parameters borrow (`&str`, `&[T]`, `&Record`); results and nested types are owned; never `&mut`."),

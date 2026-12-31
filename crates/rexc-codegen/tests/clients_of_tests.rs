@@ -214,3 +214,33 @@ fn an_alias_with_fewer_parameters_is_not_meant() {
     let made = Crate::new(&[("src/lib.rs", source)]);
     assert_eq!(made.tests(false).unwrap(), ["src/lib-commands.gen.ts"]);
 }
+
+#[test]
+fn an_exported_function_needs_no_commands_of_its_own() {
+    let typing = r#"
+        use crate::keys::Key;
+        /// What to press for `text`.
+        #[cfg_attr(test, rexc::test_export)]
+        fn strokes(text: &str, after: Option<&Key>) -> Option<Vec<Key>> { None }
+        #[cfg_attr(test, rexc::test_export)]
+        async fn send_all(keys: &[Key]) -> Result<(), String> { Ok(()) }
+        fn hidden() {}
+    "#;
+    let keys = "#[derive(serde::Serialize, serde::Deserialize, rexc::Json)] pub struct Key { pub usage: u16 }";
+    let made = Crate::new(&[("src/lib.rs", "mod keys;\nmod typing;\n"), ("src/keys.rs", keys), ("src/typing.rs", typing)]);
+    assert_eq!(made.tests(false).unwrap(), ["src/typing-commands.gen.ts", "src/typing-json.gen.ts"]);
+    let client = made.read("src/typing-commands.gen.ts");
+    for part in [
+        "export interface Typing {",
+        "/** What to press for `text`. */",
+        "strokes: (text: string, after: Json.Key | null) => Promise<Json.Key[] | null>;",
+        "sendAll: (keys: Json.Key[]) => Promise<void>;",
+        "export function createTyping(call: RexcCall): Typing {",
+        "export const servesTyping = \"typing::__rexc_serve_strokes\";",
+    ] {
+        assert!(client.contains(part), "{part} is not in {client}");
+    }
+    assert!(!client.contains("hidden"), "{client}");
+    made.production();
+    assert!(!made.0.join("generated/typescript/commands.gen.ts").exists());
+}

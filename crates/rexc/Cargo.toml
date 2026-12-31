@@ -16,6 +16,8 @@ node = ["js", "dep:napi-sys"]
 values = ["js", "dep:base64", "dep:serde", "dep:serde_json"]
 # `#[rexc::commands]`: functions that a TypeScript client calls with JSON.
 commands = ["dep:serde", "dep:serde_json"]
+# `#[rexc::test_export]`: private functions that a test in TypeScript calls. For `[dev-dependencies]`.
+testing = ["commands", "dep:inventory"]
 # The Android (JNI) backend on an Apple host: for tests that run the Kotlin modules on a desktop JVM.
 jvm = ["rexc-macros/jvm"]
 # Mocks of the Swift modules (Apple backend): the generated API calls a Rust `<Module>Mock` instead of the module and
@@ -27,6 +29,7 @@ async-executor = { version = "1.14", optional = true }
 base64 = { version = "0.22", optional = true }
 futures-lite = { version = "2", optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["std"], optional = true }
+inventory = { version = "0.3", optional = true }
 napi-sys = { version = "3.4", features = ["napi8"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 # Numbers cross exactly: without `float_roundtrip` serde_json reads some a bit off.

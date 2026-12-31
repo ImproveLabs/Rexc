@@ -20,6 +20,8 @@ pub struct CommandsDecl {
     pub imports: TypeImports,
     /// Only the tests have it ([`crate::read_tests()`]).
     pub test: bool,
+    /// For exported functions ([`crate::read_test_export()`]): the `#[test]` in `module` that serves them.
+    pub entry: Option<String>,
 }
 
 #[derive(Clone)]
@@ -93,10 +95,10 @@ pub fn read_commands(item: &syn::ItemImpl) -> Result<CommandsDecl> {
     }
     let docs = crate::doc_text(&item.attrs);
     let (module, file, imports) = Default::default();
-    Ok(CommandsDecl { name, commands, docs, module, file, imports, test: false })
+    Ok(CommandsDecl { name, commands, docs, module, file, imports, test: false, entry: None })
 }
 
-fn read_command(function: &syn::ImplItemFn, owner: &syn::Ident) -> Result<Command> {
+pub(crate) fn read_command(function: &syn::ImplItemFn, owner: &syn::Ident) -> Result<Command> {
     let signature = &function.sig;
     let name = signature.ident.unraw();
     let place = format!("{owner}::{name}");

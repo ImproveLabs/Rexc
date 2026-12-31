@@ -16,6 +16,7 @@ mod js;
 mod linked;
 mod location;
 mod module;
+mod test_export;
 mod web_derive;
 mod written_out;
 
@@ -79,6 +80,12 @@ pub fn json(input: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn commands(args: TokenStream, item: TokenStream) -> TokenStream {
     commands::commands(args, item)
+}
+
+/// A function, private or not, that a test in TypeScript calls: `#[cfg_attr(test, rexc::test_export)]`.
+#[proc_macro_attribute]
+pub fn test_export(args: TokenStream, item: TokenStream) -> TokenStream {
+    test_export::test_export(args, item)
 }
 
 /// Declared codes and messages for a Rust module's fallible functions.

@@ -19,6 +19,7 @@ mod module;
 pub mod names;
 pub mod rust_module;
 mod source_file;
+mod test_exports;
 mod tagged_union;
 pub mod transport;
 mod ty;
@@ -43,6 +44,7 @@ pub use module::{
 pub use rust_module::{read_rust_listener, ListenerDecl};
 pub use rust_module::{read_rust_module, read_rust_object, RustFunction, RustModuleDecl, RustParameter};
 pub use source_file::{read_file, read_source, read_tests};
+pub use test_exports::{has_test_export, is_test_export, read_test_export, test_entry, Passed};
 pub use tagged_union::{read_union_tag, tagged_case_fields, UnionTag};
 pub use ty::Ty;
 pub use types::{

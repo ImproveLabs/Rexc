@@ -153,6 +153,13 @@ fn read_test_items(items: &[syn::Item], out: &mut Declarations, inside: bool, pr
             out.json_types.push(crate::JsonDecl { item: input, module, file, imports: imports.clone(), test: true });
         }
     }
+    if let Some(exports) = crate::test_exports::exports_of(items, prefix)? {
+        out.commands.push(crate::CommandsDecl { imports: imports.clone(), ..exports });
+        // What is in scope in a module of the tests was read above.
+        if !inside {
+            out.uses.extend(uses(items, prefix));
+        }
+    }
     for item in items {
         match item {
             syn::Item::Impl(item) if of_tests(&item.attrs) => {

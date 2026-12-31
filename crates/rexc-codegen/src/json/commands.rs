@@ -100,6 +100,12 @@ pub(super) fn file(
              \x20 const $run = <T>(command: string, args: {{ [name: string]: unknown }}) => call(command, args) as Promise<T>;\n\
              \x20 return {{\n{calls}  }};\n}}\n"
         ));
+        if let Some(entry) = &decl.entry {
+            let entry = literal(&format!("{}{entry}", decl.module));
+            body.push_str(&format!(
+                "\n/** The `#[test]` that serves `{name}`, by its path in the crate. */\nexport const serves{name} = {entry};\n"
+            ));
+        }
     }
     // No Rust name has a `$`, so no parameter hides `$run`.
     let import = import
