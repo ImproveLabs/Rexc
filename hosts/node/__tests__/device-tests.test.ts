@@ -118,6 +118,8 @@ describe.skipIf(!serial)("on a device", () => {
       await using client = await shared.open();
       console.log(`the second client of a shared process: ${Math.round(performance.now() - start)} ms`);
       expect(await client.processId()).toBe(first);
+      // The first client left its board open.
+      expect(await client.Closed.count()).toBe(1);
       expect(await (await client.ShownBoard()).size()).toEqual([200, 100]);
     } finally {
       await shared.close();

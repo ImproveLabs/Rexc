@@ -43,7 +43,7 @@ public fun serve(commands: RexcTestCommands, requests: InputStream, answers: Out
     val command = request.getValue("command").jsonPrimitive.content
     val answer = try {
       val arguments = RexcFields(request.getValue("arguments"), "")
-      JsonObject(mapOf("answer" to await(loop) { commands.run(command, arguments) }))
+      JsonObject(mapOf("answer" to await(loop) { if (command == DISPOSE_ALL) commands.disposeAll() else commands.run(command, arguments) }))
     } catch (error: VirtualMachineError) {
       throw error
     } catch (failure: TaskFailure) {
@@ -57,6 +57,9 @@ public fun serve(commands: RexcTestCommands, requests: InputStream, answers: Out
     } ?: return
   }
 }
+
+/** The last command of a test. The end of a single object is `~` and its class. */
+private const val DISPOSE_ALL = "~"
 
 private fun <T> orNull(transfer: () -> T): T? = try {
   transfer()
@@ -88,10 +91,15 @@ private fun describe(error: Throwable, causes: Int = CAUSES): JsonElement = Json
   mapOf(
     "type" to JsonPrimitive(error.javaClass.name),
     "message" to JsonPrimitive(error.message),
+    "code" to JsonPrimitive(codeOf(error)),
     "stack" to JsonPrimitive(error.stackTraceToString()),
     "cause" to (error.cause?.takeIf { causes > 0 }?.let { describe(it, causes - 1) } ?: JsonNull),
   ),
 )
+
+/** The `code` that some exceptions have, by which their callers tell them apart. */
+private fun codeOf(error: Throwable): String? =
+  runCatching { error.javaClass.getMethod("getCode").invoke(error) as? String }.getOrNull()
 
 /** A half of a surrogate pair has no UTF-8, and would arrive as another character. */
 private fun ascii(json: String): String {

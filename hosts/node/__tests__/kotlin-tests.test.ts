@@ -1,6 +1,7 @@
 import { beforeAll, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { type KotlinError, openKotlin } from "../src/test/index.ts";
+import { type KotlinError, openKotlin, shareKotlin } from "../src/test/index.ts";
+import { createQueue, servesQueue } from "./kotlin-tests-fixture/src/test/kotlin/example/queue-commands.gen.ts";
 import { createTicketNumbers, servesTicketNumbers } from "./kotlin-tests-fixture/src/main/kotlin/example/ticket-numbers-commands.gen.ts";
 import { createTill, servesTill } from "./kotlin-tests-fixture/src/main/kotlin/example/till-commands.gen.ts";
 import { createHelpers, servesHelpers } from "./kotlin-tests-fixture/src/test/kotlin/example/helpers-commands.gen.ts";
@@ -76,6 +77,19 @@ test("an exception rejects its call alone, with its cause", async () => {
   expect(paid).toMatchObject({ value: 1 });
 });
 
+test("posted tasks run when the test says so, and an exception's code arrives", async () => {
+  await using client = await openKotlin(createQueue, { launch, serves: servesQueue });
+  await using queue = await client.Queue();
+  await queue.add(1);
+  await queue.addTwice(2);
+  expect([await queue.waiting(), await queue.ran()]).toEqual([2, []]);
+  await queue.run();
+  expect([await queue.waiting(), await queue.ran()]).toEqual([1, [1, 2]]);
+  await queue.run();
+  expect(await queue.ran()).toEqual([1, 2, 3]);
+  await expect(client.closed()).rejects.toMatchObject({ cause: { code: "ERR_CLOSED", message: "the shop is closed" } });
+});
+
 test("a missing class is an answer too", async () => {
   await using helpers = await openHelpers();
   await expect(helpers.missingClass()).rejects.toThrow("java.lang.NoClassDefFoundError: Lens");
@@ -93,6 +107,22 @@ test("disposal closes an object, once", async () => {
   await till[Symbol.asyncDispose]();
   expect(await client.Tills.labels()).toEqual(["closed"]);
   await expect(till.paid()).rejects.toThrow("was disposed or is of another process");
+});
+
+test("the end of a client closes what is left, the newest first", async () => {
+  const shared = shareKotlin(createTill, { launch, serves: servesTill });
+  try {
+    {
+      await using client = await shared.open();
+      for (const label of ["first", "second", "third"]) await (await client.Till(1)).setLabel(label);
+      await using scoped = await client.Till(1);
+      await scoped.setLabel("scoped");
+    }
+    await using client = await shared.open();
+    expect(await client.Tills.labels()).toEqual(["scoped", "third", "second", "first"]);
+  } finally {
+    await shared.close();
+  }
 });
 
 test("each test has a JVM of its own", async () => {

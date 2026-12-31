@@ -80,6 +80,8 @@ copyFileSync(join(repoRoot, "NOTICE"), join(distDir, "NOTICE"));
 const ignoreGradle = (src: string) => ![".gradle", ".cxx", ".kotlin", "build"].includes(basename(src));
 cpSync(join(nodeRoot, "android/autolinking"), join(distDir, "android/autolinking"), { recursive: true, filter: ignoreGradle });
 cpSync(join(nodeRoot, "android/link"), join(distDir, "android/link"), { recursive: true, filter: ignoreGradle });
+// Tests of Kotlin in TypeScript: a build that a project includes, as it does the autolinking plugin's.
+cpSync(join(repoRoot, "packages/dev/improve/rexc/android/testing"), join(distDir, "android/testing"), { recursive: true, filter: ignoreGradle });
 // Mirror the cpp classifier's layout so standalone apps can compile the same bridge as Expo: upstream's sources with
 // Rexc's changes (repos.gen, from `vp install`), then Rexc's own beside them.
 const androidUpstream = join(repoRoot, "repos.gen/expo-modules-v2-android");
