@@ -21,6 +21,8 @@ export interface KotlinError {
   /** The name of its class, such as `java.lang.IllegalStateException`. */
   readonly type: string;
   readonly message: string | null;
+  /** The `code` of an exception that has one. */
+  readonly code: string | null;
   readonly stack: string;
   readonly cause: KotlinError | null;
 }

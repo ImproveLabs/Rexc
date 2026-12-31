@@ -1325,7 +1325,14 @@ test("a shelf that is full", async () => {
 
 `@RexcTest` opens an internal declaration, where it is or in a helper of the test source set. The Gradle plugin
 `dev.improve.rexc.testing` (`packages/dev/improve/rexc/android/testing`) does the rest, in projects with `org.jetbrains.kotlin.jvm`,
-`com.android.library` or `com.android.application` (made with Android Gradle Plugin 9.2.1, with its own Kotlin or with Kotlin's plugin):
+`com.android.library` or `com.android.application` (made with Android Gradle Plugin 9.2.1, with its own Kotlin or with Kotlin's plugin). The npm
+package has it as source, so that it always fits the TypeScript beside it. In `settings.gradle.kts`:
+
+```kotlin
+pluginManagement { includeBuild("node_modules/@improvelabs/rexc/android/testing") }
+includeBuild("node_modules/@improvelabs/rexc/android/testing") // For the artifacts that the plugin adds.
+```
+
 
 ```kotlin
 @RexcTest
@@ -1360,7 +1367,7 @@ test("a till counts", async () => {
   sealed or generic class, a platform's class) is an error at the declaration: a helper in the test source set takes plain values
   instead. Arguments with a default have to be given.
 - **Handles** can be answers and arguments, also in lists. The end of `await using` forgets the object and calls its `close`.
-- **Errors.** What Kotlin throws rejects its call, with `type`, `message`, `stack` and `cause` in the error's `cause`. An error that no
+- **Errors.** What Kotlin throws rejects its call, with `type`, `message`, `stack`, `cause` and the exception's own `code`, if it has one, in the error's `cause`. An error that no
   thread catches, or a full stack or heap, ends the JVM and rejects with what it printed.
 - **Suspend functions** are waited for, one call at a time. A call can't wait for a later one of the same test.
 - **An app gets nothing of it.** The annotation isn't in the class file. What serves the calls is generated into the test compilation,
@@ -1370,6 +1377,9 @@ test("a till counts", async () => {
   `main`'s marks only while it compiles `main`, whose output would then have to carry them, and a plugin would also be tied to the
   project's compiler.
 
+`PostedTasks` of the runtime takes the place of a `Handler` that code gets as an argument: `post` keeps a task, and `run` runs those that wait
+when the test says so.
+
 A test's process starts as the project's own unit tests do: `launch.json` has the class path, JVM arguments, system properties and
 environment of their Gradle task (`test`, `testDebugUnitTest`), and `rexcTesting { jvmArguments }` adds more.
 
@@ -1377,6 +1387,9 @@ environment of their Gradle task (`test`, `testDebugUnitTest`), and `rexcTesting
 generated sources, and those of its unit tests, into which what serves the calls is compiled. The TypeScript is the same for each
 variant, except that a file which only some variants have gets its client from those. Without Robolectric, Android's classes do what
 `testOptions.unitTests` says: throw, or return defaults with `isReturnDefaultValues`.
+
+`otherVariants = listOf("release")` prepares more of them, such as one that has to leave something out: `rexcTestingPrepareRelease` writes
+`rexc-testing/release/launch.json`. Their unit tests must be turned on, which Android's plugin does for `release` only when asked.
 
 **Robolectric.** `@RexcTest(robolectric = true)` on one declaration has its whole file run under the Robolectric that the project has as a
 `testImplementation`. It is the mark's and not the project's choice, since only a helper for a view needs it, and the other files

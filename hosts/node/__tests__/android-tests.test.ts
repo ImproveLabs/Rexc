@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { openKotlin, shareKotlin } from "../src/test/index.ts";
 import { createShop, servesShop } from "./android-tests-fixture/app/src/main/kotlin/example/app/shop-commands.gen.ts";
+import { createPrices, servesPrices } from "./android-tests-fixture/app/src/test/kotlin/example/app/prices-commands.gen.ts";
 import { createDiagnostics, servesDiagnostics } from "./android-tests-fixture/src/debug/kotlin/example/diagnostics-commands.gen.ts";
 import { createSizes, servesSizes } from "./android-tests-fixture/src/main/kotlin/example/sizes-commands.gen.ts";
 import { createMeterTests, servesMeterTests } from "./android-tests-fixture/src/test/kotlin/example/meter-tests-commands.gen.ts";
@@ -37,7 +38,7 @@ async function build(...args: string[]) {
 const openPictures = () => openKotlin(createPictures, { launch, serves: servesPictures });
 
 beforeAll(async () => {
-  await build("rexcTestingPrepare", "rexcTestingCheck");
+  await build("rexcTestingPrepare", "rexcTestingPrepareFreeDebug", "rexcTestingCheck");
   // Robolectric downloads Android's own classes when they are first needed.
   await using _ = await openPictures();
 }, buildTimeout);
@@ -56,6 +57,15 @@ test("the variant's own sources", async () => {
 test("a flavor of an application", async () => {
   await using shop = await openKotlin(createShop, { launch: `${fixture}/app/build/rexc-testing/launch.json`, serves: servesShop });
   expect(await shop.same({ cents: 5 })).toEqual({ cents: 5 });
+});
+
+test("each of otherVariants has a launch file", async () => {
+  const answers = [];
+  for (const variant of ["", "freeDebug/"]) {
+    await using prices = await openKotlin(createPrices, { launch: `${fixture}/app/build/rexc-testing/${variant}launch.json`, serves: servesPrices });
+    answers.push([await prices.hasClass("Price"), await prices.hasClass("Receipt")]);
+  }
+  expect(answers).toEqual([[true, true], [true, false]]);
 });
 
 test("without Robolectric it runs as the project's unit tests do", async () => {
