@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { openSwift } from "../src/test/index.ts";
 import { createCatalogueProbe, servesCatalogueProbe } from "./swift-tests-fixture/clients/catalogue-probe-commands.gen.ts";
+import { createCounterProbe, servesCounterProbe } from "./swift-tests-fixture/clients/counter-probe-commands.gen.ts";
 import { createLampProbe, servesLampProbe } from "./swift-tests-fixture/clients/lamp-probe-commands.gen.ts";
 import { createRouteProbe, servesRouteProbe } from "./swift-tests-fixture/clients/route-probe-commands.gen.ts";
 import { type Box, createShelfProbe, servesShelfProbe } from "./swift-tests-fixture/clients/shelf-probe-commands.gen.ts";
@@ -200,6 +201,29 @@ describe.skipIf(process.platform !== "darwin")("Swift", () => {
     });
   });
 
+  describe("Mac Catalyst", () => {
+    const catalyst = path.join(fixture, ".build/out/Products/Debug-maccatalyst/CounterTests.xctest");
+    const openCounter = () => openSwift(createCounterProbe, { bundle: catalyst, serves: servesCounterProbe, catalyst: true });
+
+    beforeAll(() => build("--build-tests", "--triple", `${process.arch === "arm64" ? "arm64" : "x86_64"}-apple-ios18.0-macabi`), 900_000);
+
+    test("code that needs UIKit", async () => {
+      await using probe = await openCounter();
+      await using counter = await probe.Counter.create("apples");
+      expect(await counter.text()).toBe("apples");
+      const [width, height] = await counter.size([0, 0, 0, 0]);
+      expect(width).toBeGreaterThan(20);
+      expect(height).toBeGreaterThan(10);
+      expect(await counter.size([1, 2, 3, 4])).toEqual([width + 6, height + 4]);
+      expect(await probe.Counter.centered([60, 80], [100, 100])).toEqual([10, 20, 10, 20]);
+      expect(await probe.Counter.place()).toBe("Catalyst");
+    });
+
+    test("a bundle for Catalyst that is opened as one for macOS says so", async () => {
+      await expect(openSwift(createCounterProbe, { bundle: catalyst, serves: servesCounterProbe })).rejects.toThrow("ended");
+    });
+  });
+
   test("a release build of the library has nothing of the tests", async () => {
     await build("-c", "release", "--product", "Depot");
     const library = fs.readFileSync(path.join(fixture, ".build/release/libDepot.dylib"));
@@ -236,6 +260,10 @@ describe.skipIf(process.platform !== "darwin")("the generator", () => {
   test("the committed files are what it writes", async () => {
     const committed = ["--tests", "Tests/DepotTests", "--sources", "Sources/Depot", "--typescript", "clients", "--check"];
     expect(await generate(...committed)).toMatchObject({ status: 0, err: "" });
+    const counter = ["--tests", "Tests/CounterTests", "--sources", "Sources/Counter", "--typescript", "clients", "--check"];
+    expect(await generate(...counter, "--catalyst")).toMatchObject({ status: 0, err: "" });
+    // On macOS nothing of it is there.
+    expect((await generate(...counter)).status).toBe(1);
   });
 
   test("--check finds what is out of date, and what is marked no more is removed", async () => {

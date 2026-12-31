@@ -214,12 +214,13 @@ struct RexcTestConfiguration: BuildConfiguration {
   /// The modules that the sources are of.
   var modules: Set<String>
   let sdk: String?
+  let isCatalyst: Bool
 
   func isCustomConditionSet(name: String) -> Bool { conditions.contains(name) }
   func hasFeature(name: String) -> Bool { true }
   func hasAttribute(name: String) -> Bool { true }
-  func isActiveTargetOS(name: String) -> Bool { name == "macOS" || name == "OSX" }
-  func isActiveTargetEnvironment(name: String) -> Bool { false }
+  func isActiveTargetOS(name: String) -> Bool { isCatalyst ? name == "iOS" : name == "macOS" || name == "OSX" }
+  func isActiveTargetEnvironment(name: String) -> Bool { isCatalyst && name == "macCatalyst" }
   func isActiveTargetRuntime(name: String) -> Bool { name == "_ObjC" || name == "_multithreaded" }
   func isActiveTargetPointerAuthentication(name: String) -> Bool { name == "_none" }
   func isActiveTargetObjectFormat(name: String) -> Bool { name == "MachO" }
@@ -236,8 +237,12 @@ struct RexcTestConfiguration: BuildConfiguration {
     guard let module = importPath.first?.1 else { return false }
     if modules.contains(module) { return true }
     guard let sdk else { return false }
-    return ["System/Library/Frameworks/\(module).framework", "usr/lib/swift/\(module).swiftmodule"].contains {
-      FileManager.default.fileExists(atPath: "\(sdk)/\($0)")
+    // UIKit and the rest that only Catalyst has are in a folder of their own.
+    let roots = isCatalyst ? [sdk, "\(sdk)/System/iOSSupport"] : [sdk]
+    return roots.contains { root in
+      ["System/Library/Frameworks/\(module).framework", "usr/lib/swift/\(module).swiftmodule"].contains {
+        FileManager.default.fileExists(atPath: "\(root)/\($0)")
+      }
     }
   }
 
