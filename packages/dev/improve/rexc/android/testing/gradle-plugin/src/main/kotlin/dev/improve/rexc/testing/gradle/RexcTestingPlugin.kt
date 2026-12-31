@@ -23,6 +23,9 @@ interface RexcTestingExtension {
 
   /** The variant of an Android module whose sources and unit tests are used. */
   val variant: Property<String>
+
+  /** Whether the device tests (`androidTest`) of an Android module are opened too, with tasks of their own. */
+  val deviceTests: Property<Boolean>
 }
 
 /** What a kind of project has to say. */
@@ -36,7 +39,7 @@ internal class Tested(
   val libraries: FileCollection,
   /** The task that compiles the unit tests, and the one that runs them. */
   val compileTests: String,
-  val runTests: String,
+  val runTests: String?,
 )
 
 /**
@@ -49,6 +52,7 @@ class RexcTestingPlugin : Plugin<Project> {
     val extension = project.extensions.create("rexcTesting", RexcTestingExtension::class.java)
     extension.typescriptFile.convention("{name}-commands.gen.ts")
     extension.variant.convention("debug")
+    extension.deviceTests.convention(false)
     var found = false
     project.plugins.withId("org.jetbrains.kotlin.jvm") {
       found = true
@@ -75,6 +79,8 @@ class RexcTestingPlugin : Plugin<Project> {
         dependencies(project)
         // A class of its own, since the Android plugin's classes are missing from other projects.
         androidVariant(project, extension) { register(project, extension, it) }
+        deviceDependencies(project, extension)
+        androidDevice(project, extension) { registerDevice(project, extension, it) }
       }
     }
     project.afterEvaluate {
@@ -95,18 +101,35 @@ class RexcTestingPlugin : Plugin<Project> {
     project.dependencies.add("testImplementation", artifact("runtime"))
   }
 
-  private fun register(project: Project, extension: RexcTestingExtension, tested: Tested) {
-    val generator: Configuration = project.configurations.create("rexcTestingGenerator") {
+  /** Only a project with device tests gets them, and an APK of another keeps what it has. */
+  private fun deviceDependencies(project: Project, extension: RexcTestingExtension) {
+    for ((configuration, name) in listOf("androidTestCompileOnly" to "annotations", "androidTestImplementation" to "device")) {
+      project.configurations.named(configuration) { it.withDependencies { all ->
+        if (extension.deviceTests.get()) all.add(project.dependencies.create(artifact(name)))
+      } }
+    }
+  }
+
+  private fun launcher(project: Project) = project.extensions.getByType(JavaToolchainService::class.java)
+    .launcherFor(project.extensions.getByType(JavaPluginExtension::class.java).toolchain)
+
+  private fun folder(project: Project) = project.layout.buildDirectory.dir("rexc-testing")
+
+  /** Generates what serves `tested`, has it compiled with the tests, and registers what writes and checks the clients. */
+  private fun generate(project: Project, extension: RexcTestingExtension, tested: Tested, kind: String) {
+    val generator: Configuration = project.configurations.maybeCreate("rexcTestingGenerator").also {
       it.isCanBeConsumed = false
       it.isCanBeResolved = true
     }
-    project.dependencies.add(generator.name, artifact("generator"))
+    if (generator.dependencies.isEmpty()) project.dependencies.add(generator.name, artifact("generator"))
     val tasks = project.tasks
-    val launcher = project.extensions.getByType(JavaToolchainService::class.java)
-      .launcherFor(project.extensions.getByType(JavaPluginExtension::class.java).toolchain)
-    val folder = project.layout.buildDirectory.dir("rexc-testing")
+    val launcher = launcher(project)
+    val folder = folder(project).map { if (kind.isEmpty()) it else it.dir(kind.lowercase()) }
+    val onDevice = tested.runTests == null
 
-    val generate = tasks.register("rexcTestingGenerate", GenerateTests::class.java) { task ->
+    val generate = tasks.register("rexcTesting${kind}Generate", GenerateTests::class.java) { task ->
+      task.onDevice.set(onDevice)
+      if (onDevice) task.deviceSources.from(tested.written)
       task.description = "Writes what serves the declarations with @RexcTest, and the TypeScript that calls them, into the build folder."
       task.projectName.set(project.name)
       task.projectFolder.set(project.projectDir.absolutePath)
@@ -130,9 +153,6 @@ class RexcTestingPlugin : Plugin<Project> {
       it.source(generate.flatMap { task -> task.kotlin })
     }
 
-    // What is generated isn't a test of theirs, and a project may have no other.
-    tasks.withType(Test::class.java).matching { it.name == tested.runTests }.configureEach { it.failOnNoDiscoveredTests.convention(false) }
-
     fun clients(name: String, about: String, onlyCheck: Boolean) = tasks.register(name, WriteClients::class.java) { task ->
       task.group = GROUP
       task.description = about
@@ -141,14 +161,40 @@ class RexcTestingPlugin : Plugin<Project> {
       task.sources.from(tested.written)
       task.clients.set(generate.flatMap { it.clients })
       task.onlyCheck.set(onlyCheck)
-      task.fix.set("${if (project.path == ":") "" else project.path}:rexcTestingTypes")
+      task.fix.set("${if (project.path == ":") "" else project.path}:rexcTesting${kind}Types")
     }
-    clients("rexcTestingTypes", "Writes the TypeScript of the declarations with @RexcTest beside their Kotlin, to be committed.", false)
-    val check = clients("rexcTestingCheck", "Fails if the committed TypeScript differs from the declarations with @RexcTest.", true)
+    clients("rexcTesting${kind}Types", "Writes the TypeScript of the declarations with @RexcTest beside their Kotlin, to be committed.", false)
+    val check = clients("rexcTesting${kind}Check", "Fails if the committed TypeScript differs from the declarations with @RexcTest.", true)
     tasks.named("check") { it.dependsOn(check) }
+  }
+
+  private fun registerDevice(project: Project, extension: RexcTestingExtension, tested: DeviceTested) {
+    generate(project, extension, tested.sources, "Device")
+    val tasks = project.tasks
+    for (name in listOf("Types", "Check")) tasks.named("rexcTesting$name") { it.dependsOn("rexcTestingDevice$name") }
+    tasks.register("rexcTestingDevicePrepare", WriteDeviceLaunch::class.java) { task ->
+      task.group = GROUP
+      task.description = "Builds the APKs of the device tests that tests in TypeScript call, and says how to start them in rexc-testing/device.json."
+      tested.app?.let(task.app::set)
+      task.tests.set(tested.tests)
+      task.runner.set(tested.runner)
+      task.loader.set(tested.loader)
+      task.adb.set(tested.adb)
+      task.launch.set(folder(project).map { it.file("device.json") })
+    }
+  }
+
+  private fun register(project: Project, extension: RexcTestingExtension, tested: Tested) {
+    generate(project, extension, tested, "")
+    val tasks = project.tasks
+    val launcher = launcher(project)
+    val folder = folder(project)
+    val run = checkNotNull(tested.runTests)
+    // What is generated isn't a test of theirs, and a project may have no other.
+    tasks.withType(Test::class.java).matching { it.name == run }.configureEach { it.failOnNoDiscoveredTests.convention(false) }
 
     // As a provider of its own: one of the task's would run the unit tests first.
-    fun <T : Any> ofTests(read: (Test) -> T?) = project.provider { read(tasks.named(tested.runTests, Test::class.java).get()) }
+    fun <T : Any> ofTests(read: (Test) -> T?) = project.provider { read(tasks.named(run, Test::class.java).get()) }
     tasks.register("rexcTestingPrepare", WriteLaunch::class.java) { task ->
       task.group = GROUP
       task.description = "Compiles the Kotlin that tests in TypeScript call, and says how to start it in rexc-testing/launch.json."

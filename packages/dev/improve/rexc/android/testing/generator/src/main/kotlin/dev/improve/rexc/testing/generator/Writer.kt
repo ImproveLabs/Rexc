@@ -1,7 +1,7 @@
 package dev.improve.rexc.testing.generator
 
 /** The two sides of one Kotlin file: what serves its marked declarations, and the client that calls them. */
-class Writer(private val file: Reader, private val name: String, packageName: String, private val header: String) {
+class Writer(private val file: Reader, private val name: String, packageName: String, private val header: String, private val onDevice: Boolean) {
   val serves = "${name}RexcTests"
   private val packagePath = packageName.split(".").filter(String::isNotEmpty).joinToString(".", transform = ::kotlinName)
   private val main = listOf(packageName, serves).filter(String::isNotEmpty).joinToString(".")
@@ -16,11 +16,12 @@ class Writer(private val file: Reader, private val name: String, packageName: St
     appendLine("import dev.improve.rexc.testing.RexcCodecs")
     appendLine("import dev.improve.rexc.testing.RexcFields")
     appendLine("import dev.improve.rexc.testing.RexcTestCommands")
-    appendLine("import dev.improve.rexc.testing.${if (file.onRobolectric) "serveRobolectric" else "serveJvm"}")
+    val server = if (onDevice) "RexcDeviceTests" else if (file.onRobolectric) "serveRobolectric" else "serveJvm"
+    appendLine("import dev.improve.rexc.testing.$server")
     appendLine("import kotlinx.serialization.json.JsonElement")
     appendLine("import kotlinx.serialization.json.JsonNull")
     appendLine("import kotlinx.serialization.json.JsonObject")
-    appendLine("\ninternal class $serves : RexcTestCommands() {")
+    appendLine("\ninternal class $serves : RexcTestCommands()${if (onDevice) ", RexcDeviceTests" else ""} {")
     appendLine("  override suspend fun run(command: String, arguments: RexcFields): JsonElement = when (command) {")
     for (command in commands) {
       val call = command.kotlin(command.parameters.map { "arguments.read(${quoted(it.name)}, ${it.shape.codec})" })
@@ -31,10 +32,16 @@ class Writer(private val file: Reader, private val name: String, packageName: St
     appendLine("    else -> unknown(command)")
     appendLine("  }")
     for (type in file.data.values) appendCodec(type)
-    appendLine("\n  companion object {")
-    val start = if (file.onRobolectric) "serveRobolectric($serves::class.java)" else "serveJvm { $serves() }"
-    appendLine("    @JvmStatic fun main(arguments: Array<String>) = $start")
-    appendLine("  }")
+    if (onDevice) {
+      val registry = "get() = androidx.test.platform.app.InstrumentationRegistry"
+      appendLine("\n  override val instrumentation: android.app.Instrumentation $registry.getInstrumentation()")
+      appendLine("  override val arguments: android.os.Bundle $registry.getArguments()")
+    } else {
+      appendLine("\n  companion object {")
+      val start = if (file.onRobolectric) "serveRobolectric($serves::class.java)" else "serveJvm { $serves() }"
+      appendLine("    @JvmStatic fun main(arguments: Array<String>) = $start")
+      appendLine("  }")
+    }
     appendLine("}")
   }
 

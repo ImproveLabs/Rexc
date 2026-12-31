@@ -1402,14 +1402,55 @@ test("a picture is laid out", async () => {
   Each `open` has handles, an application and a main looper of its own, as each test of JUnit has. What Kotlin keeps in an `object` or a
   file stays from the test before, as do threads, so this is never the default. A crash fails its test, and the next `open` starts again.
 
-**A device** can't be used yet. Each Kotlin file with marks gets a class `<File>RexcTests`, and `serve(commands, requests, answers, loop)` of the
-runtime has the protocol and knows neither process nor socket. Missing are:
+**A device.** `rexcTesting { deviceTests = true }` opens what `main` and `androidTest` mark to tests that run on an emulator or a phone, with
+the same generated client. The project needs `androidx.test:runner` as an `androidTestImplementation`, whose `AndroidJUnitRunner` (or a
+subclass) its `testInstrumentationRunner` is.
 
-- compiling the same classes into `androidTest`, with one instrumented test that picks one by an argument and calls `serve` with the streams of
-  a `LocalSocket`, and with a `loop` or `runOnMainSync` for the main thread;
-- a `launch.json` for it, with the APKs to install and the instrumentation to start;
-- in `openKotlin`, `adb reverse` from an abstract socket to the test's, `am instrument`, the log as the output of a crash, and
-  the end of the app's process with the test.
+```kotlin
+@RexcTest
+internal class ShownBoard : AutoCloseable { // in src/androidTest/kotlin
+  private val activity = launch<BoardActivity>()
+  fun colors(columns: Int, rows: Int) = activity.board.drawn().colors(columns, rows)
+  override fun close() = onMain { activity.finish() }
+}
+```
+
+```ts
+await using client = await openKotlin(createBoardTests, { launch: "build/rexc-testing/device.json", serves: servesBoardTests });
+await using shown = await client.ShownBoard();
+expect(await shown.colors(2, 1)).toEqual([["#ff0000", "#0000ff"]]);
+```
+
+| Step | What it does |
+| --- | --- |
+| `rexcTestingDevicePrepare` | Builds the APK of the tests, and of the app that they test, and writes `device.json`. |
+| `rexc kotlin-install <device.json>`, or `installKotlin({ launch })` | Installs the APKs whose SHA-256 differs from the device's, with all permissions that they ask for. Once, before the tests. |
+| `openKotlin`, `shareKotlin` | Refuse an APK that isn't the one built last, and start the tests' process. |
+
+`rexcTestingTypes` and `rexcTestingCheck` cover `androidTest` too.
+
+- **The device** is `serial`, or `ANDROID_SERIAL`. Without one it is an error, also if only one is attached: that could be somebody's phone.
+- **A process for each `openKotlin`**, as on a JVM: `am instrument` starts it, and `am force-stop` ends it. An app can have only one, so a second client
+  of it is refused until the first is closed, also from another test run. Files, preferences and keys of the app stay from test to test.
+  `shareKotlin` keeps the process. It ends the activities of the client before that `launch` started.
+- **Calls run on the instrumentation's thread**, as JUnit's tests on a device do, so the main thread is free. `onMain { }` runs a block there, and what it
+  throws rejects the call, where `runOnMainSync` would end the process.
+- **Waiting is Kotlin's**, not a loop in TypeScript: `waitForFrame()` until a frame is drawn, `waitUntil("two taps") { … }` and `waitFor` for a condition on the main
+  thread. An event goes into a `LinkedBlockingQueue`, and a function of the helper takes the next one from it.
+- **Pictures** are `view.drawn()` or any `Bitmap`. `colors(columns, rows)` answers the colour in the middle of each cell, and `png()` all of it in base64. What
+  the system composes (a `SurfaceView`, a window) needs the helper's own `PixelCopy` or `ImageReader`.
+- **`arguments`** of `openKotlin` are what `InstrumentationRegistry.getArguments()` has. A device has no `env`.
+- **Activities and an `Application` for the tests** are in `androidTest` and its manifest. An application's tests run in the app's own process, with its
+  `Application`, or that of a runner of the project's.
+- **The end of the process** rejects its calls with what the device's log says: the exception, the tombstone of native code, an ANR, or why Android ended
+  it, and the last lines that the process logged. A device that is gone is named. A main thread that hangs without an ANR is the test runner's timeout.
+- **If the test run is killed**, the app ends too: it holds a connection that ends with the run.
+- **Not possible:** APKs split by ABI or density, a build type other than `testBuildType`, and tests obfuscated by R8.
+
+The computer connects to an abstract socket of the app through `adb`'s server, and not the app to the computer (`adb reverse`): Android lets `adb` connect to
+an app's socket, but gives apps no right to connect to one of `adb`'s, and with TCP the app under test would need the permission `INTERNET`. Other apps
+can't use the socket, which accepts only the shell and root. `AndroidJUnitRunner` takes the class that serves from the argument `runnerBuilder`, so nothing has
+`@Test`, and `connectedAndroidTest` runs nothing of it.
 
 ## 12. Platform differences kept visible
 

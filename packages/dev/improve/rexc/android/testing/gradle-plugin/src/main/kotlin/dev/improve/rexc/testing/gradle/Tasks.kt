@@ -38,6 +38,9 @@ abstract class GenerateTests @Inject constructor(private val exec: ExecOperation
   @get:Input abstract val languageVersion: Property<String>
   @get:Internal abstract val sources: ConfigurableFileCollection
   @get:Internal abstract val javaSources: ConfigurableFileCollection
+  /** Set for a device: the folders of its tests, whose clients these are. */
+  @get:Internal abstract val deviceSources: ConfigurableFileCollection
+  @get:Input abstract val onDevice: Property<Boolean>
   @get:CompileClasspath abstract val libraries: ConfigurableFileCollection
   @get:Classpath abstract val generator: ConfigurableFileCollection
   @get:Nested abstract val launcher: Property<JavaLauncher>
@@ -69,7 +72,7 @@ abstract class GenerateTests @Inject constructor(private val exec: ExecOperation
           "work" to File(temporaryDir, "ksp").absolutePath,
           "kotlin" to output.absolutePath,
           "clients" to clients.get().asFile.absolutePath,
-        ),
+        ) + if (onDevice.get()) mapOf("device" to deviceSources.files.map(File::getAbsolutePath)) else emptyMap(),
       ),
     )
     val result = exec.javaexec {

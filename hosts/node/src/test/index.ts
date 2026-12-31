@@ -4,6 +4,7 @@
  */
 import { openSession } from "./session.ts";
 
+export { type DeviceTests, installKotlin } from "./device.ts";
 export { type KotlinError, type KotlinTests, openKotlin, type SharedKotlin, shareKotlin } from "./kotlin.ts";
 export { openSwift, type SwiftTests } from "./swift.ts";
 

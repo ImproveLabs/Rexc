@@ -67,8 +67,10 @@ fun main(arguments: Array<String>) {
     kotlinOutputDir = work.resolve("kotlin")
     resourceOutputDir = work.resolve("resources")
   }.build()
-  val provider = TestsProvider(project, text("name"), text("typescriptFile")) { file ->
-    clients[file.typescriptPath] = file.typescript
+  // For a device: the folders of its tests. The clients of the others are those of the unit tests.
+  val device = request["device"]?.let { _ -> files("device") }
+  val provider = TestsProvider(project, text("name"), text("typescriptFile"), device) { file ->
+    if (file.hasClient) clients[file.typescriptPath] = file.typescript
     val target = kotlin.resolve(file.kotlinPath)
     target.parentFile.mkdirs()
     target.writeText(file.kotlin)
