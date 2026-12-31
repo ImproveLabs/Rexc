@@ -16,6 +16,9 @@ public abstract class RexcTestCommands {
 
   public abstract suspend fun run(command: String, arguments: RexcFields): JsonElement
 
+  /** What Robolectric's runner calls, as the one test of this class. */
+  public fun serveRobolectric(): Unit = serveOnMainLooper(this)
+
   protected fun unknown(command: String): Nothing =
     throw IllegalArgumentException("nothing here is `$command`: the TypeScript and the compiled Kotlin differ, so build the tests again")
 

@@ -10,6 +10,7 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Classpath
@@ -129,6 +130,8 @@ abstract class WriteLaunch : DefaultTask() {
   @get:Classpath abstract val classpath: ConfigurableFileCollection
   @get:Input abstract val java: Property<String>
   @get:Input abstract val jvmArguments: ListProperty<String>
+  /** What differs from Gradle's own. */
+  @get:Input abstract val environment: MapProperty<String, String>
   @get:Input abstract val folder: Property<String>
   @get:OutputFile abstract val launch: RegularFileProperty
 
@@ -138,6 +141,7 @@ abstract class WriteLaunch : DefaultTask() {
     val launch = mapOf(
       "java" to java.get(),
       "arguments" to jvmArguments.get() + listOf("-cp", path),
+      "environment" to environment.get(),
       "folder" to folder.get(),
     )
     this.launch.get().asFile.writeText(JsonOutput.prettyPrint(JsonOutput.toJson(launch)))

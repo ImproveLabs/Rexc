@@ -16,7 +16,7 @@ class Writer(private val file: Reader, private val name: String, packageName: St
     appendLine("import dev.improve.rexc.testing.RexcCodecs")
     appendLine("import dev.improve.rexc.testing.RexcFields")
     appendLine("import dev.improve.rexc.testing.RexcTestCommands")
-    appendLine("import dev.improve.rexc.testing.serveJvm")
+    appendLine("import dev.improve.rexc.testing.${if (file.onRobolectric) "serveRobolectric" else "serveJvm"}")
     appendLine("import kotlinx.serialization.json.JsonElement")
     appendLine("import kotlinx.serialization.json.JsonNull")
     appendLine("import kotlinx.serialization.json.JsonObject")
@@ -32,7 +32,8 @@ class Writer(private val file: Reader, private val name: String, packageName: St
     appendLine("  }")
     for (type in file.data.values) appendCodec(type)
     appendLine("\n  companion object {")
-    appendLine("    @JvmStatic fun main(arguments: Array<String>) = serveJvm($serves())")
+    val start = if (file.onRobolectric) "serveRobolectric($serves::class.java)" else "serveJvm { $serves() }"
+    appendLine("    @JvmStatic fun main(arguments: Array<String>) = $start")
     appendLine("  }")
     appendLine("}")
   }

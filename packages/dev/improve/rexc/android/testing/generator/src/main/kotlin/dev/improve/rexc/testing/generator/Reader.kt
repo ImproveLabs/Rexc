@@ -58,7 +58,12 @@ class Reader(private val file: KSFile, private val refuse: (Refused) -> Unit) {
   private val named = hashMapOf<String, String>()
   private val reached = ArrayDeque<KSClassDeclaration>()
 
+  /** Whether they are called on Robolectric's main thread. */
+  var onRobolectric = false
+    private set
+
   fun read(marked: List<KSDeclaration>) {
+    onRobolectric = marked.any { symbol -> symbol.marks().any { mark -> mark.arguments.any { it.name?.asString() == "robolectric" && it.value == true } } }
     val classes = linkedSetOf<KSClassDeclaration>()
     for (symbol in marked) attempt {
       val owner = symbol.parentDeclaration
@@ -311,7 +316,9 @@ class Reader(private val file: KSFile, private val refuse: (Refused) -> Unit) {
 
 fun reserved(file: KSFile) = setOf("Promise", "AsyncDisposable", "RexcCall", "${pascal(file.fileName.removeSuffix(".kt"))}Commands")
 
-private fun KSAnnotated.isMarked() = annotations.any {
+private fun KSAnnotated.isMarked() = marks().any()
+
+private fun KSAnnotated.marks() = annotations.filter {
   it.shortName.asString() == MARK && it.annotationType.resolve().declaration.qualifiedName?.asString() == MARK_NAME
 }
 

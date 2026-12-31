@@ -1,8 +1,10 @@
 package dev.improve.rexc.testing
 
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
@@ -14,34 +16,70 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+/** The main thread's queue of tasks, where that thread is the one that serves. */
+public fun interface RexcMainLoop {
+  /** Runs what is due once `nanoseconds` more have passed. What a task throws is not the answer of a call, and ends the process. */
+  public fun run(nanoseconds: Long)
+}
+
+/** From a task of the main thread. */
+private class TaskFailure(override val cause: Throwable) : Error(cause)
+
 /**
  * Answers the calls of one test, in their order and on this thread, until `requests` ends. What starts the process and what
  * carries the lines is the caller's: nothing here is of the desktop's JVM.
  *
  * What a call throws is its answer, except that the virtual machine itself is in trouble (no memory, no stack).
+ *
+ * With a `loop`, what a call has posted runs before the next one, and while a suspend function is waited for.
  */
-public fun serve(commands: RexcTestCommands, requests: InputStream, answers: OutputStream) {
-  for (line in requests.bufferedReader().lineSequence()) {
+public fun serve(commands: RexcTestCommands, requests: InputStream, answers: OutputStream, loop: RexcMainLoop? = null) {
+  val lines = requests.bufferedReader()
+  while (true) {
+    // The test may end without waiting for an answer.
+    val line = orNull { lines.readLine() } ?: return
+    loop?.run(0)
     val request = Json.parseToJsonElement(line).jsonObject
     val command = request.getValue("command").jsonPrimitive.content
     val answer = try {
       val arguments = RexcFields(request.getValue("arguments"), "")
-      JsonObject(mapOf("answer" to await { commands.run(command, arguments) }))
+      JsonObject(mapOf("answer" to await(loop) { commands.run(command, arguments) }))
     } catch (error: VirtualMachineError) {
       throw error
+    } catch (failure: TaskFailure) {
+      throw failure.cause
     } catch (error: Throwable) {
       JsonObject(mapOf("error" to describe(error)))
     }
-    answers.write("${ascii(answer.toString())}\n".toByteArray())
-    answers.flush()
+    orNull {
+      answers.write("${ascii(answer.toString())}\n".toByteArray())
+      answers.flush()
+    } ?: return
   }
 }
 
+private fun <T> orNull(transfer: () -> T): T? = try {
+  transfer()
+} catch (_: IOException) {
+  null
+}
+
 /** `runBlocking`, without a version of kotlinx.coroutines that the project would then be tested with. */
-private fun <T> await(block: suspend () -> T): T {
+private fun <T> await(loop: RexcMainLoop?, block: suspend () -> T): T {
   val done = LinkedBlockingQueue<Result<T>>()
   block.startCoroutine(Continuation(EmptyCoroutineContext) { done.put(it) })
-  return done.take().getOrThrow()
+  if (loop == null) return done.take().getOrThrow()
+  var last = System.nanoTime()
+  while (true) {
+    done.poll(1, TimeUnit.MILLISECONDS)?.let { return it.getOrThrow() }
+    val now = System.nanoTime()
+    try {
+      loop.run(now - last)
+    } catch (error: Throwable) {
+      throw TaskFailure(error)
+    }
+    last = now
+  }
 }
 
 private const val CAUSES = 8

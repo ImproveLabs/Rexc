@@ -4,7 +4,7 @@
  */
 import { openSession } from "./session.ts";
 
-export { type KotlinError, type KotlinTests, openKotlin } from "./kotlin.ts";
+export { type KotlinError, type KotlinTests, openKotlin, type SharedKotlin, shareKotlin } from "./kotlin.ts";
 export { openSwift, type SwiftTests } from "./swift.ts";
 
 /** Has the program run a command, and rejects with what it answers as an error. */
