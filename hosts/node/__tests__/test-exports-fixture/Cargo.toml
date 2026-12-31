@@ -1,0 +1,16 @@
+[package]
+name = "test-exports-fixture"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[features]
+
+[dependencies]
+rexc = { path = "../../../../crates/rexc" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+rexc = { path = "../../../../crates/rexc", features = ["testing"] }

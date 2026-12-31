@@ -1251,6 +1251,22 @@ as `&mut`. The attribute also writes an ignored `#[test]` that serves the module
 starts the test program with `--ignored --exact` and that path, and with a Unix socket in `REXC_TEST_SOCKET`. A line
 `{"command", "arguments"}` gets a line `{"answer"}` or `{"error"}`, in order.
 
+`openRust` of `@improvelabs/rexc/test` does that for any test runner. Each call of it starts a process of its own, so no
+test sees another one's state, and a panic rejects with what it printed:
+
+```ts
+import { openRust } from "@improvelabs/rexc/test";
+import { createTyping, servesTyping } from "../src/typing-commands.gen";
+
+test("a letter without a key", async () => {
+  await using typing = await openRust(createTyping, { program, serves: servesTyping });
+  expect(await typing.strokes("é")).toBeNull();
+});
+```
+
+`program` is what `cargo test --no-run --message-format=json` names. Building it, and knowing when it is out of date, is
+the project's.
+
 - **The module is read where it is**, so its commands take and answer the crate's own types with `rexc::Json`, and those of the
   crates that it or its tests depend on.
 - **An app gets nothing of it.** `generate` writes the same files whether a crate has tests or not, and neither command removes or
