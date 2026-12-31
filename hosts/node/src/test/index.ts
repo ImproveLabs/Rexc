@@ -1,9 +1,10 @@
 /**
- * Calls the Rust and Swift that a mark opens from a test in TypeScript (REXC.md, "Tests in TypeScript"). It needs no
+ * Calls the Rust, Swift and Kotlin that a mark opens from a test in TypeScript (REXC.md, "Tests in TypeScript"). It needs no
  * test runner of its own: `bun test`, Vitest and `node:test` all work.
  */
 import { openSession } from "./session.ts";
 
+export { type KotlinError, type KotlinTests, openKotlin } from "./kotlin.ts";
 export { openSwift, type SwiftTests } from "./swift.ts";
 
 /** Has the program run a command, and rejects with what it answers as an error. */
