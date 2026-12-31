@@ -172,13 +172,13 @@ extension RexcTestClient {
       opened.append(Opened(decl: type.decl, file: type.file, type: type, name: nil, isImplicit: true))
     }
     if !only.isEmpty {
-      let names = opened.map { names(of: $0) }
-      for wanted in only where !names.contains(where: { $0.contains(wanted) }) {
-        let known = Set(names.flatMap { $0 }).sorted().map { "`\($0)`" }.joined(separator: ", ")
+      let reachable = opened.map { names(of: $0) }
+      for wanted in only where !reachable.contains(where: { $0.contains(wanted) }) {
+        let known = Set(reachable.flatMap { $0 }).sorted().map { "`\($0)`" }.joined(separator: ", ")
         throw mark.file.problem(
           at: mark.attribute, "`\(type.swift)` has no `\(wanted)` that a test can reach", fix: known.isEmpty ? "remove `private` from it" : "name one of \(known)")
       }
-      opened = zip(opened, names).filter { !$0.1.isDisjoint(with: only) }.map(\.0)
+      opened = zip(opened, reachable).filter { !$0.1.isDisjoint(with: only) }.map(\.0)
     } else if isWhole, !opened.contains(where: { !isStatic($0.decl) && !$0.isImplicit && !$0.decl.is(InitializerDeclSyntax.self) }) {
       // Nothing can be done with an instance, so none is made.
       opened.removeAll { $0.isImplicit || $0.decl.is(InitializerDeclSyntax.self) }
