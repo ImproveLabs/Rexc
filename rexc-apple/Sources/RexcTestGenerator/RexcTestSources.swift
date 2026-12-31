@@ -13,6 +13,7 @@ struct RexcTestProblem: Error {
 final class RexcTestFile {
   let url: URL
   let isTest: Bool
+  let text: String
   let tree: SourceFileSyntax
   private let converter: SourceLocationConverter
   private let shown: String
@@ -20,7 +21,8 @@ final class RexcTestFile {
   init(_ url: URL, isTest: Bool) throws {
     self.url = url
     self.isTest = isTest
-    tree = Parser.parse(source: try String(contentsOf: url, encoding: .utf8))
+    text = try String(contentsOf: url, encoding: .utf8)
+    tree = Parser.parse(source: text)
     converter = SourceLocationConverter(fileName: url.path, tree: tree)
     let folder = FileManager.default.currentDirectoryPath + "/"
     shown = url.path.hasPrefix(folder) ? String(url.path.dropFirst(folder.count)) : url.path

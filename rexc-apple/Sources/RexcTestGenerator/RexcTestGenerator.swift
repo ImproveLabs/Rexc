@@ -11,6 +11,8 @@ private let usage = """
     --typescript <folder>  Where the TypeScript goes (beside the Swift by default)
     --module <name>        The test target's name (that of its folder by default)
     --define <name>        A condition of `#if`, besides DEBUG
+    --swift-file <name>    What the Swift files are called ("{name}.gen.swift" by default)
+    --typescript-file <name>  And those of TypeScript ("{name}.gen.ts")
     --check                Write nothing, and fail if a file would change
 
   """
@@ -22,6 +24,8 @@ private struct Options {
   var module: String
   var conditions: Set<String> = ["DEBUG"]
   var check = false
+  var swiftFile = "{name}.gen.swift"
+  var typescriptFile = "{name}.gen.ts"
 
   init(_ arguments: [String]) throws(RexcTestUsage) {
     var tests: String?
@@ -33,7 +37,9 @@ private struct Options {
         check = true
         continue
       }
-      guard ["--tests", "--sources", "--typescript", "--module", "--define"].contains(option) else {
+      guard
+        ["--tests", "--sources", "--typescript", "--module", "--define", "--swift-file", "--typescript-file"].contains(option)
+      else {
         throw RexcTestUsage(text: "unknown option `\(option)`")
       }
       guard let value = rest.popFirst() else { throw RexcTestUsage(text: "`\(option)` needs a value") }
@@ -42,6 +48,12 @@ private struct Options {
       case "--sources": sources.append(URL(fileURLWithPath: value, isDirectory: true))
       case "--typescript": typescript = value
       case "--module": module = value
+      case "--swift-file", "--typescript-file":
+        let ending = option == "--swift-file" ? ".swift" : ".ts"
+        guard value.contains("{name}"), value != "{name}\(ending)", value.hasSuffix(ending), !value.contains("/") else {
+          throw RexcTestUsage(text: "`\(option)` is a file's name with `{name}` and more in it, and ends in `\(ending)`")
+        }
+        if option == "--swift-file" { swiftFile = value } else { typescriptFile = value }
       default: conditions.insert(value)
       }
     }
@@ -75,7 +87,7 @@ public func runRexcTestGenerator(_ arguments: [String]) {
 
 private func generate(_ options: Options) throws {
   let header = rexcTestHeader(options.module)
-  let testFiles = try swiftFiles(in: options.tests, isTest: true)
+  let testFiles = try swiftFiles(in: options.tests, isTest: true).filter { !$0.text.hasPrefix(header) }
   let sourceFiles = try options.sources.flatMap { try swiftFiles(in: $0, isTest: false) }
   let configuration = RexcTestConfiguration(
     conditions: options.conditions,
@@ -83,18 +95,19 @@ private func generate(_ options: Options) throws {
     sdk: sdk())
   let sources = RexcTestSources(files: testFiles + sourceFiles, configuration: configuration)
 
+  let conformers = RexcTestConformers()
   var problems: [RexcTestProblem] = []
   var wanted: [URL: String] = [:]
   for file in testFiles {
     let marks = sources.marks.filter { $0.file === file }
     if marks.isEmpty { continue }
-    let client = RexcTestClient(file, marks: marks, sources: sources, problems: &problems)
+    let client = RexcTestClient(file, marks: marks, sources: sources, conformers: conformers, problems: &problems)
     let folder = file.url.deletingLastPathComponent()
     let stem = file.url.deletingPathExtension().lastPathComponent
     let typescript = (options.isBeside ? folder : options.typescript)
-      .appending(path: "\(rexcTestFileName(rexcTestStem(file)))-commands.gen.ts")
+      .appending(path: options.typescriptFile.replacing("{name}", with: "\(rexcTestFileName(rexcTestStem(file)))-commands"))
     for (url, text) in [
-      (folder.appending(path: "\(stem).gen.swift"), client.swiftFile(module: options.module)),
+      (folder.appending(path: options.swiftFile.replacing("{name}", with: stem)), client.swiftFile(module: options.module)),
       (typescript, client.typescriptFile(module: options.module)),
     ] {
       if wanted.updateValue(text, forKey: url) != nil {
@@ -115,7 +128,7 @@ private func generate(_ options: Options) throws {
   // The files of what is marked no more.
   let old = try files(in: options.tests) + files(in: options.typescript)
   let removed = Set(old).filter { url in
-    (url.path.hasSuffix(".gen.swift") || url.path.hasSuffix("-commands.gen.ts")) && wanted[url] == nil
+    ["swift", "ts"].contains(url.pathExtension) && wanted[url] == nil
       && (try? String(contentsOf: url, encoding: .utf8))?.hasPrefix(header) == true
   }
   let written = wanted.filter { (try? String(contentsOf: $0.key, encoding: .utf8)) != $0.value }
@@ -143,7 +156,7 @@ private func files(in folder: URL) throws -> [URL] {
 private func swiftFiles(in folder: URL, isTest: Bool) throws -> [RexcTestFile] {
   guard FileManager.default.fileExists(atPath: folder.path) else { throw RexcTestUsage(text: "there is no folder \(folder.path)") }
   return try files(in: folder.standardizedFileURL)
-    .filter { $0.pathExtension == "swift" && !(isTest && $0.path.hasSuffix(".gen.swift")) }
+    .filter { $0.pathExtension == "swift" }
     .map { try RexcTestFile($0, isTest: isTest) }
 }
 

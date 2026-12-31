@@ -22,6 +22,31 @@ enum Catalogue {
   }
 }
 
+/// Nothing here has a form in JSON of its own.
+struct Route {
+  enum Way: String { case left, right }
+
+  var stops: [Stop] = []
+  var way: Way?
+  let isOpen = true
+
+  struct Stop {
+    var name: String
+    var at: CGPoint
+  }
+
+  static func reversed(_ route: Route) -> Route {
+    Route(stops: route.stops.reversed(), way: route.way.map { $0 == .left ? .right : .left })
+  }
+
+  static func bounds(of route: Route) -> (width: Double, stops: Int, first: String?) {
+    let places = route.stops.map(\.at.x)
+    return (places.max().map { $0 - (places.min() ?? 0) } ?? 0, route.stops.count, route.stops.first?.name)
+  }
+
+  static func ends(of route: Route) -> (String?, Stop?) { (route.stops.first?.name, route.stops.last) }
+}
+
 @MainActor
 final class Notice {
   private var shown: [String] = []

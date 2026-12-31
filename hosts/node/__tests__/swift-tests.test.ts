@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { openSwift } from "../src/test/index.ts";
 import { createCatalogueProbe, servesCatalogueProbe } from "./swift-tests-fixture/clients/catalogue-probe-commands.gen.ts";
 import { createLampProbe, servesLampProbe } from "./swift-tests-fixture/clients/lamp-probe-commands.gen.ts";
+import { createRouteProbe, servesRouteProbe } from "./swift-tests-fixture/clients/route-probe-commands.gen.ts";
 import { type Box, createShelfProbe, servesShelfProbe } from "./swift-tests-fixture/clients/shelf-probe-commands.gen.ts";
 
 const fixture = fileURLToPath(new URL("swift-tests-fixture", import.meta.url));
@@ -78,6 +79,19 @@ describe.skipIf(process.platform !== "darwin")("Swift", () => {
       expect(await shelf.find("none")).toBeNull();
       expect(await probe.sizesByLabel([box("a"), heavy])).toEqual({ a: "small", b: "extra-large" });
       expect(await probe.sizesByLabel([heavy], "small")).toEqual({ b: "small" });
+    });
+
+    test("types without a form in JSON of their own, and tuples", async () => {
+      await using probe = await openCatalogue();
+      const [here, there] = [{ name: "here", at: [1, 0] as [number, number] }, { name: "there", at: [4, 2] as [number, number] }];
+      const route = { stops: [here, there], way: "left" as const, isOpen: true };
+      expect(await probe.Route.reversed(route)).toEqual({ stops: [there, here], way: "right", isOpen: true });
+      expect(await probe.Route.reversed({ stops: [], isOpen: true })).toEqual({ stops: [], isOpen: true });
+      expect(await probe.Route.bounds(route)).toEqual({ width: 3, stops: 2, first: "here" });
+      expect(await probe.Route.ends(route)).toEqual(["here", there]);
+      expect(await probe.Route.ends({ stops: [], isOpen: true })).toEqual([null, null]);
+      await using other = await openSwift(createRouteProbe, { bundle, serves: servesRouteProbe });
+      expect(await other.stops(route)).toEqual([here, there]);
     });
 
     test("Apple's types that have a known form in JSON", async () => {
@@ -250,6 +264,28 @@ describe.skipIf(process.platform !== "darwin")("the generator", () => {
     expect(swift()).toBe("// mine");
   });
 
+  test("the files can have other names", async () => {
+    write("@RexcTest func part() {}");
+    const named = [...args, "--swift-file", "-{name}.swift", "--typescript-file", "-{name}.ts"];
+    expect(await generate(...named)).toMatchObject({ status: 0, err: "" });
+    const written = ["-PartProbe.swift", "-part-probe-commands.ts", "PartProbe.swift"];
+    expect(fs.readdirSync(tests).sort()).toEqual(written);
+    expect((await generate(...named, "--check")).status).toBe(0);
+    // Under another name the old ones are gone.
+    expect((await generate(...args)).status).toBe(0);
+    expect(fs.readdirSync(tests).sort()).toEqual(["PartProbe.gen.swift", "PartProbe.swift", "part-probe-commands.gen.ts"]);
+    expect((await generate(...args, "--swift-file", "{name}.swift")).err).toContain("`--swift-file` is a file's name");
+  });
+
+  test("a type is given its JSON in one file, and only what is asked of it", async () => {
+    write("@RexcTest func a() -> P { P() }\n@RexcTest func b(_ e: E) {}", "struct P { let c = 1 }\nenum E: String { case a }");
+    fs.writeFileSync(path.join(tests, "QartProbe.swift"), "@RexcTest func c() -> P { P() }\n@RexcTest func d() -> E { .a }");
+    expect(await generate(...args)).toMatchObject({ status: 0, err: "" });
+    const conformances = (text: string) => text.match(/^extension .*/gm);
+    expect(conformances(swift())).toEqual(["extension P: Encodable {", "extension E: Decodable {}"]);
+    expect(conformances(fs.readFileSync(path.join(tests, "QartProbe.gen.swift"), "utf8"))).toEqual(["extension E: Encodable {}"]);
+  });
+
   test("what is under `#if` stays under it", async () => {
     write("#if canImport(AppKit) && DEBUG\n@RexcTest func part() {}\n#endif\n#if os(iOS)\n@RexcTest func other(_: () -> Void) {}\n#endif");
     expect(await generate(...args)).toMatchObject({ status: 0, err: "" });
@@ -258,7 +294,10 @@ describe.skipIf(process.platform !== "darwin")("the generator", () => {
 
   test.each([
     ["a closure", "@RexcTest func a(_ body: () -> Void) {}", "", "1:26: error: a test can't pass or get a closure"],
-    ["a tuple", "@RexcTest func a() -> (Int, Int) { (1, 2) }", "", "JSON has no tuples"],
+    ["a tuple as an argument", "@RexcTest func a(_ b: (Int, Int)) {}", "", "a tuple is an answer by itself"],
+    ["a tuple in an array", "@RexcTest func a() -> [(Int, Int)] { [] }", "", "a tuple is an answer by itself"],
+    ["a tuple that may be missing", "@RexcTest func a() -> (Int, Int)? { nil }", "", "a tuple is an answer by itself"],
+    ["a tuple with one name", "@RexcTest func a() -> (b: Int, Int) { (1, 2) }", "", "name all of them, or none"],
     ["inout", "@RexcTest func a(_ b: inout Int) {}", "", "`inout`"],
     ["a generic function", "@RexcTest func a<T>(_ b: T) {}", "", "a generic function"],
     ["many arguments", "@RexcTest func a(_ b: Int...) {}", "", "variable number"],
@@ -267,12 +306,11 @@ describe.skipIf(process.platform !== "darwin")("the generator", () => {
     ["an unknown type", "@RexcTest func a() -> Elsewhere { fatalError() }", "", "`Elsewhere` is not in the sources"],
     ["a private function", "@RexcTest private func a() {}", "", "private to its file"],
     ["a private type", "private struct P: Codable {}\n@RexcTest func a(_ p: P) {}", "", "`P` is private"],
-    ["a struct without Codable", "@RexcTest func a() -> P { P() }", "struct P {}", "`P` is not `Codable`"],
-    ["a field that can't be passed", "@RexcTest func a() -> P { P() }", "struct P: Codable {\n  var d: D\n}\nstruct D {}", "Part.swift:2:10: error: `D` is not `Codable`"],
+    ["a struct that hides something", "@RexcTest func a() -> P { P() }", "struct P { private var b = 1 }", "its `b` is private"],
+    ["a struct that is made of something else", "@RexcTest func a(_ p: P) {}", "struct P { var b: Int\ninit(c: Int) { b = c } }", "no initializer takes just its properties"],
+    ["a field that can't be passed", "@RexcTest func a() -> P { P() }", "struct P: Codable {\n  var d: D\n}\nclass D {}", "Part.swift:2:10: error: `D` is no value"],
     ["a struct that writes itself", "@RexcTest func a() -> P { P() }", "struct P: Codable { func encode(to e: Encoder) {} }", "writes its own JSON"],
-    ["an answer that is only Decodable", "@RexcTest func a() -> P { P() }", "struct P: Decodable {}", "`P` is not `Codable`"],
     ["an enum with values", "@RexcTest func a() -> E { .a(1) }", "enum E: Codable { case a(Int) }", "without `String` raw values"],
-    ["an enum without Codable", "@RexcTest func a() -> E { .a }", "enum E: String { case a }", "add `extension E: Codable {}`"],
     ["a class that isn't opened", "@RexcTest func a() -> C { C() }", "class C {}", "open it in this file with `@RexcTest extension C {}`"],
     ["handles inside a value", "@RexcTest func a() -> [C] { [] }\n@RexcTest extension C {}", "class C { var a = 1 }", "not inside another value"],
     ["dictionaries by other keys", "@RexcTest func a() -> [Bool: Int] { [:] }", "", "`String` or `Int` keys"],

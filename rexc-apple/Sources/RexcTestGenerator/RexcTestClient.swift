@@ -46,7 +46,10 @@ private struct Opened {
 
 extension RexcTestClient {
   /// Reads what `marks` of `file` open. Each problem that it meets goes to `problems`.
-  init(_ file: RexcTestFile, marks: [RexcTestMark], sources: RexcTestSources, problems: inout [RexcTestProblem]) {
+  init(
+    _ file: RexcTestFile, marks: [RexcTestMark], sources: RexcTestSources, conformers: RexcTestConformers,
+    problems: inout [RexcTestProblem]
+  ) {
     var opened: [Opened] = []
     for mark in marks {
       do {
@@ -59,7 +62,7 @@ extension RexcTestClient {
       item.type != nil && !item.isImplicit && !item.decl.is(InitializerDeclSyntax.self) && !Self.isStatic(item.decl)
     }
     self.file = file
-    types = RexcTestTypes(sources: sources, objects: Set(instance.compactMap(\.type?.swift)))
+    types = RexcTestTypes(sources: sources, objects: Set(instance.compactMap(\.type?.swift)), conformers: conformers)
     for item in opened {
       do {
         try add(item, sources)
@@ -266,7 +269,7 @@ extension RexcTestClient {
     let place = "\(owner(item, isStatic: isStatic))`\(property.name)`"
     let name = item.name ?? property.name
     append(item, name: name, isStatic: isStatic, [], answer, swift: "\(waits ? "await " : "")\(place)", comment: comment)
-    guard property.canBeSet, !isolated, answer.object == nil,
+    guard property.canBeSet, !isolated, answer.object == nil, answer.tuple == nil,
       let argument = try? types.shape(type, from: scope, in: item.file, .argument)
     else { return }
     append(
