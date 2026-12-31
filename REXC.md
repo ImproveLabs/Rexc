@@ -1274,6 +1274,50 @@ the project's.
 - Two files of tests may each have a type of one name: a client has only the types that its own commands reach.
 - What carries the calls is the test runner's, as for other commands.
 
+#### Swift
+
+A test calls internal Swift the same way, in a macOS process. `@RexcTest` goes on a declaration of a test target that has
+`@testable import` of the module under test. An empty extension needs no wrapper: it opens what the module declares.
+
+```swift
+import RexcTesting // a product of Rexc's Swift package, for test targets only
+@testable import Depot
+
+@RexcTest extension Shelf {}                          // every member that is not private
+@RexcTest(only: "hold", "held") extension Lamp {}     // these, when others can't be opened
+@RexcTest func half(of value: Double) -> Double { value / 2 }
+```
+
+`rexc swift-tests --tests Tests/DepotTests --sources Sources/Depot` reads the sources with swift-syntax and writes, for
+`ShelfProbe.swift`, `ShelfProbe.gen.swift` beside it and `shelf-probe-commands.gen.ts` (`--typescript` names another folder).
+Both are committed, and `--check` compares them. `swift build --build-tests` builds the program.
+
+```ts
+import { openSwift } from "@improvelabs/rexc/test";
+
+test("a shelf that is full", async () => {
+  await using probe = await openSwift(createShelfProbe, { bundle, serves: servesShelfProbe });
+  await using shelf = await probe.Shelf.create(1);
+  expect(await shelf.put({ label: "a", size: "small" })).toBe(1);
+  await expect(shelf.put({ label: "b", size: "small" })).rejects.toThrow("Overloaded");
+});
+```
+
+- **Members** may be static or not, `throws`, `async`, `mutating`, and on any actor. A property is a function (`held()`), and
+  `setNote(value)` sets one. An initializer is `create`. Two of one name need `@RexcTest(name: "other")`. A default isn't used: the
+  test passes the argument.
+- **Values** are numbers, `Bool`, `String`, `URL`, `UUID`, `Data` (base64), Core Graphics' points, sizes and rectangles (arrays, as
+  `Codable` writes them), `Codable` structs, enums with `String` raw values, and optionals, arrays, sets and dictionaries of these.
+- **A type with open members that aren't static is a handle.** Swift keeps the object, or the struct in place, until the test
+  disposes it. A handle can be an argument or an answer, but not inside another value.
+- **What Swift throws** is the `cause` of the rejection: the JSON of an `Encodable` error, else its text. An integer that JavaScript
+  doesn't hold exactly is refused in both directions.
+- **Calls run one after another on the main actor**, which is free while an `async` one waits. As in an XCTest, a function that
+  isn't `async` and waits for the main thread waits forever.
+- Closures, tuples, generics, `inout`, `Date` and structs that write their own JSON are errors at their declaration. A function in
+  the test target says what to do with them.
+- **An app gets nothing of it**: the marks, the generated Swift and `RexcTesting` are only in the test target.
+
 ## 12. Platform differences kept visible
 
 One declaration does not pretend the platforms are the same:

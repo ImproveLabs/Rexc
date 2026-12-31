@@ -33,6 +33,7 @@ import {
 } from "../src/autolinking/index.ts";
 import { rexcNodeTypesCommand } from "./rexc-node-types-command.ts";
 import { explainAutolinking } from "../src/autolinking/explain.ts";
+import { runSwiftTests } from "../src/autolinking/swift-tests.ts";
 import { findCrateManifest, REXC_CRATES } from "../src/autolinking/crate.ts";
 
 function findProjectRoot(start: string): string {
@@ -383,6 +384,14 @@ const cargoCommand = defineCommand({
   },
 });
 
+const swiftTestsCommand = defineCommand({
+  meta: { name: "swift-tests", description: "Generate what tests in TypeScript call a test target's Swift through (see --help of it)" },
+  run({ rawArgs }) {
+    const status = runSwiftTests(rexcPathsFor(process.cwd()), rawArgs);
+    if (status !== 0) process.exitCode = status;
+  },
+});
+
 export const rexcCommand = defineCommand({
   meta: {
     name: "rexc",
@@ -396,6 +405,7 @@ export const rexcCommand = defineCommand({
     autolinking: autolinkingCommand,
     rust: rustCommand,
     cargo: cargoCommand,
+    "swift-tests": swiftTestsCommand,
     "node-types": rexcNodeTypesCommand,
   },
 });

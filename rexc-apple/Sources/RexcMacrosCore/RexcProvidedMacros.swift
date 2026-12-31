@@ -14,6 +14,7 @@ public let rexcProvidedMacros: [String: Macro.Type] = [
   "RexcSpecMacro": RexcSpecMacro.self,
   "RexcExpoSpecMacro": RexcExpoSpecMacro.self,
   "RexcNodeRecordMacro": RexcNodeRecordMacro.self,
+  "RexcTestMacro": RexcTestMacro.self,
 ]
 
 /// Runs the compiler plugin server of the Rexc macros on stdin and stdout.

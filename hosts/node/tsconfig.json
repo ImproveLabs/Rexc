@@ -18,6 +18,8 @@
     "scripts",
     "__tests__/typegen.cases.ts",
     "__tests__/generated",
+    "__tests__/swift-tests.test.ts",
+    "__tests__/swift-tests-fixture/clients",
     "__tests__/web-codec-roundtrip.test.ts",
     "__tests__/web-fixture/web-roundtrip.test.ts",
     "__tests__/web-fixture/platform.ts",

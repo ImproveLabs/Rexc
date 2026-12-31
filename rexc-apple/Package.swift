@@ -36,6 +36,8 @@ let package = Package(
   products: [
     .library(name: "RexcCore", targets: ["RexcCore"]),
     .library(name: "RexcAppleFixture", type: .dynamic, targets: ["RexcAppleFixture"]),
+    // For test targets only: what a test in TypeScript calls Swift through.
+    .library(name: "RexcTesting", targets: ["RexcTesting"]),
     // The Node half. A module library that depends on it is a Node-API add-on.
     .library(name: "RexcNodeAPI", targets: ["RexcNodeAPI"]),
   ],
@@ -51,12 +53,15 @@ let package = Package(
         .product(name: "_SwiftCompilerPluginMessageHandling", package: "swift-syntax"),
       ] + swiftSyntax
     ),
+    // Writes what a test in TypeScript calls Swift through. The macros' program runs it (`rexc swift-tests`), as it already ships.
+    .target(name: "RexcTestGenerator", dependencies: swiftSyntax),
     .macro(
       name: "RexcMacros",
-      dependencies: ["RexcMacrosCore", .product(name: "SwiftCompilerPlugin", package: "swift-syntax")] + swiftSyntax
+      dependencies: ["RexcMacrosCore", "RexcTestGenerator", .product(name: "SwiftCompilerPlugin", package: "swift-syntax")] + swiftSyntax
     ),
     .target(name: "RexcCoreC"),
     .target(name: "RexcCore", dependencies: ["RexcCoreC", "RexcMacros"]),
+    .target(name: "RexcTesting", dependencies: ["RexcMacros"]),
     // A module that the Rust end-to-end tests call (`rust/rexc-apple-fixture`).
     .target(
       name: "RexcAppleFixture",

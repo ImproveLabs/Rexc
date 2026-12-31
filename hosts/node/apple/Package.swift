@@ -15,6 +15,8 @@ let package = Package(
   platforms: [.macOS(.v15), .iOS(.v18)],
   products: [
     .library(name: "RexcCore", targets: ["RexcCore"]),
+    // For test targets only: what a test in TypeScript calls Swift through.
+    .library(name: "RexcTesting", targets: ["RexcTesting"]),
     // The Node half. A module library that depends on it is a Node-API add-on.
     .library(name: "RexcNodeAPI", targets: ["RexcNodeAPI"]),
   ],
@@ -25,6 +27,7 @@ let package = Package(
       cSettings: [.unsafeFlags(["-O3"], .when(configuration: .release))]
     ),
     .target(name: "RexcCore", dependencies: ["RexcCoreC"], path: "RexcCore"),
+    .target(name: "RexcTesting", path: "RexcTesting"),
     // Node-API's C headers, vendored from Node 26.15.0 (MIT). Node-API's functions are found in the process that
     // loads the add-on.
     .systemLibrary(name: "RexcCNodeAPI", path: "RexcCNodeAPI"),

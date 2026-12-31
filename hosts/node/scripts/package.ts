@@ -103,7 +103,7 @@ mkdirSync(join(distDir, "apple"), { recursive: true });
 copyFileSync(join(repoRoot, "repos/expo-modules-macros/LICENSE"), join(distDir, "apple/LICENSE"));
 copyFileSync(join(nodeRoot, "apple/rexc_modules.rb"), join(distDir, "apple/rexc_modules.rb"));
 copyFileSync(join(repoRoot, "rexc-apple/RexcCore.podspec"), join(distDir, "apple/RexcCore.podspec"));
-for (const dir of ["RexcCore", "RexcCoreC", "rexc-jsi", "RexcExpoJSI", "RexcCNodeAPI", "RexcNodeAPI"]) {
+for (const dir of ["RexcCore", "RexcCoreC", "rexc-jsi", "RexcExpoJSI", "RexcCNodeAPI", "RexcNodeAPI", "RexcTesting"]) {
   cpSync(join(repoRoot, "rexc-apple/Sources", dir), join(distDir, "apple", dir), { recursive: true });
 }
 // Swift Package Manager: RexcCore and the Node half, with the macros taken from bin/RexcMacros.
