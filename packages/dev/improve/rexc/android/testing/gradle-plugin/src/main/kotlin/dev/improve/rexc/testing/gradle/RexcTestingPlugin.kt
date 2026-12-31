@@ -27,7 +27,7 @@ interface RexcTestingExtension {
 class RexcTestingPlugin : Plugin<Project> {
   override fun apply(project: Project) {
     val extension = project.extensions.create("rexcTesting", RexcTestingExtension::class.java)
-    extension.typescriptFile.convention("{name}-tests.gen.ts")
+    extension.typescriptFile.convention("{name}-commands.gen.ts")
     var found = false
     project.plugins.withId("org.jetbrains.kotlin.jvm") {
       found = true

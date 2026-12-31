@@ -1289,7 +1289,7 @@ internal class Till(private val limit: Int) : AutoCloseable {
 
 ```ts
 import { openKotlin } from "@improvelabs/rexc/test";
-import { createTill, servesTill } from "../src/main/kotlin/example/till-tests.gen";
+import { createTill, servesTill } from "../src/main/kotlin/example/till-commands.gen";
 
 test("a till counts", async () => {
   await using client = await openKotlin(createTill, { launch: "build/rexc-testing/launch.json", serves: servesTill });

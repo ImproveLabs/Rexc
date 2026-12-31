@@ -1,9 +1,9 @@
 import { beforeAll, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { type KotlinError, openKotlin } from "../src/test/index.ts";
-import { createTicketNumbers, servesTicketNumbers } from "./kotlin-tests-fixture/src/main/kotlin/example/ticket-numbers-tests.gen.ts";
-import { createTill, servesTill } from "./kotlin-tests-fixture/src/main/kotlin/example/till-tests.gen.ts";
-import { createHelpers, servesHelpers } from "./kotlin-tests-fixture/src/test/kotlin/example/helpers-tests.gen.ts";
+import { createTicketNumbers, servesTicketNumbers } from "./kotlin-tests-fixture/src/main/kotlin/example/ticket-numbers-commands.gen.ts";
+import { createTill, servesTill } from "./kotlin-tests-fixture/src/main/kotlin/example/till-commands.gen.ts";
+import { createHelpers, servesHelpers } from "./kotlin-tests-fixture/src/test/kotlin/example/helpers-commands.gen.ts";
 
 const fixture = fileURLToPath(new URL("kotlin-tests-fixture", import.meta.url));
 const launch = `${fixture}/build/rexc-testing/launch.json`;
@@ -195,10 +195,10 @@ test("the project's jar and what it depends on have nothing of the tests", async
 test("clients that differ from the Kotlin fail the check", async () => {
   const { code, output } = await gradle("rexcTestingCheck", "-Pextra=stale");
   expect(code).not.toBe(0);
-  expect(output).toContain("src/stale/kotlin/example/added-tests.gen.ts");
-  expect(output).toContain("src/stale/kotlin/example/removed-tests.gen.ts");
+  expect(output).toContain("src/stale/kotlin/example/added-commands.gen.ts");
+  expect(output).toContain("src/stale/kotlin/example/removed-commands.gen.ts");
   expect(output).toContain("run `gradlew :rexcTestingTypes`");
-  expect(output).not.toContain("till-tests.gen.ts");
+  expect(output).not.toContain("till-commands.gen.ts");
 }, buildTimeout);
 
 test("what can't be opened is refused where it is declared", async () => {
