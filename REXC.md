@@ -1336,8 +1336,20 @@ swift build --build-tests --triple arm64-apple-ios18.0-macabi   # leaves .build/
   `codesign --force --sign - <framework>` after the build.
 - There is no app in the process: no scene, no window on a screen, and none of the app's `Info.plist` or entitlements.
 
-**On a phone: not built.** This is how `openSwift` would start there, for what Catalyst hasn't got: the app's own process, its Rust
-library, the camera, ReplayKit, real entitlements. The probes, clients and tests stay as they are, and only the start differs:
+**With the app's Rust library:** build the link crate for the same platform, and link it into the test bundle. The modules that it registers
+and the closures that it gives Swift are then the real ones.
+
+```sh
+cargo rustc -p rexc-app --lib --release --target aarch64-apple-ios-macabi --crate-type staticlib
+```
+
+- `rexc_link_start()` starts it, as the app does when it is loaded. Give the test a home folder of its own (`env`: `HOME` and
+  `CFFIXED_USER_HOME`) if the start writes files.
+- The library needs `rexc_apple_<Class>_vtable` of each Swift module. One whose Swift isn't in the bundle can return a table of zeros: binding
+  that module then fails with an error, and the others work.
+- `rexc::js::find` (`rexc-jsi/Registry.h`, in `RexcCoreC`) has what is registered for JavaScript.
+
+**On a phone: not built.** This is how `openSwift` would start there, for what Catalyst hasn't got: the app's own process, the camera, ReplayKit, real entitlements. The probes, clients and tests stay as they are, and only the start differs:
 
 ```ts
 const phone = shareSwift(createCounterProbe, { xctestrun, device, serves: servesCounterProbe });
