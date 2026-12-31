@@ -1,6 +1,6 @@
 import { beforeAll, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { type KotlinError, openKotlin } from "../src/test/index.ts";
+import { type KotlinError, openKotlin, shareKotlin } from "../src/test/index.ts";
 import { createQueue, servesQueue } from "./kotlin-tests-fixture/src/test/kotlin/example/queue-commands.gen.ts";
 import { createTicketNumbers, servesTicketNumbers } from "./kotlin-tests-fixture/src/main/kotlin/example/ticket-numbers-commands.gen.ts";
 import { createTill, servesTill } from "./kotlin-tests-fixture/src/main/kotlin/example/till-commands.gen.ts";
@@ -107,6 +107,22 @@ test("disposal closes an object, once", async () => {
   await till[Symbol.asyncDispose]();
   expect(await client.Tills.labels()).toEqual(["closed"]);
   await expect(till.paid()).rejects.toThrow("was disposed or is of another process");
+});
+
+test("the end of a client closes what is left, the newest first", async () => {
+  const shared = shareKotlin(createTill, { launch, serves: servesTill });
+  try {
+    {
+      await using client = await shared.open();
+      for (const label of ["first", "second", "third"]) await (await client.Till(1)).setLabel(label);
+      await using scoped = await client.Till(1);
+      await scoped.setLabel("scoped");
+    }
+    await using client = await shared.open();
+    expect(await client.Tills.labels()).toEqual(["scoped", "third", "second", "first"]);
+  } finally {
+    await shared.close();
+  }
 });
 
 test("each test has a JVM of its own", async () => {

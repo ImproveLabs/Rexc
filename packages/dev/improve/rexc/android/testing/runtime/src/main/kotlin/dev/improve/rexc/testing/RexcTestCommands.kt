@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 public abstract class RexcTestCommands {
   // A handle of another process must not name an object of this one.
   private val process = Random.nextInt().toUInt().toString(16)
-  private val objects = HashMap<String, Any>()
+  private val objects = LinkedHashMap<String, Any>()
   private val handles = IdentityHashMap<Any, String>()
   private var made = 0
 
@@ -44,6 +44,19 @@ public abstract class RexcTestCommands {
     val found = objects.remove(arguments.read("this", RexcCodecs.string)) ?: return JsonNull
     handles.remove(found)
     (found as? AutoCloseable)?.close()
+    return JsonNull
+  }
+
+  /** Closes what the test still holds, the newest first. One that fails keeps none of the others open. */
+  internal fun disposeAll(): JsonElement {
+    val left = objects.values.reversed()
+    objects.clear()
+    handles.clear()
+    val failures = left.mapNotNull { runCatching { (it as? AutoCloseable)?.close() }.exceptionOrNull() }
+    failures.firstOrNull()?.let { first ->
+      failures.drop(1).filter { it !== first }.forEach(first::addSuppressed)
+      throw first
+    }
     return JsonNull
   }
 }

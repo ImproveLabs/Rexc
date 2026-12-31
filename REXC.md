@@ -1366,7 +1366,8 @@ test("a till counts", async () => {
   as keys, and nullable ones. A `Long` that JavaScript doesn't hold exactly is refused on both sides. Anything else (a function, a
   sealed or generic class, a platform's class) is an error at the declaration: a helper in the test source set takes plain values
   instead. Arguments with a default have to be given.
-- **Handles** can be answers and arguments, also in lists. The end of `await using` forgets the object and calls its `close`.
+- **Handles** can be answers and arguments, also in lists. The end of `await using` forgets the object and calls its `close`. The end of the client
+  does so for all that are left, the newest first, unless a call is still unanswered. What a `close` throws rejects it.
 - **Errors.** What Kotlin throws rejects its call, with `type`, `message`, `stack`, `cause` and the exception's own `code`, if it has one, in the error's `cause`. An error that no
   thread catches, or a full stack or heap, ends the JVM and rejects with what it printed.
 - **Suspend functions** are waited for, one call at a time. A call can't wait for a later one of the same test.

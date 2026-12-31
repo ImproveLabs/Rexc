@@ -43,7 +43,7 @@ public fun serve(commands: RexcTestCommands, requests: InputStream, answers: Out
     val command = request.getValue("command").jsonPrimitive.content
     val answer = try {
       val arguments = RexcFields(request.getValue("arguments"), "")
-      JsonObject(mapOf("answer" to await(loop) { commands.run(command, arguments) }))
+      JsonObject(mapOf("answer" to await(loop) { if (command == DISPOSE_ALL) commands.disposeAll() else commands.run(command, arguments) }))
     } catch (error: VirtualMachineError) {
       throw error
     } catch (failure: TaskFailure) {
@@ -57,6 +57,9 @@ public fun serve(commands: RexcTestCommands, requests: InputStream, answers: Out
     } ?: return
   }
 }
+
+/** The last command of a test. The end of a single object is `~` and its class. */
+private const val DISPOSE_ALL = "~"
 
 private fun <T> orNull(transfer: () -> T): T? = try {
   transfer()

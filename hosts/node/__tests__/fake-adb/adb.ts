@@ -98,6 +98,7 @@ async function instrument(command: string) {
           fs.writeFileSync(at("state"), "device not found");
           process.exit(1);
         } else if (command === "echo") say({ answer: given.text });
+        else if (command === "~") say({ answer: null });
         else say({ error: { type: "java.lang.IllegalStateException", message: "not now", stack: "", cause: null } });
       }
     });

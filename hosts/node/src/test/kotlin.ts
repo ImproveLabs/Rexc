@@ -116,9 +116,25 @@ async function program(tests: KotlinTests, isShared = false): Promise<Program> {
 
 function opened<Client extends object>(create: (call: RexcCall) => Client, session: Session): Opened<Client> {
   // An object's end is a call named `~Till`. With the process it is gone too, and `await using` must not fail for that as well.
-  const call: RexcCall = (command, args) =>
-    command.startsWith("~") && session.hasEnded() ? Promise.resolve(null) : session.call(command, args);
-  return Object.assign(create(call), { [Symbol.asyncDispose]: session.close });
+  let unanswered = 0;
+  const call: RexcCall = async (command, args) => {
+    if (command.startsWith("~") && session.hasEnded()) return null;
+    unanswered++;
+    try {
+      return await session.call(command, args);
+    } finally {
+      unanswered--;
+    }
+  };
+  const close = async () => {
+    try {
+      // What the test still holds, as a device keeps a display or a file that nobody closes. A call that hangs would never let it run.
+      if (unanswered === 0) await call("~", {});
+    } finally {
+      await session.close();
+    }
+  };
+  return Object.assign(create(call), { [Symbol.asyncDispose]: close });
 }
 
 function refused(error: unknown): Error {
