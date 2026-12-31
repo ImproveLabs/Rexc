@@ -26,7 +26,7 @@ extension RexcTestClient {
       final class \(name): XCTestCase {
         @MainActor func testServes() async throws {
           guard RexcTestServer.isAsked else { throw XCTSkip("a test in TypeScript starts this") }
-          await RexcTestServer.serve(answer\(name))
+          await RexcTestServer.serve { try await answer\(name)($0) }
         }
       }
 

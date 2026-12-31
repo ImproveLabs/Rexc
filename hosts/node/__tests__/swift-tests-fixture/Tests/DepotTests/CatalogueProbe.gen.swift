@@ -9,7 +9,7 @@ import XCTest
 final class RexcServes_DepotTests_CatalogueProbe: XCTestCase {
   @MainActor func testServes() async throws {
     guard RexcTestServer.isAsked else { throw XCTSkip("a test in TypeScript starts this") }
-    await RexcTestServer.serve(answerRexcServes_DepotTests_CatalogueProbe)
+    await RexcTestServer.serve { try await answerRexcServes_DepotTests_CatalogueProbe($0) }
   }
 }
 
