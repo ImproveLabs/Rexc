@@ -2,11 +2,23 @@ use crate::codes;
 use crate::diagnostic::Diagnostic;
 use crate::types;
 
-/// A module compiled only by the Rust test harness.
+/// Something compiled only by the Rust test harness: `cfg(test)`, or `cfg(all(...))` with that among its conditions.
 pub fn test_only(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|attr| {
-        attr.path().is_ident("cfg") && attr.parse_args::<syn::Path>().is_ok_and(|predicate| predicate.is_ident("test"))
-    })
+    fn needs_test(predicate: &syn::Meta) -> bool {
+        use syn::parse::Parser;
+        match predicate {
+            syn::Meta::Path(path) => path.is_ident("test"),
+            syn::Meta::List(list) if list.path.is_ident("all") => {
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated
+                    .parse2(list.tokens.clone())
+                    .is_ok_and(|every| every.iter().any(needs_test))
+            }
+            _ => false,
+        }
+    }
+    attrs
+        .iter()
+        .any(|attr| attr.path().is_ident("cfg") && attr.parse_args::<syn::Meta>().is_ok_and(|it| needs_test(&it)))
 }
 
 /// Finds a conditional attribute that can change the declaration Rexc sees.

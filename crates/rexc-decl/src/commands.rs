@@ -18,6 +18,8 @@ pub struct CommandsDecl {
     /// Its file, relative to the crate.
     pub file: String,
     pub imports: TypeImports,
+    /// Only the tests have it ([`crate::read_tests()`]).
+    pub test: bool,
 }
 
 #[derive(Clone)]
@@ -91,7 +93,7 @@ pub fn read_commands(item: &syn::ItemImpl) -> Result<CommandsDecl> {
     }
     let docs = crate::doc_text(&item.attrs);
     let (module, file, imports) = Default::default();
-    Ok(CommandsDecl { name, commands, docs, module, file, imports })
+    Ok(CommandsDecl { name, commands, docs, module, file, imports, test: false })
 }
 
 fn read_command(function: &syn::ImplItemFn, owner: &syn::Ident) -> Result<Command> {

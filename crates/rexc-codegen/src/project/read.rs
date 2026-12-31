@@ -5,7 +5,7 @@ use crate::native_files::Native;
 use rexc_decl::codes::PACKAGE;
 use rexc_decl::Declarations;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
@@ -45,6 +45,10 @@ pub struct Project {
     pub kotlin_file: String,
     /// The template of the Swift files' names (`swift-file`).
     pub swift_file: String,
+    /// Whether `declarations` has those of the crate's tests too ([`read_tests()`]).
+    pub(super) reads_tests: bool,
+    /// Every file that was read, relative to the crate.
+    pub(super) sources: BTreeSet<String>,
     /// For code that uses Flatcap packages, or is one: how it names them.
     pub(super) names: Option<flatcap::Names>,
 }
@@ -454,6 +458,33 @@ pub fn read_declared(manifest_path: &Path) -> Result<Option<Rc<Project>>, String
     Ok(project.has_declarations().then_some(project))
 }
 
+/// A library, program or integration test of a crate, whose tests are read from its root file.
+struct TestTarget {
+    file: String,
+    /// An integration test, which is nothing else.
+    only_tests: bool,
+}
+
+/// Like [`read()`], with what only the crate's own tests declare: once for each library, program and integration test, as
+/// each is a crate to Rust.
+pub(super) fn read_tests(manifest_path: &Path) -> Result<Vec<Project>, String> {
+    let manifest_path = canonicalize(manifest_path).map_err(|e| format!("{}: {e}", manifest_path.display()))?;
+    let metadata = metadata(&manifest_path)?;
+    let mut packages = metadata["packages"].as_array().into_iter().flatten();
+    let package = packages.find(|p| p["manifest_path"].as_str().map(Path::new) == Some(manifest_path.as_path()));
+    let targets = package.and_then(|package| package["targets"].as_array()).into_iter().flatten();
+    targets
+        .filter_map(|target| {
+            let kind = target["kind"][0].as_str()?;
+            let is_read = ["lib", "rlib", "cdylib", "staticlib", "bin", "test"].contains(&kind);
+            let file = target["src_path"].as_str().filter(|_| is_read)?.to_string();
+            Some(TestTarget { file, only_tests: kind == "test" })
+        })
+        // Not kept: a crate that depends on this one gets nothing of its tests.
+        .map(|target| Ok(read_uncached(&manifest_path, &mut Vec::new(), true, Some(&target))?.0))
+        .collect()
+}
+
 fn no_library(manifest_path: &Path) -> String {
     coded(
         PACKAGE,
@@ -483,7 +514,7 @@ fn read_with(manifest_path: &Path, ancestors: &mut Vec<PathBuf>, root_project: b
             return Ok(cached.project);
         }
     }
-    let (project, has_lib, was_fully_read) = read_uncached(&manifest_path, ancestors, root_project)?;
+    let (project, has_lib, was_fully_read) = read_uncached(&manifest_path, ancestors, root_project, None)?;
     let project = Rc::new(project);
     if SHARING.get() {
         READS.with_borrow_mut(|reads| {
@@ -497,6 +528,7 @@ fn read_uncached(
     manifest_path: &Path,
     ancestors: &mut Vec<PathBuf>,
     root_project: bool,
+    tests: Option<&TestTarget>,
 ) -> Result<(Project, bool, bool), String> {
     let manifest_path = manifest_path.to_path_buf();
     let metadata = metadata(&manifest_path)?;
@@ -551,8 +583,9 @@ fn read_uncached(
     };
     // A program can have commands and JSON types of its own, without a library beside it.
     let library = target(&["lib", "rlib", "cdylib", "staticlib"]);
-    let is_program = library.is_none();
+    let is_program = library.is_none() && tests.is_none();
     let lib = library.or_else(|| target(&["bin"])).and_then(|target| target["src_path"].as_str());
+    let lib = tests.map(|target| target.file.as_str()).or(lib);
     let (lib_file, source_dir) = lib.map_or_else(
         || ("src/lib.rs".to_string(), "src".to_string()),
         |path| {
@@ -591,6 +624,8 @@ fn read_uncached(
         typescript_file: typescript_file.to_string(),
         kotlin_file,
         swift_file,
+        reads_tests: tests.is_some(),
+        sources: BTreeSet::new(),
         names: flatcap::Names::of(package, &dependencies),
     };
     // A Rexc crate depends on `rexc` or `rexc-buffer`, whose macros are the declarations: a dependency that does not is
@@ -599,7 +634,7 @@ fn read_uncached(
     let mut has_lib = lib.is_some();
     match lib {
         Some(_) if !declares => return Ok((project, has_lib, false)),
-        Some(lib) => walk(Path::new(lib), true, &root, &mut project, None, "")?,
+        Some(lib) => walk(Path::new(lib), true, &root, &mut project, None, "", tests.is_some_and(|target| target.only_tests))?,
         None if root_project => return Err(no_library(&manifest_path)),
         // A dependency with no library, or whose library is a proc-macro crate, can hold no declarations.
         None => return Ok((project, false, false)),
@@ -617,7 +652,8 @@ fn read_uncached(
         ancestors.push(manifest_path);
         let mut seen = std::collections::BTreeSet::new();
         for dependency in &dependencies {
-            if !dependency["kind"].is_null() {
+            let for_tests = dependency["kind"] == "dev";
+            if !dependency["kind"].is_null() && !(tests.is_some() && for_tests) {
                 continue;
             }
             let import = dependency["rename"]
@@ -634,6 +670,8 @@ fn read_uncached(
             if !seen.insert(path) {
                 continue;
             }
+            // One for the tests may depend on this crate itself.
+            let ancestors = if for_tests { &mut Vec::new() } else { &mut *ancestors };
             let read = read_with(&manifest, ancestors, false)?;
             if read.has_declarations() {
                 project.dependencies.push(read);

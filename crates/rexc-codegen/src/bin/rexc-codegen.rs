@@ -1,10 +1,11 @@
-//! rexc-codegen generate|check [--manifest-path <Cargo.toml>]... [--declared-manifest <Cargo.toml>]... [--workspace-rexc <Cargo.toml>]... [--package <name>] [--declared-only] [--jobs <N>]
+//! rexc-codegen generate|check [--manifest-path <Cargo.toml>]... [--declared-manifest <Cargo.toml>]... [--workspace-rexc <Cargo.toml>]... [--package <name>] [--declared-only] [--tests] [--jobs <N>]
 //! rexc-codegen explain <REXCnnnn>
 //!
 //! `generate` writes the crate's `generated/` folder from its declarations (REXC.md section 7); `check` writes nothing
 //! and fails naming the files that differ and the declarations that changed them. `--package` picks a member of the
 //! workspace `--manifest-path` names. With `--declared-only`, a crate with no library or nothing declared in it is
 //! passed over without a word, as `rexc generate --all` does for the crates it finds in the app's Cargo workspace.
+//! With `--tests` it does the same for the clients of what only a crate's tests declare, and for nothing else.
 //! Several `--manifest-path`s are done in one process, which runs `cargo metadata` once per workspace: their crates are
 //! read and rendered in parallel, on every core unless `--jobs` or `REXC_CODEGEN_JOBS` says how many threads, then
 //! written and reported in the order given. Each written file is then named from
@@ -20,7 +21,7 @@ use std::path::PathBuf;
 
 macro_rules! generate_usage {
     () => {
-        "rexc-codegen generate|check [--manifest-path <Cargo.toml>]... [--declared-manifest <Cargo.toml>]... [--workspace-rexc <Cargo.toml>]... [--package <name>] [--declared-only] [--jobs <N>]"
+        "rexc-codegen generate|check [--manifest-path <Cargo.toml>]... [--declared-manifest <Cargo.toml>]... [--workspace-rexc <Cargo.toml>]... [--package <name>] [--declared-only] [--tests] [--jobs <N>]"
     };
 }
 
@@ -38,7 +39,7 @@ fn main() {
         let mut declared_manifests = Vec::<PathBuf>::new();
         let mut workspace_rexc = Vec::<PathBuf>::new();
         let mut package = None;
-        let mut declared_only = false;
+        let (mut declared_only, mut tests) = (false, false);
         let interactive = std::env::var_os("REXC_CODEGEN_INTERACTIVE").is_some_and(|value| value == "1");
         let mut jobs: Option<usize> = std::env::var("REXC_CODEGEN_JOBS").ok().and_then(|v| v.parse().ok());
         let mut rest = arguments.iter().skip(1);
@@ -49,6 +50,7 @@ fn main() {
                 "--workspace-rexc" => workspace_rexc.push(rest.next().unwrap_or_else(|| fail(2, usage)).into()),
                 "--package" | "-p" => package = Some(rest.next().unwrap_or_else(|| fail(2, usage))),
                 "--declared-only" => declared_only = true,
+                "--tests" => tests = true,
                 "--jobs" | "-j" => {
                     let val = rest.next().unwrap_or_else(|| fail(2, usage));
                     jobs = Some(val.parse().unwrap_or_else(|_| fail(2, usage)));
@@ -88,6 +90,9 @@ fn main() {
         }
         let run_task = |task: &ManifestTask| {
             rexc_codegen::project::share_metadata();
+            if tests {
+                return rexc_codegen::project::plan_tests(&task.path, check).map(Some);
+            }
             match task.declared_only {
                 true => rexc_codegen::project::plan_declared(&task.path, check),
                 false => rexc_codegen::project::plan(&task.path, check).map(Some),

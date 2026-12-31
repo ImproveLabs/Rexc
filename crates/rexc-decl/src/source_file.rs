@@ -117,6 +117,64 @@ fn linked_attribute(
     }))
 }
 
+/// The commands of `item`, when it is an impl with `#[rexc::commands]`. A `cfg` on it or its module does not change what a
+/// client calls.
+fn commands_of(item: &syn::ItemImpl, imports: &TypeImports, prefix: &str) -> Result<Option<crate::CommandsDecl>> {
+    if let Some(attr) = conditional_contains(&item.attrs, crate::is_commands_attribute) {
+        return Err(conditional(attr).within(format!("{prefix}{}", crate::quote_type(&item.self_ty))));
+    }
+    if !item.attrs.iter().any(|attr| crate::is_commands_attribute(&attr.meta)) {
+        return Ok(None);
+    }
+    let mut commands = crate::read_commands(item)?;
+    commands.module = prefix.to_string();
+    commands.imports = imports.clone();
+    Ok(Some(commands))
+}
+
+/// Reads what only the tests of a file have, which [`read_source()`] passes over: their commands and types with
+/// `rexc::Json`, and the names in scope there. `inside`: the whole file is a module of the tests.
+pub fn read_tests(file: &syn::File, inside: bool) -> Result<Declarations> {
+    let mut out = Declarations::default();
+    read_test_items(&file.items, &mut out, inside, "")?;
+    Ok(out)
+}
+
+fn read_test_items(items: &[syn::Item], out: &mut Declarations, inside: bool, prefix: &str) -> Result<()> {
+    let imports = type_imports(items);
+    if inside {
+        out.uses.extend(uses(items, prefix));
+    }
+    let of_tests = |attrs: &[syn::Attribute]| inside || crate::test_only(attrs);
+    for input in items.iter().filter_map(type_input).filter(|input| of_tests(&input.attrs)) {
+        if crate::is_json(&input.attrs).map_err(|e| e.within(input.ident.to_string()))? {
+            crate::check_json(&input)?;
+            let (module, file) = (prefix.to_string(), String::new());
+            out.json_types.push(crate::JsonDecl { item: input, module, file, imports: imports.clone(), test: true });
+        }
+    }
+    for item in items {
+        match item {
+            syn::Item::Impl(item) if of_tests(&item.attrs) => {
+                let commands = commands_of(item, &imports, prefix)?;
+                out.commands.extend(commands.map(|commands| crate::CommandsDecl { test: true, ..commands }));
+            }
+            syn::Item::Type(item) if inside => {
+                let (item, module, imports) = (item.clone(), prefix.to_string(), imports.clone());
+                out.aliases.push(crate::AliasDecl { item, module, imports });
+            }
+            syn::Item::Mod(module) => {
+                if let Some((_, items)) = &module.content {
+                    let prefix = format!("{prefix}{}::", module.ident);
+                    read_test_items(items, out, of_tests(&module.attrs), &prefix)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn read_items(
     items: &[syn::Item],
     out: &mut Declarations,
@@ -136,6 +194,7 @@ fn read_items(
                 module: prefix.to_string(),
                 file: String::new(),
                 imports: imports.clone(),
+                test: false,
             });
         }
         let gate = parent.or_else(|| input.attrs.iter().find(|attr| attr.path().is_ident("cfg")));
@@ -287,15 +346,10 @@ fn read_items(
                     out.providers.push(crate::linked::read_provider(item, &args, &imports)?);
                     continue;
                 }
-                if let Some(attr) = conditional_contains(&item.attrs, crate::is_commands_attribute) {
-                    return Err(conditional(attr).within(place()));
-                }
-                // A `cfg` on it or its module does not change what a client calls.
-                if item.attrs.iter().any(|attr| crate::is_commands_attribute(&attr.meta)) {
-                    let mut commands = crate::read_commands(item)?;
-                    commands.module = prefix.to_string();
-                    commands.imports = imports.clone();
-                    out.commands.push(commands);
+                if let Some(commands) = commands_of(item, &imports, prefix)? {
+                    if !crate::test_only(&item.attrs) {
+                        out.commands.push(commands);
+                    }
                     continue;
                 }
                 if let Some(attr) =

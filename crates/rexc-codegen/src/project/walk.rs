@@ -6,7 +6,7 @@ use super::read::{once, PerPath};
 use super::Project;
 
 /// Reads `file` and the files its `mod` items name. `owns_directory`: a crate root or `mod.rs`, whose submodules are
-/// beside it; another file's are in the directory of its name.
+/// beside it; another file's are in the directory of its name. `in_tests`: only the tests have it.
 pub(super) fn walk(
     file: &Path,
     owns_directory: bool,
@@ -14,6 +14,7 @@ pub(super) fn walk(
     project: &mut Project,
     conditional: Option<(&syn::Attribute, &str)>,
     namespace: &str,
+    in_tests: bool,
 ) -> Result<(), String> {
     let relative = file.strip_prefix(root).unwrap_or(file).display().to_string();
     let Some(stripped) = stripped_source(file)? else {
@@ -23,16 +24,27 @@ pub(super) fn walk(
     if let Some(names) = &project.names {
         names.as_crates(&mut parsed, namespace.matches("::").count());
     }
-    if rexc_decl::test_only(&parsed.attrs) {
+    let in_tests = in_tests || rexc_decl::test_only(&parsed.attrs);
+    if in_tests && !project.reads_tests {
         return Ok(());
     }
+    project.sources.insert(relative.clone());
     let parent = file.parent().unwrap();
     let directory = if owns_directory { parent.to_path_buf() } else { file.with_extension("") };
     let conditional =
         conditional.or_else(|| rexc_decl::conditional_attribute(&parsed.attrs).map(|attr| (attr, relative.as_str())));
-    let mut declarations = rexc_decl::read_source(&parsed, conditional.map(|(attr, _)| attr)).map_err(|e| {
-        e.in_file(conditional.filter(|_| e.code == rexc_decl::codes::CONDITIONAL).map_or(&relative, |(_, file)| file))
-    })?;
+    let mut declarations = if in_tests {
+        rexc_decl::Declarations::default()
+    } else {
+        rexc_decl::read_source(&parsed, conditional.map(|(attr, _)| attr)).map_err(|e| {
+            e.in_file(
+                conditional.filter(|_| e.code == rexc_decl::codes::CONDITIONAL).map_or(&relative, |(_, file)| file),
+            )
+        })?
+    };
+    if project.reads_tests {
+        declarations.extend(rexc_decl::read_tests(&parsed, in_tests).map_err(|e| e.in_file(&relative))?);
+    }
     for module in &declarations.modules {
         project.files.insert(module.name.clone(), relative.clone());
     }
@@ -85,7 +97,7 @@ pub(super) fn walk(
     }
     project.type_files.extend(declarations.types.iter().map(|_| relative.clone()));
     project.declarations.extend(declarations);
-    walk_items(&parsed.items, &directory, parent, root, &relative, project, conditional, namespace)
+    walk_items(&parsed.items, &directory, parent, root, &relative, project, conditional, namespace, in_tests)
 }
 
 fn walk_items(
@@ -97,10 +109,12 @@ fn walk_items(
     project: &mut Project,
     conditional: Option<(&syn::Attribute, &str)>,
     namespace: &str,
+    in_tests: bool,
 ) -> Result<(), String> {
     for item in items {
         let syn::Item::Mod(module) = item else { continue };
-        if rexc_decl::test_only(&module.attrs) {
+        let in_tests = in_tests || rexc_decl::test_only(&module.attrs);
+        if in_tests && !project.reads_tests {
             continue;
         }
         let explicit = module.attrs.iter().find(|a| a.path().is_ident("path")).and_then(|a| match &a.meta {
@@ -117,11 +131,21 @@ fn walk_items(
         match &module.content {
             Some((_, items)) => {
                 let subdirectory = explicit.map_or_else(|| directory.join(&name), |path| path_base.join(path));
-                walk_items(items, &subdirectory, &subdirectory, root, relative, project, conditional, namespace)?;
+                walk_items(
+                    items,
+                    &subdirectory,
+                    &subdirectory,
+                    root,
+                    relative,
+                    project,
+                    conditional,
+                    namespace,
+                    in_tests,
+                )?;
             }
             None => {
                 if let Some(path) = explicit {
-                    walk(&path_base.join(path), true, root, project, conditional, namespace)?;
+                    walk(&path_base.join(path), true, root, project, conditional, namespace, in_tests)?;
                 } else {
                     let flat = directory.join(format!("{name}.rs"));
                     let nested = directory.join(&name).join("mod.rs");
@@ -134,8 +158,8 @@ fn walk_items(
                                 nested.display()
                             ))
                         }
-                        (true, false) => walk(&flat, false, root, project, conditional, namespace)?,
-                        _ => walk(&nested, true, root, project, conditional, namespace)?,
+                        (true, false) => walk(&flat, false, root, project, conditional, namespace, in_tests)?,
+                        _ => walk(&nested, true, root, project, conditional, namespace, in_tests)?,
                     }
                 }
             }

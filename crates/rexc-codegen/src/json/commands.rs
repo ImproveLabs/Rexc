@@ -26,10 +26,14 @@ impl Client<'_> {
     }
 }
 
-/// The commands of `project`, whose types join those that `reader` has yet to describe.
-pub(super) fn read<'a>(project: &'a Project, reader: &mut Reader<'a>) -> Result<Vec<Client<'a>>, String> {
+/// The clients of `declared`, commands of `project`, whose types join those that `reader` has yet to describe.
+pub(super) fn read<'a>(
+    project: &'a Project,
+    declared: Vec<&'a CommandsDecl>,
+    reader: &mut Reader<'a>,
+) -> Result<Vec<Client<'a>>, String> {
     let mut clients: BTreeMap<String, Client> = BTreeMap::new();
-    for decl in &project.declarations.commands {
+    for decl in declared {
         let name = decl.name.to_string();
         let scope = Scope { owner: project, module: &decl.module, imports: &decl.imports, parameters: &[] };
         let mut commands = Vec::new();

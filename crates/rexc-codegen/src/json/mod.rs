@@ -10,7 +10,7 @@ mod typescript;
 use crate::coded;
 use crate::project::Project;
 use names::{Found, Scope};
-use rexc_decl::{codes, derives_serde, json_attribute, Diagnostic, JsonAttribute, JsonDecl};
+use rexc_decl::{codes, derives_serde, json_attribute, CommandsDecl, Diagnostic, JsonAttribute, JsonDecl};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use syn::spanned::Spanned;
@@ -47,12 +47,40 @@ pub(crate) fn files<'a>(
     projects: &'a BTreeMap<&'a Path, &'a Project>,
     header: &str,
 ) -> Result<Vec<(&'static str, String)>, String> {
-    if project.declarations.json_types.is_empty() && project.declarations.commands.is_empty() {
+    // The tests' are theirs alone ([`test_files()`]).
+    let types = project.declarations.json_types.iter().filter(|decl| !decl.test);
+    let commands = project.declarations.commands.iter().filter(|decl| !decl.test);
+    files_of(project, projects, header, &project.typescript_file, types.collect(), commands.collect())
+}
+
+/// The same files for what the tests in `file` declare, named after `template`: the client of its commands, and the types
+/// that these or `file` have, wherever they are declared.
+pub(crate) fn test_files<'a>(
+    project: &'a Project,
+    projects: &'a BTreeMap<&'a Path, &'a Project>,
+    header: &str,
+    template: &str,
+    file: &str,
+) -> Result<Vec<(&'static str, String)>, String> {
+    let types = project.declarations.json_types.iter().filter(|decl| decl.test && decl.file == file);
+    let commands = project.declarations.commands.iter().filter(|decl| decl.test && decl.file == file);
+    files_of(project, projects, header, template, types.collect(), commands.collect())
+}
+
+fn files_of<'a>(
+    project: &'a Project,
+    projects: &'a BTreeMap<&'a Path, &'a Project>,
+    header: &str,
+    template: &str,
+    types: Vec<&'a JsonDecl>,
+    commands: Vec<&'a CommandsDecl>,
+) -> Result<Vec<(&'static str, String)>, String> {
+    if types.is_empty() && commands.is_empty() {
         return Ok(Vec::new());
     }
-    let pending = project.declarations.json_types.iter().rev().map(|decl| (project, decl)).collect();
+    let pending = types.into_iter().rev().map(|decl| (project, decl)).collect();
     let mut reader = Reader { projects, pending };
-    let clients = commands::read(project, &mut reader)?;
+    let clients = commands::read(project, commands, &mut reader)?;
     let mut types: BTreeMap<String, Described> = BTreeMap::new();
     while let Some((owner, decl)) = reader.pending.pop() {
         let name = decl.name();
@@ -71,7 +99,7 @@ pub(crate) fn files<'a>(
         let described = reader.describe(owner, decl).map_err(|error| error.within(name.clone()).in_file(&decl.file))?;
         types.insert(name, described);
     }
-    write(&types, &clients, header, &project.typescript_file)
+    write(&types, &clients, header, template)
 }
 
 fn write(

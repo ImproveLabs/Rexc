@@ -1215,6 +1215,35 @@ Mocks are today's, now expanded from the declaration:
   one declaration, and asserts for every type and position that the macro, the generator, Kotlin and Swift agree on
   transport, canonical text and bytes.
 
+### Tests in TypeScript
+
+The Rust of a test can be called from TypeScript, so that a new or changed case compiles nothing. `rexc-codegen generate --tests`
+(`check --tests` compares) reads what `generate` passes over: what is under `#[cfg(test)]`, or a `cfg(all(...))` with `test` in it,
+in a crate's library, its programs and its integration tests. Each file there with `#[rexc::commands]` gets a client of its own
+beside it, named by `typescript-file`: `tests/keeper_probe.rs` gives `tests/keeper-probe-commands.gen.ts`, and
+`tests/keeper-probe-json.gen.ts` for its types.
+
+```rust
+#[cfg(test)]
+mod probe {
+    use super::*; // private items included
+
+    pub struct KeeperProbe;
+
+    #[rexc::commands]
+    impl KeeperProbe {
+        fn focus(&self, window: Window) -> Option<Window> { focus(window) }
+    }
+}
+```
+
+- **The module is read where it is**, so its commands take and answer the crate's own types with `rexc::Json`, and those of the
+  crates that it or its tests depend on.
+- **An app gets nothing of it.** `generate` writes the same files whether a crate has tests or not, and neither command removes or
+  replaces a file of the other.
+- Two files of tests may each have a type of one name: a client has only the types that its own commands reach.
+- What carries the calls is the test runner's, as for other commands.
+
 ## 12. Platform differences kept visible
 
 One declaration does not pretend the platforms are the same:

@@ -42,24 +42,24 @@ pub fn generate_declared(manifest_path: &Path, check: bool) -> Result<Option<Vec
     plan_declared(manifest_path, check)?.map(|plan| plan.apply(&mut BTreeMap::new())).transpose()
 }
 
-struct Removal {
-    file: PathBuf,
-    directory: PathBuf,
-    deep: bool,
-    remove_root: bool,
+pub(super) struct Removal {
+    pub file: PathBuf,
+    pub directory: PathBuf,
+    pub deep: bool,
+    pub remove_root: bool,
 }
 
 /// What [`generate()`] does to one crate's files, worked out without writing anything: the part that reads and
 /// renders, which may run on any thread. [`Plan::apply()`] then writes, on one thread, in the crates' order.
 pub struct Plan {
-    name: String,
+    pub(super) name: String,
     /// The files to write, with their text. Empty with `check`.
-    writes: Vec<(PathBuf, String)>,
+    pub(super) writes: Vec<(PathBuf, String)>,
     /// The files Rex wrote before and writes no longer, each with the directory searched and whether deeply: the
     /// folders a removal empties inside a deep one are removed too. Empty with `check`.
-    removals: Vec<Removal>,
+    pub(super) removals: Vec<Removal>,
     /// Every file that differs (or would), relative to the crate.
-    changed: Vec<String>,
+    pub(super) changed: Vec<String>,
 }
 
 /// [`generate()`]'s plan for a crate.
@@ -161,7 +161,8 @@ fn plan_project(project: &Project, manifest_path: &Path, check: bool) -> Result<
         if old.as_deref() != Some(text.as_str()) {
             changed.push(relative(&target));
             if check {
-                stale_files.push((relative(&target), changed_declarations(project, old.as_deref().unwrap_or(""), text)));
+                stale_files
+                    .push((relative(&target), changed_declarations(project, old.as_deref().unwrap_or(""), text)));
             } else {
                 writes.push((target.clone(), text.to_string()));
             }
@@ -326,7 +327,7 @@ fn resolved(path: &Path) -> PathBuf {
     parent
 }
 
-fn generated_owner(text: &str) -> Option<&str> {
+pub(super) fn generated_owner(text: &str) -> Option<&str> {
     let mut lines = text.lines();
     let first = lines.next()?;
     let header = if first == "{" {
@@ -339,7 +340,7 @@ fn generated_owner(text: &str) -> Option<&str> {
     Some(source.split("::").next()?)
 }
 
-fn existing(directory: &Path, recursive: bool) -> Vec<PathBuf> {
+pub(super) fn existing(directory: &Path, recursive: bool) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let Ok(entries) = std::fs::read_dir(directory) else { return out };
     for entry in entries.flatten() {

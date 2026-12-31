@@ -14,6 +14,8 @@ pub struct JsonDecl {
     pub file: String,
     /// What its module imports from other crates.
     pub imports: TypeImports,
+    /// Only the tests have it ([`crate::read_tests()`]).
+    pub test: bool,
 }
 
 /// A `type` item, which a type with `rexc::Json` may name.

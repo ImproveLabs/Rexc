@@ -153,12 +153,22 @@ impl<'a> Scope<'a, '_> {
             Trail::Lost(project) => project,
         };
         // The crates it can be from: the one where the trail ends, before those that it depends on.
-        for step in [vec![last], last.dependencies.iter().map(|project| &**project).collect()] {
+        // An alias `Result<T>` somewhere is not what `Result<T, E>` means.
+        let given = match &path.segments.last().expect("a path has a segment").arguments {
+            syn::PathArguments::AngleBracketed(given) => given.args.len(),
+            _ => 0,
+        };
+        let takes = |alias: &&AliasDecl| given <= alias.item.generics.params.len();
+        // The types of its tests count last, as every file of tests can have its own of a name.
+        let dependencies = last.dependencies.iter().map(|project| &**project).collect();
+        for (step, tests) in [(vec![last], false), (dependencies, false), (vec![last], true)] {
             let mut found = Vec::new();
             for project in step {
-                let types = project.declarations.json_types.iter().filter(|decl| decl.item.ident == *name);
+                let types = project.declarations.json_types.iter();
+                let types = types.filter(|decl| decl.item.ident == *name && decl.test == tests);
                 found.extend(types.map(|decl| (&decl.module, Found::Type(project, decl))));
-                let aliases = project.declarations.aliases.iter().filter(|alias| alias.item.ident == *name);
+                let aliases = project.declarations.aliases.iter();
+                let aliases = aliases.filter(|alias| alias.item.ident == *name && !tests && takes(alias));
                 found.extend(aliases.map(|alias| (&alias.module, Found::Alias(project, alias))));
             }
             match found.len() {
