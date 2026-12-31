@@ -9,6 +9,8 @@ export interface SwiftTests {
   readonly bundle: string;
   /** The test in it that serves the declarations: `servesCartProbe` of the generated client. */
   readonly serves: string;
+  /** The bundle was built for Mac Catalyst: `swift build --build-tests --triple arm64-apple-ios18.0-macabi`. */
+  readonly catalyst?: boolean;
   readonly env?: Readonly<Record<string, string>>;
 }
 
@@ -24,14 +26,15 @@ const findXctest = () =>
  */
 export async function openSwift<Client extends object>(
   create: (call: RexcCall) => Client,
-  { bundle, serves, env }: SwiftTests,
+  { bundle, serves, catalyst = false, env }: SwiftTests,
 ): Promise<Opened<Client>> {
   if (!fs.existsSync(bundle)) throw new Error(`${bundle} is missing: run \`swift build --build-tests\``);
   const session = await openSession({
     title: `The Swift of ${serves}`,
     command: await findXctest(),
     args: ["-XCTest", serves, bundle],
-    env,
+    // `xctest` is a macOS program, and would refuse a bundle for Catalyst. 6 is dyld's number for that platform.
+    env: catalyst ? { DYLD_FORCE_PLATFORM: "6", ...env } : env,
     refused,
   });
   // With the process its objects are gone too, and `await using` must not fail for that as well.

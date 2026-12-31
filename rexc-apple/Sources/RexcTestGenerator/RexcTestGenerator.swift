@@ -11,6 +11,7 @@ private let usage = """
     --typescript <folder>  Where the TypeScript goes (beside the Swift by default)
     --module <name>        The test target's name (that of its folder by default)
     --define <name>        A condition of `#if`, besides DEBUG
+    --catalyst             The tests are built for Mac Catalyst, as iOS code with UIKit
     --swift-file <name>    What the Swift files are called ("{name}.gen.swift" by default)
     --typescript-file <name>  And those of TypeScript ("{name}.gen.ts")
     --check                Write nothing, and fail if a file would change
@@ -24,6 +25,7 @@ private struct Options {
   var module: String
   var conditions: Set<String> = ["DEBUG"]
   var check = false
+  var isCatalyst = false
   var swiftFile = "{name}.gen.swift"
   var typescriptFile = "{name}.gen.ts"
 
@@ -35,6 +37,10 @@ private struct Options {
     while let option = rest.popFirst() {
       if option == "--check" {
         check = true
+        continue
+      }
+      if option == "--catalyst" {
+        isCatalyst = true
         continue
       }
       guard
@@ -92,7 +98,8 @@ private func generate(_ options: Options) throws {
   let configuration = RexcTestConfiguration(
     conditions: options.conditions,
     modules: Set(options.sources.map { $0.lastPathComponent.replacing("-", with: "_") } + ["RexcTesting"]),
-    sdk: sdk())
+    sdk: sdk(),
+    isCatalyst: options.isCatalyst)
   let sources = RexcTestSources(files: testFiles + sourceFiles, configuration: configuration)
 
   let conformers = RexcTestConformers()

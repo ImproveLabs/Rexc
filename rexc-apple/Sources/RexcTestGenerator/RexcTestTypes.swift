@@ -59,6 +59,8 @@ final class RexcTestTypes {
   private static let known: [String: String] = [
     "String": "string", "Bool": "boolean", "UUID": "string", "URL": "string", "CGPoint": "[number, number]",
     "CGSize": "[number, number]", "CGVector": "[number, number]", "CGRect": "[[number, number], [number, number]]",
+    // Top, left, bottom, right.
+    "UIEdgeInsets": "[number, number, number, number]",
     // In base64.
     "Data": "string",
   ]

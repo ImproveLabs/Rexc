@@ -1321,6 +1321,42 @@ test("a shelf that is full", async () => {
   the test target says what to do with them.
 - **An app gets nothing of it**: the marks, the generated Swift and `RexcTesting` are only in the test target.
 
+**An iPhone app's Swift** runs on the Mac too, UIKit included, as a bundle for Mac Catalyst. It is the iOS branch of the code:
+`os(iOS)` and `canImport(UIKit)` are true. Only `targetEnvironment(macCatalyst)` differs.
+
+```sh
+rexc swift-tests --tests Tests/CounterTests --sources Sources/Counter --catalyst
+swift build --build-tests --triple arm64-apple-ios18.0-macabi   # leaves .build/out/Products/Debug-maccatalyst/CounterTests.xctest
+```
+
+- `openSwift(createCounterProbe, { bundle, serves: servesCounterProbe, catalyst: true })` starts it. `xctest` is a macOS program and refuses
+  such a bundle unless `DYLD_FORCE_PLATFORM` is 6, which `catalyst` sets. Apple doesn't document that variable.
+- `UIEdgeInsets` can cross, as top, left, bottom and right.
+- A binary framework that SwiftPM copies beside the bundle may have lost its signature, and dyld then says "not valid for use in process":
+  `codesign --force --sign - <framework>` after the build.
+- There is no app in the process: no scene, no window on a screen, and none of the app's `Info.plist` or entitlements.
+
+**On a phone: not built.** This is how `openSwift` would start there, for what Catalyst hasn't got: the app's own process, its Rust
+library, the camera, ReplayKit, real entitlements. The probes, clients and tests stay as they are, and only the start differs:
+
+```ts
+const phone = shareSwift(createCounterProbe, { xctestrun, device, serves: servesCounterProbe });
+```
+
+1. **Build** (not in `openSwift`): `xcodebuild build-for-testing` with a unit test target whose `TEST_HOST` is the app. It leaves the
+   `.xctestrun` file. The test target has the same probes and `RexcTesting`.
+2. **Start**: `openSwift` copies the `.xctestrun`, adds a random token to the target's `EnvironmentVariables`, and runs
+   `xcodebuild test-without-building -xctestrun … -destination id=<device> -only-testing:CounterTests/RexcServes_…/testServes`.
+3. **Connect**: a Unix socket doesn't reach another device. `RexcTestServer` would listen on a TCP port that the system picks, print it, and
+   Node would connect through the tunnel that Xcode's CoreDevice keeps to the phone (`devicectl device info details` has its
+   address). The phone listens, because an app that connects to the local network makes iOS ask the person who holds it. The first
+   line has to be the token. Then the protocol is the one of the Mac.
+4. **Share**: installing and starting takes seconds, so one run serves a file of tests, as `shareKotlin` does. It can't undo what a test left in
+   statics: a test that needs a fresh process opens one of its own.
+5. **End**: closing the connection ends the test, and with it `xcodebuild`. If `xcodebuild` ends first, all calls reject with what it printed.
+
+To be found out first: whether the tunnel lets a test's port through, and whether listening alone makes iOS ask.
+
 #### Kotlin
 
 `@RexcTest` opens an internal declaration, where it is or in a helper of the test source set. The Gradle plugin
