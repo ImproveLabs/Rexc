@@ -159,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "rexc"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "async-executor",
  "base64",
@@ -187,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "rexc-decl"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "rexc-macros"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "proc-macro2",
  "quote",
