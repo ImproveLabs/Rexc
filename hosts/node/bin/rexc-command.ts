@@ -34,6 +34,7 @@ import {
 import { rexcNodeTypesCommand } from "./rexc-node-types-command.ts";
 import { explainAutolinking } from "../src/autolinking/explain.ts";
 import { runSwiftTests } from "../src/autolinking/swift-tests.ts";
+import { installKotlin } from "../src/test/index.ts";
 import { findCrateManifest, REXC_CRATES } from "../src/autolinking/crate.ts";
 
 function findProjectRoot(start: string): string {
@@ -392,6 +393,18 @@ const swiftTestsCommand = defineCommand({
   },
 });
 
+const kotlinInstallCommand = defineCommand({
+  meta: { name: "kotlin-install", description: "Install the APKs of Kotlin tests that differ from those on a device" },
+  args: {
+    launch: { type: "positional", description: "build/rexc-testing/device.json of the Gradle project", required: true },
+    serial: { type: "string", description: "The device (default: ANDROID_SERIAL)" },
+  },
+  async run({ args }) {
+    const installed = await installKotlin({ launch: args.launch, ...(args.serial ? { serial: args.serial } : {}) });
+    console.log(installed.length > 0 ? `installed ${installed.join(", ")}` : "the device has them already");
+  },
+});
+
 export const rexcCommand = defineCommand({
   meta: {
     name: "rexc",
@@ -406,6 +419,7 @@ export const rexcCommand = defineCommand({
     rust: rustCommand,
     cargo: cargoCommand,
     "swift-tests": swiftTestsCommand,
+    "kotlin-install": kotlinInstallCommand,
     "node-types": rexcNodeTypesCommand,
   },
 });

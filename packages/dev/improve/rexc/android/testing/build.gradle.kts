@@ -13,7 +13,7 @@ subprojects {
 }
 
 // What a project's own compiler reads.
-for (name in listOf("annotations", "runtime")) {
+for (name in listOf("annotations", "runtime", "device")) {
   project(":$name").extensions.configure<KotlinJvmProjectExtension> {
     compilerOptions {
       languageVersion.set(KotlinVersion.KOTLIN_2_1)

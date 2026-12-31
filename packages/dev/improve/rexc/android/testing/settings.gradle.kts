@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "rexc-testing"
-include("annotations", "runtime", "generator", "gradle-plugin")
+include("annotations", "runtime", "device", "generator", "gradle-plugin")

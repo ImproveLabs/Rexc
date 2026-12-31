@@ -4,6 +4,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 
 export interface Program {
   /** For its errors: "The Rust of typing::serve". */
@@ -14,6 +15,19 @@ export interface Program {
   readonly cwd?: string | undefined;
   /** What a rejected call throws for the answer `error`. */
   readonly refused: (error: unknown) => Error;
+  readonly remote?: Remote | undefined;
+}
+
+/** For a program that only starts and watches the one that serves, which runs on another machine and can't connect to this one. */
+export interface Remote {
+  readonly startTimeout: number;
+  /** Whether this line of what it printed says that the other one can be connected to. */
+  isReady(line: string): boolean;
+  connect(): Promise<net.Socket>;
+  /** Why it ended, from what it printed and what the other machine knows. */
+  explain(output: string): Promise<string>;
+  /** Ends the other one, also if it never started or is gone. */
+  stop(): Promise<void>;
 }
 
 export interface Session {
@@ -30,6 +44,8 @@ interface Pending {
 }
 
 const startTimeout = 30_000;
+/** What a program on another machine has left to say once its connection is gone. */
+const endTimeout = 10_000;
 /** Enough to see a panic and what led to it. */
 const keptOutput = 20_000;
 
@@ -52,7 +68,7 @@ export async function openSession(program: Program): Promise<Session> {
   return { ...session, close };
 }
 
-export async function startProgram({ title, command, args, env, cwd, refused }: Program): Promise<Running> {
+export async function startProgram({ title, command, args, env, cwd, refused, remote }: Program): Promise<Running> {
   // A socket's path has room for about 100 characters.
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "rexc-"));
   const socketFile = path.join(folder, "s");
@@ -73,6 +89,9 @@ export async function startProgram({ title, command, args, env, cwd, refused }: 
   let output = "";
   const keep = (chunk: Buffer) => void (output = (output + String(chunk)).slice(-keptOutput));
   child.stdout.on("data", keep);
+  const ready = new Promise<void>((resolve) => {
+    if (remote) createInterface({ input: child.stdout }).on("line", (line) => remote.isReady(line) && resolve());
+  });
   child.stderr.on("data", keep);
 
   let ended: Error | undefined;
@@ -83,8 +102,9 @@ export async function startProgram({ title, command, args, env, cwd, refused }: 
     fail(ended);
   };
   const closed = new Promise<void>((resolve) => {
-    child.once("close", (code, signal) => {
-      stop(new Error(`${title} ended (${signal ?? code}):\n${output}`));
+    child.once("close", async (code, signal) => {
+      const reason = remote && !ended ? await remote.explain(output).catch((error) => `${output}\n${error}`) : output;
+      stop(new Error(`${title} ended (${signal ?? code}):\n${reason}`));
       resolve();
     });
     child.once("error", (error) => {
@@ -98,6 +118,7 @@ export async function startProgram({ title, command, args, env, cwd, refused }: 
       stop(new Error(`${title} was closed`));
       for (const socket of sockets) socket.destroy();
       server.close();
+      await remote?.stop();
       child.kill("SIGKILL");
       await closed;
       fs.rmSync(folder, { recursive: true, force: true });
@@ -107,16 +128,18 @@ export async function startProgram({ title, command, args, env, cwd, refused }: 
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        new Promise<void>((resolve) => {
-          connected = resolve;
-          if (sockets.length > 0) resolve();
-        }),
+        remote
+          ? ready.then(() => remote.connect()).then((socket) => void (ended ? socket.destroy() : sockets.push(socket)))
+          : new Promise<void>((resolve) => {
+              connected = resolve;
+              if (sockets.length > 0) resolve();
+            }),
         closed.then(() => {
           throw ended;
         }),
         new Promise<never>((_, reject) => {
           const late = () => reject(new Error(`${title} didn't connect:\n${output}`));
-          timer = setTimeout(late, startTimeout);
+          timer = setTimeout(late, remote?.startTimeout ?? startTimeout);
         }),
       ]);
       return sockets.shift()!;
@@ -137,6 +160,15 @@ export async function startProgram({ title, command, args, env, cwd, refused }: 
       for (const { reject } of pending.splice(0)) reject(over);
     };
     if (ended) fail(ended);
+    if (remote) {
+      socket.on("error", () => {});
+      // Its end says more, if it comes.
+      socket.once("close", () => {
+        if (over) return;
+        const late = setTimeout(() => stop(new Error(`${title} has lost its connection:\n${output}`)), endTimeout);
+        void closed.then(() => clearTimeout(late));
+      });
+    }
     let rest = "";
     socket.setEncoding("utf8");
     socket.on("data", (chunk: string) => {

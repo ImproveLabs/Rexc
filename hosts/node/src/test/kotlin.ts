@@ -1,12 +1,18 @@
 import fs from "node:fs";
+import path from "node:path";
+import { deviceProgram, type DeviceOptions, isDeviceLaunch } from "./device.ts";
 import type { Opened, RexcCall } from "./index.ts";
 import { openSession, type Program, type Running, type Session, startProgram } from "./session.ts";
 
-export interface KotlinTests {
-  /** `build/rexc-testing/launch.json` of the project, which the Gradle task `rexcTestingPrepare` writes. */
+export interface KotlinTests extends DeviceOptions {
+  /**
+   * `build/rexc-testing/launch.json` of the project, which the Gradle task `rexcTestingPrepare` writes. For a device it is
+   * `device.json`, which `rexcTestingDevicePrepare` writes, and `installKotlin` has to install what that names first.
+   */
   readonly launch: string;
   /** The class that serves the declarations: `servesTill` of the generated client. */
   readonly serves: string;
+  /** Not for a device, whose processes take `arguments`. */
   readonly env?: Readonly<Record<string, string>>;
 }
 
@@ -27,17 +33,17 @@ interface Launch {
 }
 
 /**
- * Starts the Kotlin that serves `create`'s declarations, in a JVM of its own, so that no test sees another one's state. What
+ * Starts the Kotlin that serves `create`'s declarations, in a JVM or a device's process of its own, so that no test sees another one's state. What
  * Kotlin throws rejects its call alone. What ends the JVM rejects all calls, with what it printed. Nothing is compiled.
  */
 export async function openKotlin<Client extends object>(
   create: (call: RexcCall) => Client,
   tests: KotlinTests,
 ): Promise<Opened<Client>> {
-  return opened(create, await openSession(program(tests)));
+  return opened(create, await openSession(await program(tests)));
 }
 
-/** One JVM for the tests of a file, one after another. */
+/** One process for the tests of a file, one after another. */
 export interface SharedKotlin<Client> {
   /** The previous client has to be closed. */
   open(): Promise<Opened<Client>>;
@@ -45,13 +51,13 @@ export interface SharedKotlin<Client> {
 }
 
 /**
- * Has tests share a JVM, for a file whose JVM starts slowly, as Robolectric's does. Each `open` gets handles of its own and, with
+ * Has tests share a process, for a file whose process starts slowly, as Robolectric's and a device's do. Each `open` gets handles of its own and, with
  * Robolectric, a new application and main looper, but what Kotlin keeps in an `object` or a file stays from the test before. After
- * a crash the next `open` starts another JVM. `close` belongs in `afterAll`.
+ * a crash the next `open` starts another process. `close` belongs in `afterAll`.
  */
 export function shareKotlin<Client extends object>(
   create: (call: RexcCall) => Client,
-  { env, ...tests }: KotlinTests,
+  tests: KotlinTests,
 ): SharedKotlin<Client> {
   let running: Running | undefined;
   /** Of the client that is open. */
@@ -63,7 +69,7 @@ export function shareKotlin<Client extends object>(
       try {
         if (!running || running.hasEnded()) {
           await running?.end();
-          running = await startProgram(program({ ...tests, env: { ...env, REXC_TEST_SHARED: "1" } }));
+          running = await startProgram(await program(tests, true));
         }
         const session = await running.connect();
         const close = async () => {
@@ -82,21 +88,32 @@ export function shareKotlin<Client extends object>(
   };
 }
 
-function program({ launch, serves, env }: KotlinTests): Program {
-  if (!fs.existsSync(launch)) throw new Error(`${launch} is missing: run the project's Gradle task rexcTestingPrepare`);
-  const jvm = JSON.parse(fs.readFileSync(launch, "utf8")) as Launch;
+async function program(tests: KotlinTests, isShared = false): Promise<Program> {
+  const { launch, serves, env } = tests;
+  if (!fs.existsSync(launch)) {
+    const task = path.basename(launch) === "device.json" ? "rexcTestingDevicePrepare" : "rexcTestingPrepare";
+    throw new Error(`${launch} is missing: run the project's Gradle task ${task}`);
+  }
+  const parsed = JSON.parse(fs.readFileSync(launch, "utf8")) as object;
+  const title = `The Kotlin of ${serves}`;
+  if (isDeviceLaunch(parsed)) {
+    if (env) throw new Error(`${title} runs on a device, which has no environment: use \`arguments\``);
+    return { title, refused, ...(await deviceProgram(parsed, tests, isShared)) };
+  }
+  if (tests.serial !== undefined || tests.arguments) throw new Error(`${title} runs in a JVM: \`serial\` and \`arguments\` are for a device`);
+  const jvm = parsed as Launch;
   return {
-    title: `The Kotlin of ${serves}`,
+    title,
     command: jvm.java,
     args: [...jvm.arguments, serves],
     cwd: jvm.folder,
-    env: { ...jvm.environment, ...env },
+    env: { ...jvm.environment, ...env, ...(isShared ? { REXC_TEST_SHARED: "1" } : {}) },
     refused,
   };
 }
 
 function opened<Client extends object>(create: (call: RexcCall) => Client, session: Session): Opened<Client> {
-  // An object's end is a call named `~Till`. With the JVM it is gone too, and `await using` must not fail for that as well.
+  // An object's end is a call named `~Till`. With the process it is gone too, and `await using` must not fail for that as well.
   const call: RexcCall = (command, args) =>
     command.startsWith("~") && session.hasEnded() ? Promise.resolve(null) : session.call(command, args);
   return Object.assign(create(call), { [Symbol.asyncDispose]: session.close });

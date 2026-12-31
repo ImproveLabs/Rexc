@@ -51,8 +51,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && bun scripts/package.ts",
     "fixtures": "bun scripts/fixtures.ts",
-    "test": "bun test __tests__/host.test.ts __tests__/typegen.test.ts __tests__/names.test.ts __tests__/autolinking.test.ts __tests__/flatcap.test.ts __tests__/rust.test.ts __tests__/services.test.ts __tests__/test-exports.test.ts __tests__/swift-tests.test.ts __tests__/kotlin-tests.test.ts && node --expose-gc --test __tests__/host.node-test.ts __tests__/typegen.node-test.ts __tests__/rust.node-test.ts && bun ../../crates/rexc-node-tests/test.ts && bun ../../crates/rexc-values-tests/test.ts",
-    "test:android": "bun test __tests__/android-tests.test.ts"
+    "test": "bun test __tests__/host.test.ts __tests__/typegen.test.ts __tests__/names.test.ts __tests__/autolinking.test.ts __tests__/flatcap.test.ts __tests__/rust.test.ts __tests__/services.test.ts __tests__/test-exports.test.ts __tests__/swift-tests.test.ts __tests__/kotlin-tests.test.ts __tests__/device-client.test.ts && node --expose-gc --test __tests__/host.node-test.ts __tests__/typegen.node-test.ts __tests__/rust.node-test.ts && bun ../../crates/rexc-node-tests/test.ts && bun ../../crates/rexc-values-tests/test.ts",
+    "test:android": "bun test __tests__/android-tests.test.ts __tests__/device-build.test.ts",
+    "test:device": "bun test __tests__/device-tests.test.ts"
   },
   "dependencies": {
     "citty-universal": "0.2.2",
