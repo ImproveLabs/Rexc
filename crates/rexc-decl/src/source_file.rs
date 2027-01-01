@@ -123,10 +123,13 @@ fn commands_of(item: &syn::ItemImpl, imports: &TypeImports, prefix: &str) -> Res
     if let Some(attr) = conditional_contains(&item.attrs, crate::is_commands_attribute) {
         return Err(conditional(attr).within(format!("{prefix}{}", crate::quote_type(&item.self_ty))));
     }
-    if !item.attrs.iter().any(|attr| crate::is_commands_attribute(&attr.meta)) {
-        return Ok(None);
-    }
+    let Some(attr) = item.attrs.iter().find(|attr| crate::is_commands_attribute(&attr.meta)) else { return Ok(None) };
     let mut commands = crate::read_commands(item)?;
+    if let syn::Meta::List(list) = &attr.meta {
+        let served = crate::read_commands_args(list.tokens.clone())
+            .map_err(|error| error.within(format!("{prefix}{}", commands.name)))?;
+        commands.entry = served.map(|_| crate::commands_entry(&commands.name));
+    }
     commands.module = prefix.to_string();
     commands.imports = imports.clone();
     Ok(Some(commands))
@@ -165,6 +168,14 @@ fn read_test_items(items: &[syn::Item], out: &mut Declarations, inside: bool, pr
             syn::Item::Impl(item) if of_tests(&item.attrs) => {
                 let commands = commands_of(item, &imports, prefix)?;
                 out.commands.extend(commands.map(|commands| crate::CommandsDecl { test: true, ..commands }));
+            }
+            // An app's own commands that its tests call too.
+            syn::Item::Impl(item) => {
+                if let Some(commands) = commands_of(item, &imports, prefix)?.filter(|commands| commands.entry.is_some())
+                {
+                    out.commands.push(crate::CommandsDecl { test: true, ..commands });
+                    out.uses.extend(uses(items, prefix));
+                }
             }
             syn::Item::Type(item) if inside => {
                 let (item, module, imports) = (item.clone(), prefix.to_string(), imports.clone());
@@ -355,7 +366,8 @@ fn read_items(
                 }
                 if let Some(commands) = commands_of(item, &imports, prefix)? {
                     if !crate::test_only(&item.attrs) {
-                        out.commands.push(commands);
+                        // Only the tests are served, and they have a client of their own.
+                        out.commands.push(crate::CommandsDecl { entry: None, ..commands });
                     }
                     continue;
                 }

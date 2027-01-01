@@ -1,20 +1,29 @@
-import { beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { openRust } from "../src/test/index.ts";
+import { createDepot, servesDepot } from "./test-exports-fixture/src/depot-commands.gen.ts";
+import { createDepotProbe, createWeight, servesDepotProbe, servesWeight } from "./test-exports-fixture/src/tests/depot-probe-commands.gen.ts";
+import { createMainProbe } from "./test-exports-fixture/src/tests/main-thread-commands.gen.ts";
 import { createTyping, servesTyping } from "./test-exports-fixture/src/typing-commands.gen.ts";
 
 const fixture = fileURLToPath(new URL("test-exports-fixture", import.meta.url));
 let program = "";
+let mainProgram = "";
 
 beforeAll(async () => {
-  const cargo = Bun.spawn(["cargo", "test", "--no-run", "--lib", "--message-format=json"], {
+  const cargo = Bun.spawn(["cargo", "test", "--no-run", "--lib", "--test", "main_thread", "--message-format=json-render-diagnostics"], {
     cwd: fixture,
     stderr: "inherit",
   });
   for (const line of (await new Response(cargo.stdout).text()).split("\n")) {
     if (!line.startsWith("{")) continue;
-    const message = JSON.parse(line) as { executable?: string; profile?: { test: boolean } };
-    if (message.executable && message.profile?.test) program = message.executable;
+    const message = JSON.parse(line) as { executable?: string; target?: { name: string }; profile?: { test: boolean } };
+    if (!message.executable || !message.profile?.test) continue;
+    if (message.target?.name === "main_thread") mainProgram = message.executable;
+    else program = message.executable;
   }
 }, 600_000);
 
@@ -71,3 +80,111 @@ test("nothing is called once it is closed", async () => {
   await typing[Symbol.asyncDispose]();
   await expect(typing.shortest(1)).rejects.toThrow("was closed");
 });
+
+test("commands of a value keep its state, and each test has a value of its own", async () => {
+  {
+    await using depot = await openRust(createDepot, { program, serves: servesDepot });
+    expect(await depot.store("a")).toBe(1);
+    expect(await depot.store("b")).toBe(2);
+    await expect(depot.store("c")).rejects.toThrow("no room for c");
+  }
+  await using depot = await openRust(createDepot, { program, serves: servesDepot });
+  expect(await depot.store("a")).toBe(1);
+});
+
+test("a file of tests can serve several, of the default value or of a given one", async () => {
+  await using probe = await openRust(createDepotProbe, { program, serves: servesDepotProbe });
+  expect(await probe.isFull()).toBe(true);
+  await using weight = await openRust(createWeight, { program, serves: servesWeight });
+  expect(await weight.of(4)).toBe(12);
+});
+
+test("it starts in the folder and with the variables it is given", async () => {
+  const cwd = fs.realpathSync(os.tmpdir());
+  await using probe = await openRust(createDepotProbe, { program, serves: servesDepotProbe, cwd, env: { DEPOT: "north" } });
+  expect(await probe.folder()).toBe(cwd);
+  expect(await probe.variable("DEPOT")).toBe("north");
+  expect(await probe.variable("HOME")).toBe(process.env["HOME"]!);
+});
+
+test("a program without the harness serves on its main thread", async () => {
+  await using probe = await openRust(createMainProbe, { program: mainProgram, serves: "main_thread", args: ["--quiet"] });
+  expect(await probe.thread()).toBe("main");
+  expect(await probe.arguments()).toEqual(["--quiet"]);
+});
+
+describe("on a device", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "adb-"));
+  const adb = fileURLToPath(new URL("fake-adb/adb.ts", import.meta.url));
+  const android = { adb, serial: "one" };
+  const calls = () => fs.readFileSync(path.join(root, "calls"), "utf8").split("\n").filter(Boolean);
+  const before = process.env["FAKE_ADB"];
+
+  beforeAll(() => {
+    process.env["FAKE_ADB"] = root;
+    fs.writeFileSync(path.join(root, "devices"), "one\tdevice\ntwo\toffline\n");
+  });
+
+  afterAll(() => {
+    if (before === undefined) delete process.env["FAKE_ADB"];
+    else process.env["FAKE_ADB"] = before;
+    fs.rmSync(root, { recursive: true });
+  });
+
+  test("it runs from its own folder, and nothing is left there", async () => {
+    {
+      const env = { NOTE: "it's $HOME" };
+      await using probe = await openRust(createDepotProbe, { program, serves: servesDepotProbe, android, env });
+      expect(await probe.folder()).toBe(fs.realpathSync(path.dirname(program)));
+      expect(await probe.variable("NOTE")).toBe("it's $HOME");
+    }
+    const [, reverse, start, remove] = calls();
+    const name = /localabstract:(\S+)/.exec(reverse!)![1]!;
+    expect(start).toContain(`REXC_TEST_SOCKET=@${name}`);
+    expect(start).toContain(" timeout -s KILL ");
+    expect(remove).toBe(`-s one reverse --remove localabstract:${name}`);
+    expect(fs.readdirSync(root).filter((file) => file.startsWith("reverse-"))).toEqual([]);
+  });
+
+  test("a panic there rejects with what it said", async () => {
+    await using probe = await openRust(createDepotProbe, { program, serves: servesDepotProbe, android });
+    await expect(probe.fall()).rejects.toThrow("the depot fell");
+  });
+
+  test("a device that isn't connected is refused before anything starts", async () => {
+    const open = openRust(createDepotProbe, { program, serves: servesDepotProbe, android: { adb, serial: "two" } });
+    await expect(open).rejects.toThrow("two isn't connected. Attached: one (device), two (offline)");
+  });
+});
+
+test("an app is built without anything of the tests", async () => {
+  // `Depot::small` and `rexc::testing` exist only for the tests, so this fails if the library has what serves them.
+  const cargo = Bun.spawn(["cargo", "rustc", "--lib", "--crate-type", "rlib", "--", "--emit=metadata,link"], { cwd: fixture, stderr: "pipe" });
+  expect(await cargo.exited, await new Response(cargo.stderr).text()).toBe(0);
+  const files = [...new Bun.Glob("target/debug/libtest_exports_fixture*.rlib").scanSync({ cwd: fixture, absolute: true })];
+  expect(files).not.toEqual([]);
+  for (const file of files) expect(fs.readFileSync(file).includes("__rexc_serve_")).toBe(false);
+}, 600_000);
+
+test("the command writes and compares only the clients of tests", async () => {
+  const client = path.join(fixture, "src/tests/depot-probe-commands.gen.ts");
+  const before = fs.readFileSync(client, "utf8");
+  const rexc = async (command: string) => {
+    const bin = fileURLToPath(new URL("../bin/rexc.ts", import.meta.url));
+    const child = Bun.spawn(["bun", bin, command, fixture, "--tests"], { stdout: "pipe", stderr: "pipe" });
+    const text = (await new Response(child.stdout).text()) + (await new Response(child.stderr).text());
+    return { code: await child.exited, text };
+  };
+  expect(await rexc("check")).toMatchObject({ code: 0 });
+  try {
+    fs.rmSync(client);
+    const stale = await rexc("check");
+    expect(stale.code).not.toBe(0);
+    expect(stale.text).toContain("src/tests/depot-probe-commands.gen.ts");
+    expect(await rexc("generate")).toMatchObject({ code: 0 });
+    expect(fs.readFileSync(client, "utf8")).toBe(before);
+  } finally {
+    fs.writeFileSync(client, before);
+  }
+  expect(fs.existsSync(path.join(fixture, "generated"))).toBe(false);
+}, 600_000);

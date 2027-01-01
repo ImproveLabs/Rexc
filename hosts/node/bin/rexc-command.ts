@@ -73,7 +73,7 @@ function resolveCodegenManifests(
   throw new Error("pass a crate path or --all (no Cargo.toml, or expo-module.config.json with a \"rexc\" crate, in current directory)");
 }
 
-function runCodegenCommand(check: boolean, args: { crate?: string; all: boolean; package?: string; project?: string }) {
+function runCodegenCommand(check: boolean, args: { crate?: string; all: boolean; tests: boolean; package?: string; project?: string }) {
   const cwd = process.cwd();
   const projectRoot = args.project ? resolve(cwd, args.project) : existsSync(join(cwd, "package.json")) ? cwd : undefined;
   const rexc = rexcPathsFor(projectRoot ?? cwd);
@@ -94,11 +94,14 @@ function runCodegenCommand(check: boolean, args: { crate?: string; all: boolean;
     ...manifests.flatMap((m) => [m.discovered ? "--declared-manifest" : "--manifest-path", shown(m.manifest)]),
   ];
   if (args.package) cliArgs.push("--package", args.package);
+  if (args.tests) cliArgs.push("--tests");
   const status = runCodegen(binary, cliArgs, runIn);
   if (status !== 0) {
     process.exitCode = status;
     return;
   }
+  // An app links nothing of its tests.
+  if (args.tests) return;
   if (check) {
     for (const { manifest } of manifests) {
       for (const warning of verifyWebWarnings(manifest)) {
@@ -177,6 +180,7 @@ const generateCommand = defineCommand({
     all: { type: "boolean", default: false, description: "Generate for every local module, link.crates entry and Rexc crate of the app's Cargo workspace" },
     package: { type: "string", alias: "p", description: "Cargo workspace package name" },
     project: { type: "string", description: "App root directory (for --all)" },
+    tests: { type: "boolean", default: false, description: "Only the TypeScript clients of what the crates' tests open" },
   },
   run({ args }) {
     runCodegenCommand(false, args);
@@ -190,6 +194,7 @@ const checkCommand = defineCommand({
     all: { type: "boolean", default: false, description: "Check every local module, link.crates entry and Rexc crate of the app's Cargo workspace" },
     package: { type: "string", alias: "p", description: "Cargo workspace package name" },
     project: { type: "string", description: "App root directory (for --all)" },
+    tests: { type: "boolean", default: false, description: "Only the TypeScript clients of what the crates' tests open" },
   },
   run({ args }) {
     runCodegenCommand(true, args);

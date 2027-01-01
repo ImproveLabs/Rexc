@@ -244,3 +244,45 @@ fn an_exported_function_needs_no_commands_of_its_own() {
     made.production();
     assert!(!made.0.join("generated/typescript/commands.gen.ts").exists());
 }
+
+#[test]
+fn commands_that_a_test_is_served_name_the_test_that_serves_them() {
+    let source = r#"
+        pub struct App;
+        #[rexc::commands(test = App::with(&[1, 2], "a"))]
+        impl App { fn open(&self) {} }
+        #[cfg(test)]
+        mod tests {
+            #[derive(Default)]
+            pub struct Probe;
+            #[rexc::commands(test)]
+            impl Probe { fn count(&self) -> u8 { 1 } }
+            pub struct ByHand;
+            #[rexc::commands]
+            impl ByHand { fn count(&self) -> u8 { 1 } }
+        }
+    "#;
+    let made = Crate::new(&[("src/lib.rs", source)]);
+    assert_eq!(made.tests(false).unwrap(), ["src/lib-commands.gen.ts"]);
+    let client = made.read("src/lib-commands.gen.ts");
+    for part in [
+        "export const servesApp = \"__rexc_serve_App\";",
+        "export const servesProbe = \"tests::__rexc_serve_Probe\";",
+        "createByHand",
+    ] {
+        assert!(client.contains(part), "{part} is not in {client}");
+    }
+    assert!(!client.contains("servesByHand"), "{client}");
+    made.production();
+    let client = made.read("generated/typescript/commands.gen.ts");
+    assert!(client.contains("createApp") && !client.contains("serves") && !client.contains("Probe"), "{client}");
+}
+
+#[test]
+fn commands_take_no_other_argument() {
+    for wrong in ["tests", "test = ", "name = \"a\"", "test = A, test"] {
+        let source = format!("#[cfg(test)]\nmod tests {{ struct A; #[rexc::commands({wrong})] impl A {{ fn run(&self) {{}} }} }}\n");
+        let error = Crate::new(&[("src/lib.rs", &source)]).tests(false).unwrap_err();
+        assert!(error.contains("REXC0103") && error.contains("#[rexc::commands(test = Probe)]"), "{wrong}: {error}");
+    }
+}

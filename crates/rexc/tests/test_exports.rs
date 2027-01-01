@@ -41,6 +41,34 @@ mod other {
     }
 }
 
+mod counting {
+    use std::cell::Cell;
+
+    #[derive(Default)]
+    struct Counter(Cell<u32>);
+
+    #[rexc::commands(test)]
+    impl Counter {
+        fn next(&self) -> u32 {
+            self.0.set(self.0.get() + 1);
+            self.0.get()
+        }
+
+        async fn refused(&self) -> Result<(), String> {
+            Err("never".into())
+        }
+    }
+
+    struct From(u32);
+
+    #[rexc::commands(test = From(7))]
+    impl From {
+        fn start(&self) -> u32 {
+            self.0
+        }
+    }
+}
+
 fn ask(entry: &str, calls: &[(&str, Value)]) -> Vec<Value> {
     let socket = std::env::temp_dir().join(format!("rexc-{}-{}", std::process::id(), entry.len()));
     let _ = std::fs::remove_file(&socket);
@@ -91,4 +119,18 @@ fn private_functions_are_called_from_outside() {
     assert_eq!(answers[6], json!({ "answer": "abc" }));
     assert_eq!(answers[7], json!({ "error": "test_exports::typing has no command `missing`" }));
     assert_eq!(ask("other::__rexc_serve_half", &[("half", Value::Null)]), [json!({ "answer": true })]);
+}
+
+#[test]
+fn the_commands_of_a_value_are_called_from_outside() {
+    let none = || Value::Null;
+    let answers = ask(
+        "counting::__rexc_serve_Counter",
+        &[("next", none()), ("next", none()), ("refused", none()), ("missing", none())],
+    );
+    assert_eq!(answers[0], json!({ "answer": 1 }));
+    assert_eq!(answers[1], json!({ "answer": 2 }));
+    assert_eq!(answers[2], json!({ "error": "never" }));
+    assert_eq!(answers[3], json!({ "error": "Counter has no command `missing`" }));
+    assert_eq!(ask("counting::__rexc_serve_From", &[("start", none())]), [json!({ "answer": 7 })]);
 }

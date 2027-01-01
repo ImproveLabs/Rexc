@@ -3,10 +3,10 @@ use proc_macro::TokenStream;
 use quote::quote;
 
 /// `#[rexc::commands]`: the impl as written, and beside it `COMMANDS` and `call`, which reads a command's arguments,
-/// runs it and writes its answer.
+/// runs it and writes its answer. With `test` also a `#[test]` that serves them to a test in TypeScript.
 pub(crate) fn commands(args: TokenStream, item: TokenStream) -> TokenStream {
     let expand = || -> syn::Result<proc_macro2::TokenStream> {
-        syn::parse::<syn::parse::Nothing>(args)?;
+        let served = rexc_decl::read_commands_args(args.into()).map_err(|error| error.to_syn())?;
         let mut item: syn::ItemImpl = syn::parse(item)?;
         let decl = rexc_decl::read_commands(&item).map_err(|error| error.to_syn())?;
         let ident = &decl.name;
@@ -70,12 +70,40 @@ pub(crate) fn commands(args: TokenStream, item: TokenStream) -> TokenStream {
                 }
             }
         };
+        let serve = served.map(|value| {
+            let entry = quote::format_ident!("{}", rexc_decl::commands_entry(ident), span = ident.span());
+            quote! {
+                #[test]
+                #[ignore = "a test in TypeScript starts it"]
+                #[allow(non_snake_case)]
+                fn #entry() {
+                    let served: #ty = #value;
+                    ::rexc::testing::serve_with(|command, arguments| {
+                        ::rexc::block_on(served.call(command, arguments))
+                    });
+                }
+
+                #[cfg(all(test, target_arch = "wasm32"))]
+                ::rexc::testing::submit! {
+                    ::rexc::testing::Served {
+                        entry: ::core::concat!(::core::module_path!(), "::", ::core::stringify!(#entry)),
+                        make: || {
+                            let served: ::std::rc::Rc<#ty> = ::std::rc::Rc::new(#value);
+                            ::std::boxed::Box::new(move |command, arguments| {
+                                let served = ::std::rc::Rc::clone(&served);
+                                ::std::boxed::Box::pin(async move { served.call(&command, arguments).await })
+                            })
+                        },
+                    }
+                }
+            }
+        });
         for member in &mut item.items {
             if let syn::ImplItem::Fn(function) = member {
                 function.attrs.retain(|attr| !attr.path().is_ident("rexc"));
             }
         }
-        Ok(quote!(#item #added))
+        Ok(quote!(#item #added #serve))
     };
     expand().unwrap_or_else(|error| error.to_compile_error()).into()
 }

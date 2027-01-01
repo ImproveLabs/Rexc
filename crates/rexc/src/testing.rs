@@ -1,11 +1,17 @@
-//! Serves what `#[rexc::test_export]` opens to the test in TypeScript that started this test program (REXC.md, "Tests in
-//! TypeScript"). Requests and answers are lines of JSON, over the socket that `REXC_TEST_SOCKET` names.
+//! Serves what `#[rexc::test_export]` and `#[rexc::commands(test)]` open to the test in TypeScript that started this test
+//! program (REXC.md, "Tests in TypeScript"). Requests and answers are lines of JSON, over the socket that `REXC_TEST_SOCKET`
+//! names. In WebAssembly, which has no sockets, the page's JavaScript passes the same lines to an exported function.
 
 use crate::commands::Value;
 use std::future::Future;
 use std::pin::Pin;
 
 pub use inventory::submit;
+
+#[cfg(target_arch = "wasm32")]
+mod page;
+#[cfg(target_arch = "wasm32")]
+pub use page::Served;
 
 pub type Answer = Pin<Box<dyn Future<Output = Result<Value, Value>>>>;
 
@@ -27,25 +33,59 @@ pub fn call(module: &str, name: &str, arguments: Value) -> Result<Value, Value> 
     }
 }
 
-/// Answers the calls of one test, in their order and on this thread, until it ends. A panic ends the program, as it ends a
-/// test in Rust.
+/// The command that a line of the test asks for, and its arguments.
+#[cfg(any(unix, target_arch = "wasm32"))]
+fn read(request: &str) -> (String, Value) {
+    let mut request: Value = serde_json::from_str(request).expect("a request is JSON");
+    let command = request["command"].as_str().expect("a command").to_owned();
+    (command, request["arguments"].take())
+}
+
+/// The line that the test gets for a command that ended with `result`.
+#[cfg(any(unix, target_arch = "wasm32"))]
+fn line(result: Result<Value, Value>) -> String {
+    match result {
+        Ok(answer) => serde_json::json!({ "answer": answer }),
+        Err(error) => serde_json::json!({ "error": error }),
+    }
+    .to_string()
+}
+
+/// Answers the calls of one test with the functions that `module` exports: [`serve_with()`].
+pub fn serve(module: &str) {
+    serve_with(|command, arguments| call(module, command, arguments));
+}
+
+/// Answers the calls of one test with `call`, in their order and on this thread, until the test ends. A panic ends the program,
+/// as it ends a test in Rust. `#[rexc::commands(test = ...)]` writes a `#[test]` that does this. Call it where more has to
+/// happen around it: what has to live as long as the test, a loop that runs work of its own between the calls, or a test
+/// with `harness = false`, whose `main` is on the main thread.
+///
+/// ```no_run
+/// # struct Probe;
+/// #[rexc::commands]
+/// impl Probe {
+///     fn count(&self) -> u32 { 1 }
+/// }
+///
+/// fn main() {
+///     let probe = Probe;
+///     rexc::testing::serve_with(|command, arguments| rexc::block_on(probe.call(command, arguments)));
+/// }
+/// ```
 ///
 /// # Panics
 /// When no test in TypeScript started this program: `cargo test -- --ignored` must not pass without one.
 #[cfg(unix)]
-pub fn serve(module: &str) {
+pub fn serve_with(mut call: impl FnMut(&str, Value) -> Result<Value, Value>) {
     use std::io::{BufRead, BufReader, Write};
 
     let mut answers = connect();
     let requests = BufReader::new(answers.try_clone().expect("a second handle"));
     for request in requests.lines() {
         let Ok(request) = request else { return };
-        let mut request: Value = serde_json::from_str(&request).expect("a request is JSON");
-        let arguments = request["arguments"].take();
-        let answer = match call(module, request["command"].as_str().expect("a command"), arguments) {
-            Ok(answer) => serde_json::json!({ "answer": answer }),
-            Err(error) => serde_json::json!({ "error": error }),
-        };
+        let (command, arguments) = read(&request);
+        let answer = line(call(&command, arguments));
         // The test may have ended without waiting for this.
         if writeln!(answers, "{answer}").is_err() {
             return;
@@ -68,6 +108,6 @@ fn connect() -> std::os::unix::net::UnixStream {
 }
 
 #[cfg(not(unix))]
-pub fn serve(_module: &str) {
-    panic!("a test in TypeScript can call Rust only on macOS, Linux and Android");
+pub fn serve_with(_call: impl FnMut(&str, Value) -> Result<Value, Value>) {
+    panic!("a test in TypeScript can call Rust only on macOS, Linux, Android and, with `page`, in WebAssembly");
 }

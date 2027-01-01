@@ -36,7 +36,7 @@ interface DeviceLaunch {
   readonly instrumentation: string;
 }
 
-interface Device {
+export interface Device {
   readonly adb: string;
   readonly serial: string;
 }
@@ -139,7 +139,7 @@ export async function deviceProgram(
 }
 
 /** One word for the device's shell. */
-const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+export const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 
 const namesOf = (apks: readonly Apk[]) => apks.map((apk) => apk.package).join(" and ");
 
@@ -148,12 +148,12 @@ function messageOf(error: unknown): string {
   return `${stderr ?? ""}${stdout ?? ""}`.trim() || message;
 }
 
-async function adb({ adb, serial }: Device, args: readonly string[], timeout = commandTimeout): Promise<string> {
+export async function adb({ adb, serial }: Device, args: readonly string[], timeout = commandTimeout): Promise<string> {
   const { stdout } = await run(adb, ["-s", serial, ...args], { timeout, killSignal: "SIGKILL", maxBuffer: 64 << 20 });
   return stdout;
 }
 
-async function findDevice(command: string, given: string | undefined): Promise<Device> {
+export async function findDevice(command: string, given: string | undefined): Promise<Device> {
   const serial = given || process.env["ANDROID_SERIAL"];
   const { stdout } = await run(command, ["devices"], { timeout: commandTimeout });
   const states = new Map(stdout.split("\n").slice(1).flatMap((line) => {

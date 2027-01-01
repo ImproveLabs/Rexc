@@ -119,5 +119,6 @@ pub(crate) fn exports_of(items: &[syn::Item], module: &str) -> Result<Option<Com
         imports: Default::default(),
         test: true,
         entry: Some(entry),
+        exports: true,
     }))
 }

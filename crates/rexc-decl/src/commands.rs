@@ -20,8 +20,11 @@ pub struct CommandsDecl {
     pub imports: TypeImports,
     /// Only the tests have it ([`crate::read_tests()`]).
     pub test: bool,
-    /// For exported functions ([`crate::read_test_export()`]): the `#[test]` in `module` that serves them.
+    /// The `#[test]` in `module` that serves these to a test in TypeScript: of an impl with `#[rexc::commands(test)]`, and of
+    /// exported functions ([`crate::read_test_export()`]).
     pub entry: Option<String>,
+    /// They are a module's exported functions, which the generator names after its file.
+    pub exports: bool,
 }
 
 #[derive(Clone)]
@@ -52,6 +55,42 @@ const ADDED: &[&str] = &["call", "COMMANDS"];
 pub fn is_commands_attribute(meta: &syn::Meta) -> bool {
     let path = &meta.path().segments;
     path.len() == 2 && path[0].ident == "rexc" && path[1].ident == "commands"
+}
+
+/// What `#[rexc::commands(...)]` has in its parentheses: nothing, or the value whose commands the tests in TypeScript call.
+/// `test = Probe::new()` is that value, and `test` the type's default one.
+pub fn read_commands_args(args: proc_macro2::TokenStream) -> Result<Option<syn::Expr>> {
+    use syn::parse::Parser;
+    if args.is_empty() {
+        return Ok(None);
+    }
+    let value = |input: syn::parse::ParseStream| -> syn::Result<Option<syn::Expr>> {
+        let name: syn::Ident = input.parse()?;
+        if name != "test" {
+            return Ok(None);
+        }
+        let value = match input.parse::<Option<syn::Token![=]>>()? {
+            Some(_) => input.parse()?,
+            None => syn::parse_quote!(::core::default::Default::default()),
+        };
+        input.parse::<Option<syn::Token![,]>>()?;
+        Ok(Some(value))
+    };
+    let span = args.span();
+    match value.parse2(args) {
+        Ok(Some(value)) => Ok(Some(value)),
+        Ok(None) | Err(_) => Err(Diagnostic::new(
+            codes::ATTRIBUTE,
+            span,
+            "`#[rexc::commands]` takes nothing but the value that it serves to tests",
+        )
+        .help("write `#[rexc::commands(test = Probe)]` with the value, or `#[rexc::commands(test)]` for the type's default")),
+    }
+}
+
+/// The `#[test]` that serves the commands of `name`.
+pub fn commands_entry(name: &syn::Ident) -> String {
+    format!("__rexc_serve_{}", name.unraw())
 }
 
 /// Reads an impl with `#[rexc::commands]`.
@@ -95,7 +134,7 @@ pub fn read_commands(item: &syn::ItemImpl) -> Result<CommandsDecl> {
     }
     let docs = crate::doc_text(&item.attrs);
     let (module, file, imports) = Default::default();
-    Ok(CommandsDecl { name, commands, docs, module, file, imports, test: false, entry: None })
+    Ok(CommandsDecl { name, commands, docs, module, file, imports, test: false, entry: None, exports: false })
 }
 
 pub(crate) fn read_command(function: &syn::ImplItemFn, owner: &syn::Ident) -> Result<Command> {

@@ -84,7 +84,7 @@ pub(super) fn walk(
     for commands in &mut declarations.commands {
         commands.module.insert_str(0, namespace);
         commands.file = relative.clone();
-        if commands.entry.is_some() {
+        if commands.exports {
             // The module's name, and the crate's for the functions at its root.
             let module = commands.module.trim_end_matches("::").rsplit("::").next().filter(|name| !name.is_empty());
             let name = rexc_decl::names::upper_camel(module.unwrap_or(&project.name));

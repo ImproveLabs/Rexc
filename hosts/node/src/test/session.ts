@@ -16,6 +16,15 @@ export interface Program {
   /** What a rejected call throws for the answer `error`. */
   readonly refused: (error: unknown) => Error;
   readonly remote?: Remote | undefined;
+  readonly tunnel?: Tunnel | undefined;
+}
+
+/** For a program that starts the one that serves on another machine, which connects to this one through it. */
+export interface Tunnel {
+  /** Makes the socket of this machine reachable there, before the program starts. */
+  open(socketFile: string): Promise<void>;
+  /** Once the program has ended. */
+  close(): Promise<void>;
 }
 
 /** For a program that only starts and watches the one that serves, which runs on another machine and can't connect to this one. */
@@ -46,6 +55,8 @@ interface Pending {
 const startTimeout = 30_000;
 /** What a program on another machine has left to say once its connection is gone. */
 const endTimeout = 10_000;
+/** What a program at the other end of a tunnel has to end by itself, once its connection is gone. Nothing here can kill it. */
+const leaveTimeout = 3_000;
 /** Enough to see a panic and what led to it. */
 const keptOutput = 20_000;
 
@@ -68,7 +79,7 @@ export async function openSession(program: Program): Promise<Session> {
   return { ...session, close };
 }
 
-export async function startProgram({ title, command, args, env, cwd, refused, remote }: Program): Promise<Running> {
+export async function startProgram({ title, command, args, env, cwd, refused, remote, tunnel }: Program): Promise<Running> {
   // A socket's path has room for about 100 characters.
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "rexc-"));
   const socketFile = path.join(folder, "s");
@@ -81,6 +92,13 @@ export async function startProgram({ title, command, args, env, cwd, refused, re
     connected();
   });
   await new Promise<void>((resolve) => server.listen(socketFile, resolve));
+  try {
+    await tunnel?.open(socketFile);
+  } catch (error) {
+    server.close();
+    fs.rmSync(folder, { recursive: true, force: true });
+    throw error;
+  }
   const child = spawn(command, args, {
     cwd,
     env: { ...process.env, ...env, REXC_TEST_SOCKET: socketFile },
@@ -119,8 +137,14 @@ export async function startProgram({ title, command, args, env, cwd, refused, re
       for (const socket of sockets) socket.destroy();
       server.close();
       await remote?.stop();
+      if (tunnel) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([closed, new Promise((resolve) => (timer = setTimeout(resolve, leaveTimeout)))]);
+        clearTimeout(timer);
+      }
       child.kill("SIGKILL");
       await closed;
+      await tunnel?.close();
       fs.rmSync(folder, { recursive: true, force: true });
     })());
 

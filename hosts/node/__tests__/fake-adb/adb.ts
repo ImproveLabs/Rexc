@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * What `openKotlin` and `installKotlin` ask of `adb`, without a device. `FAKE_ADB` is a folder with its state: `installed/<package>`
+ * What `openKotlin`, `installKotlin` and `openRust` ask of `adb`, without a device. `FAKE_ADB` is a folder with its state: `installed/<package>`
  * is the installed APK, `log` what logcat says, `state` that of the device, and `calls` has each command.
  */
 import fs from "node:fs";
@@ -35,6 +35,16 @@ if (verb === "get-state") {
   const file = rest.at(-1)!;
   if (fs.existsSync(at("refuses"))) fail(`adb: failed to install ${file}: Failure [${text(at("refuses"))}]`);
   fs.copyFileSync(file, at("installed", path.basename(file, ".apk")));
+} else if (verb === "reverse") {
+  const name = /^localabstract:(.+)$/.exec(rest[1]!)![1]!;
+  if (rest[0] === "--remove") fs.rmSync(at(`reverse-${name}`));
+  else fs.writeFileSync(at(`reverse-${name}`), /^localfilesystem:(.+)$/.exec(rest[2]!)![1]!);
+} else if (verb === "shell" && rest[0] === "-T") {
+  // This machine runs it, where a socket is a file and nothing is called `timeout`.
+  const script = rest[1]!
+    .replace(/REXC_TEST_SOCKET=@([\w-]+)/, (_, name: string) => `REXC_TEST_SOCKET=${text(at(`reverse-${name}`))}`)
+    .replace(/ timeout -s KILL \d+ /, " ");
+  process.exit(Bun.spawnSync(["sh", "-c", script], { stdio: ["ignore", "inherit", "inherit"] }).exitCode);
 } else if (verb === "shell") {
   await shell(rest.join(" "));
 }

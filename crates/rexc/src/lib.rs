@@ -120,6 +120,9 @@ pub use rexc_macros::Json;
 /// let answer = rexc::block_on(files.call("pathOf", serde_json::json!({ "name": "a" })));
 /// assert_eq!(answer, Ok(serde_json::json!("/srv/a")));
 /// ```
+///
+/// With the `testing` feature, `#[rexc::commands(test = Files::sample())]` also serves that value to a test in TypeScript, and
+/// `#[rexc::commands(test)]` the type's default one.
 #[cfg(feature = "commands")]
 pub use rexc_macros::commands;
 

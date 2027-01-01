@@ -8,9 +8,18 @@ publish = false
 
 [features]
 
+[lib]
+crate-type = ["rlib", "cdylib"]
+
 [dependencies]
-rexc = { path = "../../../../crates/rexc" }
+rexc = { path = "../../../../crates/rexc", features = ["commands"] }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 rexc = { path = "../../../../crates/rexc", features = ["testing"] }
+
+# Its `main` serves, on the main thread.
+[[test]]
+name = "main_thread"
+path = "src/tests/main_thread.rs"
+harness = false

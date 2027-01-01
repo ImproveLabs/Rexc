@@ -1217,8 +1217,8 @@ Mocks are today's, now expanded from the declaration:
 
 ### Tests in TypeScript
 
-The Rust of a test can be called from TypeScript, so that a new or changed case compiles nothing. `rexc-codegen generate --tests`
-(`check --tests` compares) reads what `generate` passes over: what is under `#[cfg(test)]`, or a `cfg(all(...))` with `test` in it,
+The Rust of a test can be called from TypeScript, so that a new or changed case compiles nothing. `rexc generate --tests`
+(`rexc check --tests` compares, and `rexc-codegen` has both too) reads what `generate` passes over: what is under `#[cfg(test)]`, or a `cfg(all(...))` with `test` in it,
 in a crate's library, its programs and its integration tests. Each file there with `#[rexc::commands]` gets a client of its own
 beside it, named by `typescript-file`: `tests/keeper_probe.rs` gives `tests/keeper-probe-commands.gen.ts`, and
 `tests/keeper-probe-json.gen.ts` for its types.
@@ -1228,17 +1228,21 @@ beside it, named by `typescript-file`: `tests/keeper_probe.rs` gives `tests/keep
 mod probe {
     use super::*; // private items included
 
-    pub struct KeeperProbe;
+    #[derive(Default)]
+    struct KeeperProbe { keeper: RefCell<Keeper> } // what one test keeps between its calls
 
-    #[rexc::commands]
+    #[rexc::commands(test)]
     impl KeeperProbe {
-        fn focus(&self, window: Window) -> Option<Window> { focus(window) }
+        fn focus(&self, window: Window) -> Option<Window> { self.keeper.borrow_mut().focus(window) }
     }
 }
 ```
 
-A function that JSON can carry the parameters and the answer of needs no such module. It is opened where it is, private or not
-(the `testing` feature of `rexc`, in `[dev-dependencies]`):
+`test` serves the commands of the type's default value to the test, and `test = KeeperProbe::new(3)` those of another one (the
+`testing` feature of `rexc`, in `[dev-dependencies]`). The value may be any expression, so a type without fields is `test = KeeperProbe`.
+An app's own commands can be served in the same way, and the tests then have a client of their own for them.
+
+A function that JSON can carry the parameters and the answer of needs no such module. It is opened where it is, private or not:
 
 ```rust
 #[cfg_attr(test, rexc::test_export)]
@@ -1247,8 +1251,8 @@ fn strokes(text: &str) -> Option<Vec<Key>> { ... }
 
 The exported functions of a module are one client, named after the module: `createTyping(call)` in
 `typing-commands.gen.ts` beside `typing.rs`. Parameters may borrow (`&str`, `&[T]`, `&T`, and `Option`s of them), but not
-as `&mut`. The attribute also writes an ignored `#[test]` that serves the module, whose path is `servesTyping`. The test
-starts the test program with `--ignored --exact` and that path, and with a Unix socket in `REXC_TEST_SOCKET`. A line
+as `&mut`. Both marks also write an ignored `#[test]` that serves the module or the value, whose path is `servesTyping` or
+`servesKeeperProbe`. The test starts the test program with `--ignored --exact` and that path, and with a Unix socket in `REXC_TEST_SOCKET`. A line
 `{"command", "arguments"}` gets a line `{"answer"}` or `{"error"}`, in order.
 
 `openRust` of `@improvelabs/rexc/test` does that for any test runner. Each call of it starts a process of its own, so no
@@ -1265,12 +1269,25 @@ test("a letter without a key", async () => {
 ```
 
 `program` is what `cargo test --no-run --message-format=json` names. Building it, and knowing when it is out of date, is
-the project's.
+the project's. `cwd` and `env` are the folder it starts in and its variables.
+
+- **Around the calls.** `rexc::testing::serve_with(|command, arguments| rexc::block_on(probe.call(command, arguments)))` is what the
+  mark's `#[test]` does. Write it, in an ignored `#[test]` of your own, where a guard has to live as long as the test, or a loop runs
+  work of its own between the calls.
+- **On the main thread.** A test with `harness = false` calls `serve_with` in its `main`. `args: []` then takes the place of what
+  `openRust` gives Rust's test harness.
+- **On an Android device**, `android: { serial }` runs the program for `aarch64-linux-android` in the shell, where `program` is its
+  path, such as `/data/local/tmp/tests`. Putting it there is the project's. It connects through `adb reverse`, ends when the
+  test does, and is killed after ten minutes. The shell has no app's permissions and no Kotlin.
+- **As WebAssembly**, `page: true` runs it in a process of Node. Build it with `cargo test --no-run --lib --target
+  wasm32-unknown-unknown`, and give `wasm-bindgen --target experimental-nodejs-module` the result. `program` is the module that it writes.
+  The test harness doesn't run there: `rexc::testing` exports what answers the same lines. `async` commands may wait for
+  what the page's event loop does. `serve_with` has no such form.
 
 - **The module is read where it is**, so its commands take and answer the crate's own types with `rexc::Json`, and those of the
   crates that it or its tests depend on.
 - **An app gets nothing of it.** `generate` writes the same files whether a crate has tests or not, and neither command removes or
-  replaces a file of the other.
+  replaces a file of the other. What serves the calls is a `#[test]`, which only test programs have.
 - Two files of tests may each have a type of one name: a client has only the types that its own commands reach.
 - What carries the calls is the test runner's, as for other commands.
 
