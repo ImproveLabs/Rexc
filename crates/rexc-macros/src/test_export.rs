@@ -10,6 +10,7 @@ pub(crate) fn test_export(args: TokenStream, item: TokenStream) -> TokenStream {
         let (command, passed) = rexc_decl::read_test_export(&item).map_err(|error| error.to_syn())?;
         let (function, name) = (&item.sig.ident, &command.js_name);
         let entry = format_ident!("{}", rexc_decl::test_entry(function), span = function.span());
+        let test = crate::test_entry::test(&entry);
         let locals: Vec<_> = (0..passed.len()).map(|index| format_ident!("arg{index}")).collect();
         let types = command.parameters.iter().map(|parameter| &parameter.ty);
         let names = command.parameters.iter().map(|parameter| &parameter.js_name);
@@ -48,11 +49,14 @@ pub(crate) fn test_export(args: TokenStream, item: TokenStream) -> TokenStream {
                 }
             };
 
-            #[test]
-            #[ignore = "a test in TypeScript starts it"]
-            #[allow(non_snake_case)]
-            fn #entry() {
-                ::rexc::testing::serve(::core::module_path!());
+            #test
+
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            ::rexc::testing::submit! {
+                ::rexc::testing::Entry {
+                    path: ::core::concat!(::core::module_path!(), "::", ::core::stringify!(#entry)),
+                    run: || ::rexc::testing::serve(::core::module_path!()),
+                }
             }
         };
         item.attrs.retain(|attr| !attr.path().is_ident("rexc"));

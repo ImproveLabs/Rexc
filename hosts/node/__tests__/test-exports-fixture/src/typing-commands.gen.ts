@@ -24,3 +24,6 @@ export function createTyping(call: RexcCall): Typing {
 
 /** The `#[test]` that serves `Typing`, by its path in the crate. */
 export const servesTyping = "typing::__rexc_serve_strokes";
+
+/** What starts `Typing` for a test. */
+export const Typing = { crate: "test_exports_fixture", serves: servesTyping, create: createTyping };

@@ -26,7 +26,7 @@ mod ty;
 mod types;
 
 pub use commands::{
-    commands_entry, is_commands_attribute, read_commands, read_commands_args, Command, CommandParameter, CommandsDecl,
+    commands_entry, is_commands_attribute, read_commands, read_commands_args, Command, CommandParameter, CommandsDecl, Served,
 };
 pub(crate) use conditional::conditional_contains;
 pub use conditional::{conditional, conditional_attribute, test_only};

@@ -57,24 +57,47 @@ pub fn is_commands_attribute(meta: &syn::Meta) -> bool {
     path.len() == 2 && path[0].ident == "rexc" && path[1].ident == "commands"
 }
 
-/// What `#[rexc::commands(...)]` has in its parentheses: nothing, or the value whose commands the tests in TypeScript call.
-/// `test = Probe::new()` is that value, and `test` the type's default one.
-pub fn read_commands_args(args: proc_macro2::TokenStream) -> Result<Option<syn::Expr>> {
+/// What serves the commands of an impl to a test in TypeScript.
+pub enum Served {
+    /// The mark does, with this value: `test = Probe::new()`, or `test` for the type's default one.
+    Value(Box<syn::Expr>),
+    /// A function of the same module with `#[rexc::test_entry]`, which calls `serve_with` itself: `test_entry = serve`.
+    By(syn::Ident),
+}
+
+impl Served {
+    /// The name of the entry, for the commands of `name`.
+    pub fn entry(&self, name: &syn::Ident) -> String {
+        match self {
+            Served::Value(_) => commands_entry(name),
+            Served::By(function) => function.unraw().to_string(),
+        }
+    }
+}
+
+/// What `#[rexc::commands(...)]` has in its parentheses: nothing, or what serves the commands to tests.
+pub fn read_commands_args(args: proc_macro2::TokenStream) -> Result<Option<Served>> {
     use syn::parse::Parser;
     if args.is_empty() {
         return Ok(None);
     }
-    let value = |input: syn::parse::ParseStream| -> syn::Result<Option<syn::Expr>> {
+    let value = |input: syn::parse::ParseStream| -> syn::Result<Option<Served>> {
         let name: syn::Ident = input.parse()?;
+        if name == "test_entry" {
+            input.parse::<syn::Token![=]>()?;
+            let function = input.parse()?;
+            input.parse::<Option<syn::Token![,]>>()?;
+            return Ok(Some(Served::By(function)));
+        }
         if name != "test" {
             return Ok(None);
         }
-        let value = match input.parse::<Option<syn::Token![=]>>()? {
+        let value: syn::Expr = match input.parse::<Option<syn::Token![=]>>()? {
             Some(_) => input.parse()?,
             None => syn::parse_quote!(::core::default::Default::default()),
         };
         input.parse::<Option<syn::Token![,]>>()?;
-        Ok(Some(value))
+        Ok(Some(Served::Value(Box::new(value))))
     };
     let span = args.span();
     match value.parse2(args) {
@@ -82,9 +105,9 @@ pub fn read_commands_args(args: proc_macro2::TokenStream) -> Result<Option<syn::
         Ok(None) | Err(_) => Err(Diagnostic::new(
             codes::ATTRIBUTE,
             span,
-            "`#[rexc::commands]` takes nothing but the value that it serves to tests",
+            "`#[rexc::commands]` takes nothing but what serves it to tests",
         )
-        .help("write `#[rexc::commands(test = Probe)]` with the value, or `#[rexc::commands(test)]` for the type's default")),
+        .help("write `#[rexc::commands(test = Probe)]` with the value, `#[rexc::commands(test)]` for the type's default, or `#[rexc::commands(test_entry = serve)]` with a function that serves them")),
     }
 }
 

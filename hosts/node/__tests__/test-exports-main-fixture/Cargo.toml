@@ -1,0 +1,19 @@
+# The library of `test-exports-fixture`, whose tests have a `main` of their own.
+[package]
+name = "test-exports-main-fixture"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+path = "../test-exports-fixture/src/lib.rs"
+harness = false
+
+[dependencies]
+rexc = { path = "../../../../crates/rexc", features = ["commands"] }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+rexc = { path = "../../../../crates/rexc", features = ["testing"] }

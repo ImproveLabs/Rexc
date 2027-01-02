@@ -11,6 +11,8 @@ use rexc_decl::{codes, CommandsDecl};
 use std::collections::BTreeMap;
 
 pub(super) struct Client<'a> {
+    /// As Rust spells it.
+    krate: &'a str,
     decl: &'a CommandsDecl,
     commands: Vec<Signature>,
 }
@@ -51,7 +53,7 @@ pub(super) fn read<'a>(
             let result = command.result.as_ref().map(|ty| read(ty, Way::Out)).transpose()?;
             commands.push(Signature { parameters, result });
         }
-        if let Some(other) = clients.insert(name.clone(), Client { decl, commands }) {
+        if let Some(other) = clients.insert(name.clone(), Client { krate: &project.name, decl, commands }) {
             return Err(coded(
                 codes::DUPLICATE_TYPE,
                 &name,
@@ -71,7 +73,7 @@ pub(super) fn file(
     accepted: &Printer,
 ) -> String {
     let mut body = String::new();
-    for Client { decl, commands } in clients {
+    for Client { krate, decl, commands } in clients {
         let name = &decl.name;
         body.push('\n');
         body.push_str(&doc("", decl.docs.as_deref(), &[]));
@@ -102,8 +104,11 @@ pub(super) fn file(
         ));
         if let Some(entry) = &decl.entry {
             let entry = literal(&format!("{}{entry}", decl.module));
+            let krate = literal(krate);
             body.push_str(&format!(
-                "\n/** The `#[test]` that serves `{name}`, by its path in the crate. */\nexport const serves{name} = {entry};\n"
+                "\n/** The `#[test]` that serves `{name}`, by its path in the crate. */\nexport const serves{name} = {entry};\n\
+                 \n/** What starts `{name}` for a test. */\n\
+                 export const {name} = {{ crate: {krate}, serves: serves{name}, create: create{name} }};\n"
             ));
         }
     }

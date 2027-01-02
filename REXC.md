@@ -1252,8 +1252,9 @@ fn strokes(text: &str) -> Option<Vec<Key>> { ... }
 The exported functions of a module are one client, named after the module: `createTyping(call)` in
 `typing-commands.gen.ts` beside `typing.rs`. Parameters may borrow (`&str`, `&[T]`, `&T`, and `Option`s of them), but not
 as `&mut`. Both marks also write an ignored `#[test]` that serves the module or the value, whose path is `servesTyping` or
-`servesKeeperProbe`. The test starts the test program with `--ignored --exact` and that path, and with a Unix socket in `REXC_TEST_SOCKET`. A line
-`{"command", "arguments"}` gets a line `{"answer"}` or `{"error"}`, in order.
+`servesKeeperProbe`. The test starts the test program with `--ignored --exact` and that path, and with a connected socket as the descriptor that
+`REXC_TEST_FD` names. What a device or another language starts gets `REXC_TEST_SOCKET` instead, the name of a socket to connect to. Rust first writes
+`{"ready": true}`. Then a line `{"command", "arguments"}` gets a line `{"answer"}` or `{"error"}`, in order.
 
 `openRust` of `@improvelabs/rexc/test` does that for any test runner. Each call of it starts a process of its own, so no
 test sees another one's state, and a panic rejects with what it printed:
@@ -1271,10 +1272,39 @@ test("a letter without a key", async () => {
 `program` is what `cargo test --no-run --message-format=json` names. Building it, and knowing when it is out of date, is
 the project's. `cwd` and `env` are the folder it starts in and its variables.
 
+The end of the scope closes the connection and waits up to ten seconds for the program to end by itself, so what the test holds in Rust is dropped. If the
+program then fails, as with a panic in a `Drop`, so does the test.
+
+**As a fixture.** Each client also has a descriptor of its name, `KeeperProbe` or `Typing`, with `crate`, `serves` and `create`. `lazyRust(Typing, open)` is a
+client that calls `open` at its first call, so a test runner's fixture can have one for each test, and those that call nothing start nothing:
+
+```ts
+const test = base.extend<{ typing: ClientOf<typeof Typing> }>({
+  typing: async ({}, use) => {
+    await using typing = lazyRust(Typing, (create) => openRust(create, { program, serves: Typing.serves }));
+    await use(typing);
+  },
+});
+
+test("a letter without a key", async ({ typing }) => {
+  expect(await typing.strokes("é")).toBeNull();
+});
+```
+
 - **Around the calls.** `rexc::testing::serve_with(|command, arguments| rexc::block_on(probe.call(command, arguments)))` is what the
-  mark's `#[test]` does. Write it, in an ignored `#[test]` of your own, where a guard has to live as long as the test, or a loop runs
-  work of its own between the calls.
-- **On the main thread.** A test with `harness = false` calls `serve_with` in its `main`. `args: []` then takes the place of what
+  mark's `#[test]` does. Write it, in a function of the same module with `#[rexc::test_entry]`, where a guard has to live as long as the test, or a
+  loop runs work of its own between the calls. `#[rexc::commands(test_entry = serve)]` tells the client the function's name. Such a function can
+  also play another program that a test starts.
+- **Without Rust's harness.** In a crate all of whose tests are in TypeScript, set `harness = false` for the library and give its tests a `main`:
+
+  ```rust
+  #[cfg(test)]
+  fn main() -> std::process::ExitCode { rexc::testing::main() }
+  ```
+
+  It takes the harness's options, so nothing else changes. What serves a test then runs on the main thread, and a panic of any other thread fails the
+  test, unless it called `rexc::testing::expect_panics()`. **Rust leaves out every ordinary `#[test]` of such a crate, without a word.**
+- **A `main` of your own.** A test with `harness = false` can also call `serve_with` in its `main`. `args: []` then takes the place of what
   `openRust` gives Rust's test harness.
 - **On an Android device**, `android: { serial }` runs the program for `aarch64-linux-android` in the shell, where `program` is its
   path, such as `/data/local/tmp/tests`. Putting it there is the project's. It connects through `adb reverse`, ends when the
@@ -1287,7 +1317,7 @@ the project's. `cwd` and `env` are the folder it starts in and its variables.
 - **The module is read where it is**, so its commands take and answer the crate's own types with `rexc::Json`, and those of the
   crates that it or its tests depend on.
 - **An app gets nothing of it.** `generate` writes the same files whether a crate has tests or not, and neither command removes or
-  replaces a file of the other. What serves the calls is a `#[test]`, which only test programs have.
+  replaces a file of the other. What serves the calls is under `cfg(test)`, which only test programs have.
 - Two files of tests may each have a type of one name: a client has only the types that its own commands reach.
 - What carries the calls is the test runner's, as for other commands.
 

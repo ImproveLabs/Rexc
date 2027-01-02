@@ -34,6 +34,41 @@ export interface RustTests {
   readonly page?: boolean;
 }
 
+/** What `rexc generate --tests` writes of each client: what a project needs to find its program, and to start it. */
+export interface RustClient<Client extends object> {
+  /** The library or program of Rust that has it, as Cargo names the package. */
+  readonly crate: string;
+  /** `serves` of `openRust`. */
+  readonly serves: string;
+  readonly create: (call: RexcCall) => Client;
+}
+
+/** The client of a generated descriptor: `ClientOf<typeof Typing>`. */
+export type ClientOf<Descriptor> = Descriptor extends RustClient<infer Client> ? Client : never;
+
+/**
+ * A client that `open` opens at the first call, for a test runner's fixture: a test that calls nothing starts nothing. Its end waits for that of what was
+ * opened, and throws if Rust failed after its last answer.
+ */
+export function lazyRust<Client extends object>(
+  { create }: RustClient<Client>,
+  open: (create: (call: RexcCall) => { call: RexcCall }) => Promise<Opened<{ call: RexcCall }>>,
+): Opened<Client> {
+  let opened: Promise<Opened<{ call: RexcCall }>> | undefined;
+  let isClosed = false;
+  const call: RexcCall = async (command, args) => {
+    if (isClosed) throw new Error(`${command} was called after its test`);
+    return (await (opened ??= open((call) => ({ call })))).call(command, args);
+  };
+  const close = async () => {
+    isClosed = true;
+    // A call has been rejected with what kept it from opening.
+    const rust = await opened?.catch(() => undefined);
+    await rust?.[Symbol.asyncDispose]();
+  };
+  return Object.assign(create(call), { [Symbol.asyncDispose]: close });
+}
+
 /** A client whose program ends with the scope it is in: `await using typing = await openRust(…)`. */
 export type Opened<Client> = Client & AsyncDisposable;
 
@@ -60,10 +95,10 @@ async function startOf({
 }: RustTests): Promise<Omit<Program, "title" | "refused">> {
   if (android && page) throw new Error("`page` runs in Node, and not on a device");
   if (android) return androidProgram(android, { program, args, env: env ?? {}, cwd: cwd ?? folderOf(program) });
-  if (!page) return { command: program, args, env, cwd };
+  if (!page) return { command: program, args, env, cwd, inherits: true };
   // Beside this file, in the source as in the package.
   const runner = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./page.ts" : "./page.js", import.meta.url));
-  return { command: "node", args: [runner, program, serves], env, cwd };
+  return { command: "node", args: [runner, program, serves], env, cwd, inherits: true };
 }
 
 /** What a rejected call throws: Rust's error, whatever its shape, is in `cause`. */

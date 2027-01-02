@@ -16,6 +16,7 @@ mod js;
 mod linked;
 mod location;
 mod module;
+mod test_entry;
 mod test_export;
 mod web_derive;
 mod written_out;
@@ -86,6 +87,12 @@ pub fn commands(args: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn test_export(args: TokenStream, item: TokenStream) -> TokenStream {
     test_export::test_export(args, item)
+}
+
+/// A function that a test in TypeScript starts as a program: `#[rexc::test_entry] fn serve() { ... }`, in code that only tests have.
+#[proc_macro_attribute]
+pub fn test_entry(args: TokenStream, item: TokenStream) -> TokenStream {
+    test_entry::test_entry(args, item)
 }
 
 /// Declared codes and messages for a Rust module's fallible functions.

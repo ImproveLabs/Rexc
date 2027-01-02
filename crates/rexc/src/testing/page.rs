@@ -21,6 +21,14 @@ pub struct Served {
 // The linker has every exported function run the constructors that this needs, and a second run of them changes nothing.
 inventory::collect!(Served);
 
+/// A page has one thread, whose panic always ends it.
+pub fn expect_panics() {}
+
+/// The `main` of a crate's tests without Rust's harness has nothing to do here: the page calls [`rexc_test_answer()`].
+pub fn main() -> std::process::ExitCode {
+    std::process::ExitCode::SUCCESS
+}
+
 thread_local! {
     /// By their entries.
     static MADE: RefCell<HashMap<&'static str, Rc<Commands>>> = RefCell::default();

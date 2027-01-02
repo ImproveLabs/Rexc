@@ -122,7 +122,8 @@ pub use rexc_macros::Json;
 /// ```
 ///
 /// With the `testing` feature, `#[rexc::commands(test = Files::sample())]` also serves that value to a test in TypeScript, and
-/// `#[rexc::commands(test)]` the type's default one.
+/// `#[rexc::commands(test)]` the type's default one. `#[rexc::commands(test_entry = serve)]` names a function with
+/// [`macro@test_entry`] that serves them itself.
 #[cfg(feature = "commands")]
 pub use rexc_macros::commands;
 
@@ -136,6 +137,17 @@ pub use rexc_macros::commands;
 /// ```
 #[cfg(feature = "testing")]
 pub use rexc_macros::test_export;
+
+/// A function without parameters that a test in TypeScript starts as a program of its own, by its path: one that calls
+/// `rexc::testing::serve_with` itself, or plays another program. Rust's harness has it as an ignored `#[test]`, and
+/// `rexc::testing::main` runs it in a crate without the harness.
+///
+/// ```ignore
+/// #[rexc::test_entry]
+/// fn serve() { ... }
+/// ```
+#[cfg(feature = "testing")]
+pub use rexc_macros::test_entry;
 pub use wire::Wire;
 
 #[cfg(all(target_vendor = "apple", not(feature = "jvm")))]

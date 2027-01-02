@@ -1,10 +1,11 @@
-/** What the languages have in common: a process per test, that takes lines of JSON over a Unix socket (REXC.md, "Tests in TypeScript"). */
-import { spawn } from "node:child_process";
+/** What the languages have in common: a process per test, that takes lines of JSON over a pipe or a Unix socket (REXC.md, "Tests in TypeScript"). */
+import { type ChildProcessByStdio, spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
 
 export interface Program {
   /** For its errors: "The Rust of typing::serve". */
@@ -17,6 +18,11 @@ export interface Program {
   readonly refused: (error: unknown) => Error;
   readonly remote?: Remote | undefined;
   readonly tunnel?: Tunnel | undefined;
+  /**
+   * It takes its requests over a descriptor that it inherits, says `{"ready":true}` first, and ends by itself once that is closed. Others
+   * connect to a socket, and are killed when their test is over.
+   */
+  readonly inherits?: boolean | undefined;
 }
 
 /** For a program that starts the one that serves on another machine, which connects to this one through it. */
@@ -57,6 +63,10 @@ const startTimeout = 30_000;
 const endTimeout = 10_000;
 /** What a program at the other end of a tunnel has to end by itself, once its connection is gone. Nothing here can kill it. */
 const leaveTimeout = 3_000;
+/** What a program that inherits its connection has to drop what it holds, and to end. */
+const finishTimeout = 10_000;
+/** The descriptor after those of the standard streams. */
+const inherited = 3;
 /** Enough to see a panic and what led to it. */
 const keptOutput = 20_000;
 
@@ -73,15 +83,18 @@ export async function openSession(program: Program): Promise<Session> {
   const running = await startProgram(program);
   const session = await running.connect();
   const close = async () => {
-    await session.close();
-    await running.end();
+    try {
+      await session.close();
+    } finally {
+      await running.end();
+    }
   };
   return { ...session, close };
 }
 
-export async function startProgram({ title, command, args, env, cwd, refused, remote, tunnel }: Program): Promise<Running> {
+export async function startProgram({ title, command, args, env, cwd, refused, remote, tunnel, inherits }: Program): Promise<Running> {
   // A socket's path has room for about 100 characters.
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "rexc-"));
+  const folder = inherits ? "" : fs.mkdtempSync(path.join(os.tmpdir(), "rexc-"));
   const socketFile = path.join(folder, "s");
   const sockets: net.Socket[] = [];
   let connected = () => {};
@@ -91,7 +104,7 @@ export async function startProgram({ title, command, args, env, cwd, refused, re
     sockets.push(socket);
     connected();
   });
-  await new Promise<void>((resolve) => server.listen(socketFile, resolve));
+  if (!inherits) await new Promise<void>((resolve) => server.listen(socketFile, resolve));
   try {
     await tunnel?.open(socketFile);
   } catch (error) {
@@ -101,9 +114,19 @@ export async function startProgram({ title, command, args, env, cwd, refused, re
   }
   const child = spawn(command, args, {
     cwd,
-    env: { ...process.env, ...env, REXC_TEST_SOCKET: socketFile },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+    env: { ...process.env, ...env, ...(inherits ? { REXC_TEST_FD: String(inherited) } : { REXC_TEST_SOCKET: socketFile }) },
+    stdio: ["ignore", "pipe", "pipe", ...(inherits ? (["pipe"] as const) : [])],
+  }) as ChildProcessByStdio<null, Readable, Readable>;
+  if (inherits) {
+    const pipe = child.stdio[inherited] as unknown as net.Socket;
+    pipe.on("error", () => {});
+    // It says one line before it is asked anything.
+    pipe.once("data", () => {
+      pipe.pause();
+      sockets.push(pipe);
+      connected();
+    });
+  }
   let output = "";
   const keep = (chunk: Buffer) => void (output = (output + String(chunk)).slice(-keptOutput));
   child.stdout.on("data", keep);
@@ -113,6 +136,10 @@ export async function startProgram({ title, command, args, env, cwd, refused, re
   child.stderr.on("data", keep);
 
   let ended: Error | undefined;
+  /** How it ended by itself, if it failed. */
+  let failure: Error | undefined;
+  /** Whether a call or the start was rejected with that, so that the test knows of it. */
+  let isTold = false;
   /** Rejects the calls of the test that is connected. */
   let fail = (_: Error) => {};
   const stop = (error: Error) => {
@@ -122,7 +149,9 @@ export async function startProgram({ title, command, args, env, cwd, refused, re
   const closed = new Promise<void>((resolve) => {
     child.once("close", async (code, signal) => {
       const reason = remote && !ended ? await remote.explain(output).catch((error) => `${output}\n${error}`) : output;
-      stop(new Error(`${title} ended (${signal ?? code}):\n${reason}`));
+      const error = new Error(`${title} ended (${signal ?? code}):\n${reason}`);
+      if (code !== 0) failure = error;
+      stop(error);
       resolve();
     });
     child.once("error", (error) => {
@@ -130,6 +159,29 @@ export async function startProgram({ title, command, args, env, cwd, refused, re
       resolve();
     });
   });
+  const exited = new Promise<void>((resolve) => {
+    child.once("exit", () => resolve());
+    child.once("error", () => resolve());
+  });
+  /** Lets it end by itself, and throws if it fails at that, or has failed without any call knowing. */
+  const finish = async (socket: net.Socket) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    socket.end();
+    const late = new Promise<true>((resolve) => (timer = setTimeout(() => resolve(true), finishTimeout)));
+    const isLate = await Promise.race([exited, late]);
+    clearTimeout(timer);
+    if (isLate) {
+      await end();
+      throw new Error(`${title} didn't end within ${finishTimeout / 1000} s of its test:\n${output}`);
+    }
+    // A program that it started may still have its output.
+    await Promise.race([closed, new Promise((resolve) => (timer = setTimeout(resolve, 200)))]);
+    clearTimeout(timer);
+    const { exitCode, signalCode } = child;
+    await end();
+    if (exitCode === 0 || isTold) return;
+    throw failure ?? new Error(`${title} ended (${signalCode ?? exitCode}):\n${output}`);
+  };
   let ending: Promise<void> | undefined;
   const end = () =>
     (ending ??= (async () => {
@@ -143,9 +195,11 @@ export async function startProgram({ title, command, args, env, cwd, refused, re
         clearTimeout(timer);
       }
       child.kill("SIGKILL");
-      await closed;
+      await exited;
+      child.stdout.destroy();
+      child.stderr.destroy();
       await tunnel?.close();
-      fs.rmSync(folder, { recursive: true, force: true });
+      if (folder) fs.rmSync(folder, { recursive: true, force: true });
     })());
 
   async function nextSocket(): Promise<net.Socket> {
@@ -181,6 +235,7 @@ export async function startProgram({ title, command, args, env, cwd, refused, re
     const pending: Pending[] = [];
     fail = (error) => {
       over ??= error;
+      if (pending.length > 0) isTold = true;
       for (const { reject } of pending.splice(0)) reject(over);
     };
     if (ended) fail(ended);
@@ -199,16 +254,23 @@ export async function startProgram({ title, command, args, env, cwd, refused, re
       const lines = (rest + chunk).split("\n");
       rest = lines.pop() ?? "";
       for (const line of lines) {
-        const answer = JSON.parse(line) as { answer?: unknown; error?: unknown };
+        const answer = JSON.parse(line) as { answer?: unknown; error?: unknown; ready?: true };
+        // Rust says this first, over a socket too.
+        if (answer.ready) continue;
         const call = pending.shift();
         if ("error" in answer) call?.reject(refused(answer.error));
         else call?.resolve(answer.answer);
       }
     });
+    // One that was inherited has been paused since its first line.
+    socket.resume();
     return {
       call: (command, args) =>
         new Promise((resolve, reject) => {
-          if (over) return reject(over);
+          if (over) {
+            isTold = true;
+            return reject(over);
+          }
           // Before it waits for an answer: what this refuses gets none, and the next one would be taken for it.
           const request = JSON.stringify({ command, arguments: args }, exactly);
           // It answers in the order it was asked.
@@ -217,8 +279,11 @@ export async function startProgram({ title, command, args, env, cwd, refused, re
         }),
       hasEnded: () => over !== undefined,
       close: async () => {
+        // A call that is still running would keep it from ending, and the test no longer waits for its answer.
+        const isIdle = pending.length === 0;
         fail(new Error(`${title} was closed`));
-        socket.destroy();
+        if (inherits && isIdle) await finish(socket);
+        else socket.destroy();
       },
     };
   }

@@ -23,9 +23,10 @@ process.on("uncaughtException", end);
 process.on("unhandledRejection", end);
 
 const page = (await import(pathToFileURL(module).href)) as Page;
-const socket = net.connect(process.env["REXC_TEST_SOCKET"] ?? "");
+const socket = new net.Socket({ fd: Number(process.env["REXC_TEST_FD"]), readable: true, writable: true });
 socket.on("error", () => {});
 socket.on("close", () => process.exit(0));
+socket.write('{"ready":true}\n');
 let last: Promise<unknown> = Promise.resolve();
 createInterface({ input: socket }).on("line", (request) => {
   // One at a time, as a native program answers.

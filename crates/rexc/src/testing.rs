@@ -1,6 +1,6 @@
 //! Serves what `#[rexc::test_export]` and `#[rexc::commands(test)]` open to the test in TypeScript that started this test
-//! program (REXC.md, "Tests in TypeScript"). Requests and answers are lines of JSON, over the socket that `REXC_TEST_SOCKET`
-//! names. In WebAssembly, which has no sockets, the page's JavaScript passes the same lines to an exported function.
+//! program (REXC.md, "Tests in TypeScript"). Requests and answers are lines of JSON, over the descriptor that `REXC_TEST_FD` has the
+//! number of, or from a device over the socket that `REXC_TEST_SOCKET` names. In WebAssembly, which has no sockets, the page's JavaScript passes the same lines to an exported function.
 
 use crate::commands::Value;
 use std::future::Future;
@@ -11,7 +11,11 @@ pub use inventory::submit;
 #[cfg(target_arch = "wasm32")]
 mod page;
 #[cfg(target_arch = "wasm32")]
-pub use page::Served;
+pub use page::{expect_panics, main, Served};
+#[cfg(not(target_arch = "wasm32"))]
+mod program;
+#[cfg(not(target_arch = "wasm32"))]
+pub use program::{expect_panics, main, run, Entry};
 
 pub type Answer = Pin<Box<dyn Future<Output = Result<Value, Value>>>>;
 
@@ -56,8 +60,8 @@ pub fn serve(module: &str) {
     serve_with(|command, arguments| call(module, command, arguments));
 }
 
-/// Answers the calls of one test with `call`, in their order and on this thread, until the test ends. A panic ends the program,
-/// as it ends a test in Rust. `#[rexc::commands(test = ...)]` writes a `#[test]` that does this. Call it where more has to
+/// Answers the calls of one test with `call`, in their order and on this thread, until the test ends. Then it returns, and the test
+/// waits for the program to end well: a panic while something is dropped fails it too. A panic ends the program, as it ends a test in Rust. `#[rexc::commands(test = ...)]` writes a `#[test]` that does this. Call it where more has to
 /// happen around it: what has to live as long as the test, a loop that runs work of its own between the calls, or a test
 /// with `harness = false`, whose `main` is on the main thread.
 ///
@@ -81,6 +85,10 @@ pub fn serve_with(mut call: impl FnMut(&str, Value) -> Result<Value, Value>) {
     use std::io::{BufRead, BufReader, Write};
 
     let mut answers = connect();
+    // The test waits for this, so that what fails before it isn't taken for an answer.
+    if writeln!(answers, "{{\"ready\":true}}").is_err() {
+        return;
+    }
     let requests = BufReader::new(answers.try_clone().expect("a second handle"));
     for request in requests.lines() {
         let Ok(request) = request else { return };
@@ -93,10 +101,18 @@ pub fn serve_with(mut call: impl FnMut(&str, Value) -> Result<Value, Value>) {
     }
 }
 
-/// Connects to the test. On Android it is at the other end of adb, whose sockets there are names (`@name`) and no files.
+/// Connects to the test, which has left a descriptor open for this, or listens at a socket. On Android it is at the other end of adb, whose sockets there are names (`@name`) and no files.
 #[cfg(unix)]
 fn connect() -> std::os::unix::net::UnixStream {
+    use std::os::fd::{FromRawFd, OwnedFd};
     use std::os::unix::net::UnixStream;
+    if let Some(number) = std::env::var_os("REXC_TEST_FD") {
+        let number = number.to_str().and_then(|it| it.parse().ok()).expect("the number of a descriptor");
+        // SAFETY: the test opened it for this alone, and a program serves one test.
+        let inherited = UnixStream::from(unsafe { OwnedFd::from_raw_fd(number) });
+        // Unlike the one that was inherited, a copy isn't passed on to the programs that this one starts.
+        return inherited.try_clone().expect("a test in TypeScript starts this");
+    }
     let socket = std::env::var_os("REXC_TEST_SOCKET").expect("only a test in TypeScript starts this");
     #[cfg(target_os = "android")]
     if let Some(name) = socket.to_str().and_then(|it| it.strip_prefix('@')) {

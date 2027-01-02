@@ -128,7 +128,7 @@ fn commands_of(item: &syn::ItemImpl, imports: &TypeImports, prefix: &str) -> Res
     if let syn::Meta::List(list) = &attr.meta {
         let served = crate::read_commands_args(list.tokens.clone())
             .map_err(|error| error.within(format!("{prefix}{}", commands.name)))?;
-        commands.entry = served.map(|_| crate::commands_entry(&commands.name));
+        commands.entry = served.map(|served| served.entry(&commands.name));
     }
     commands.module = prefix.to_string();
     commands.imports = imports.clone();

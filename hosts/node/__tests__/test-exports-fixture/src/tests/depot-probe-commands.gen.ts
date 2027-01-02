@@ -7,6 +7,13 @@ export interface DepotProbe {
   folder: () => Promise<string>;
   variable: (name: string) => Promise<string | null>;
   fall: () => Promise<void>;
+  isOnMainThread: () => Promise<boolean>;
+  /** The file that says so once this is dropped. */
+  writeWhenDropped: (file: string) => Promise<void>;
+  fallWhenDropped: () => Promise<void>;
+  fallBeside: (isMeant: boolean) => Promise<void>;
+  /** Of a program that has what this one leaves open to others. */
+  openDescriptorsOfAChild: () => Promise<string>;
 }
 
 /** `DepotProbe` over `call`, which has Rust run a command and rejects with what it answers as an error. */
@@ -17,11 +24,37 @@ export function createDepotProbe(call: RexcCall): DepotProbe {
     folder: () => $run("folder", {}),
     variable: (name) => $run("variable", { name }),
     fall: () => $run("fall", {}),
+    isOnMainThread: () => $run("isOnMainThread", {}),
+    writeWhenDropped: (file) => $run("writeWhenDropped", { file }),
+    fallWhenDropped: () => $run("fallWhenDropped", {}),
+    fallBeside: (isMeant) => $run("fallBeside", { isMeant }),
+    openDescriptorsOfAChild: () => $run("openDescriptorsOfAChild", {}),
   };
 }
 
 /** The `#[test]` that serves `DepotProbe`, by its path in the crate. */
 export const servesDepotProbe = "depot::depot_probe::__rexc_serve_DepotProbe";
+
+/** What starts `DepotProbe` for a test. */
+export const DepotProbe = { crate: "test_exports_fixture", serves: servesDepotProbe, create: createDepotProbe };
+
+export interface Scale {
+  of: (crates: number) => Promise<number>;
+}
+
+/** `Scale` over `call`, which has Rust run a command and rejects with what it answers as an error. */
+export function createScale(call: RexcCall): Scale {
+  const $run = <T>(command: string, args: { [name: string]: unknown }) => call(command, args) as Promise<T>;
+  return {
+    of: (crates) => $run("of", { crates }),
+  };
+}
+
+/** The `#[test]` that serves `Scale`, by its path in the crate. */
+export const servesScale = "depot::depot_probe::serve_by_hand";
+
+/** What starts `Scale` for a test. */
+export const Scale = { crate: "test_exports_fixture", serves: servesScale, create: createScale };
 
 export interface Weight {
   of: (crates: number) => Promise<number>;
@@ -37,3 +70,6 @@ export function createWeight(call: RexcCall): Weight {
 
 /** The `#[test]` that serves `Weight`, by its path in the crate. */
 export const servesWeight = "depot::depot_probe::__rexc_serve_Weight";
+
+/** What starts `Weight` for a test. */
+export const Weight = { crate: "test_exports_fixture", serves: servesWeight, create: createWeight };

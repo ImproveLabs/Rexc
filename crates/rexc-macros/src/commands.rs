@@ -70,17 +70,28 @@ pub(crate) fn commands(args: TokenStream, item: TokenStream) -> TokenStream {
                 }
             }
         };
-        let serve = served.map(|value| {
+        let serve = served.map(|served| {
+            let value = match served {
+                rexc_decl::Served::Value(value) => value,
+                // `#[rexc::test_entry]` on that function writes what serves them.
+                rexc_decl::Served::By(_) => return quote!(),
+            };
             let entry = quote::format_ident!("{}", rexc_decl::commands_entry(ident), span = ident.span());
+            let test = crate::test_entry::test(&entry);
             quote! {
-                #[test]
-                #[ignore = "a test in TypeScript starts it"]
-                #[allow(non_snake_case)]
-                fn #entry() {
-                    let served: #ty = #value;
-                    ::rexc::testing::serve_with(|command, arguments| {
-                        ::rexc::block_on(served.call(command, arguments))
-                    });
+                #test
+
+                #[cfg(all(test, not(target_arch = "wasm32")))]
+                ::rexc::testing::submit! {
+                    ::rexc::testing::Entry {
+                        path: ::core::concat!(::core::module_path!(), "::", ::core::stringify!(#entry)),
+                        run: || {
+                            let served: #ty = #value;
+                            ::rexc::testing::serve_with(|command, arguments| {
+                                ::rexc::block_on(served.call(command, arguments))
+                            });
+                        },
+                    }
                 }
 
                 #[cfg(all(test, target_arch = "wasm32"))]

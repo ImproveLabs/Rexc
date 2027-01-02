@@ -17,3 +17,6 @@ export function createDepot(call: RexcCall): Depot {
 
 /** The `#[test]` that serves `Depot`, by its path in the crate. */
 export const servesDepot = "depot::__rexc_serve_Depot";
+
+/** What starts `Depot` for a test. */
+export const Depot = { crate: "test_exports_fixture", serves: servesDepot, create: createDepot };
